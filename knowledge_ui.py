@@ -97,7 +97,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             self.used=True;self.stop()
             try:
                 if self.action=='remove':
-                    store.remove(self.aid,i.user.id,can_remove(i));msg='Záznam byl odstraněn z katalogu.'
+                    r=store.get(self.aid)
+                    own=r['author']==str(i.user.id)
+                    staff=can_remove(i) if r['status']=='published' else can_review(i)
+                    if not (own or staff):return await respond(i,'Oprávnění už není dostupné.')
+                    store.remove(self.aid,i.user.id,staff);msg='Záznam byl odstraněn z katalogu.'
                 else:
                     if not can_review(i):return await respond(i,'Oprávnění už není dostupné.')
                     r=store.review(self.aid,i.user.id,self.action=='approve',self.note);msg=f"Návrh #{self.aid}: {STATES[r['status']]}."
