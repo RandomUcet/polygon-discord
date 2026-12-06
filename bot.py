@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from knowledge import Knowledge
+from knowledge_ui import register as register_knowledge
 from pathlib import Path
 import discord
 from discord import app_commands
@@ -14,6 +16,7 @@ ROLES, CHANNELS=load_install(INSTALL,GUILD_ID)
 STATE=State(Path(os.environ.get('POLYGON_DATA','data'))/'state.json',GUILD_ID)
 CASES=Cases(Path(os.environ.get('POLYGON_DATA','data'))/'cases.sqlite3')
 ARTICLES=Editorial(Path(os.environ.get('POLYGON_DATA','data'))/'editorial.sqlite3')
+KNOWLEDGE=Knowledge(Path(os.environ.get('POLYGON_DATA','data'))/'knowledge.sqlite3')
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
@@ -290,6 +293,7 @@ async def polygon(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     e=embed('Polygon | Rozcestník','Česká a slovenská komunita pro technologie, znalosti, projekty a spolupráci. Všechny základní komunitní služby jsou bezplatné.',ACCENT,'DIRECTORY')
     for name,value in [('Komunita',f'<#{CHANNELS["general"]}> · <#{CHANNELS["rules"]}>'),('Znalosti',f'<#{CHANNELS["help"]}> · <#{CHANNELS.get("archive",CHANNELS["directory"])}>'),('Laboratoř',f'<#{CHANNELS.get("projects",CHANNELS["journal"])}> · <#{CHANNELS["labaccess"]}>'),('Síť a příležitosti',f'<#{CHANNELS["events"]}> · <#{CHANNELS.get("opportunities",CHANNELS["directory"])}>'),('Komunitní služby',f'<#{STATE.get("panel")}> · `/ticket` · `/stav` · `/napoveda`')]:e.add_field(name=name,value=value,inline=False)
+    e.add_field(name='Katalog znalostí',value='Hledej schválené české a slovenské materiály pomocí **/znalosti hledat** nebo navrhni vlastní zdroj přes **/znalosti pridat**.',inline=False)
     await i.response.send_message(embed=e,ephemeral=True)
 
 @bot.tree.command(name='ticket',description='Otevřít soukromý ticket',guild=GUILD_OBJ)
@@ -393,6 +397,7 @@ async def help_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
+    e.add_field(name='Znalosti',value='**/znalosti hledat** — vyhledávání podle tématu a jazyka\n**/znalosti pridat** — navrhni bezplatný veřejný materiál\n**/znalosti moje** — stav a správa vlastních návrhů',inline=False)
     e.add_field(name='Uvnitř ticketu',value='`/ticket-info` — přehled\n`/ticket-close` — uzavření po potvrzení. Pozor: kanál bude odstraněn.',inline=False)
     if is_staff(i):e.add_field(name='Moderace',value='`/ticket-fronta` — přehled případů\n`/ticket-prevzit` — převzetí\n`/ticket-stav` — změna stavu. Používej podle skutečného průběhu řešení.',inline=False)
     if any(authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2]) for p in PUBLISH.values()):e.add_field(name='Redakce',value='`/redakce` — formulář a náhled\n`/publikovat` — text a náhled. Obě cesty ukládají koncept ke schválení. `/redakcni-fronta` · `/redakcni-detail` · `/redakcni-rozhodnuti` · `/moje-clanky` · `/redakcni-stahnout`.',inline=False)
@@ -539,6 +544,8 @@ async def editorial_worker():
         except Exception as exc:
             LOG.warning('Editorial article %s paused: %s',r['id'],type(exc).__name__)
             ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
+
+register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
