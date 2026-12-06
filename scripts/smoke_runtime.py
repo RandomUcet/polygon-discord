@@ -1,0 +1,27 @@
+"""Import actual discord.py bot and inspect registered commands/views; no network or credentials."""
+import json, os, sys, tempfile
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from core import ROLE_KEYS, CHANNEL_KEYS
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp); state=root/'state'; state.mkdir(); guild=100000000000000000
+    roles={k:str(guild+1+i) for i,k in enumerate(sorted(ROLE_KEYS))}
+    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS))}
+    (state/f'{guild}.json').write_text(json.dumps(roles))
+    (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
+    os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
+    os.environ.pop('DISCORD_TOKEN',None)
+    import asyncio
+    async def verify():
+        import bot
+        commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
+        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat'}
+        assert expected <= commands, expected-commands
+        for view in (bot.TicketPanel(),bot.ClosePanel()):
+            assert view.is_persistent(), type(view).__name__
+        e=bot.desk_embed(); assert len(e.fields)<=25 and len(e)<=6000
+        for field in e.fields: assert len(field.name)<=256 and len(field.value)<=1024
+        bot.CASES.db.close()
+        await bot.bot.close()
+        print(f'Runtime smoke: {len(commands)} guild commands, persistent views and desk embed')
+    asyncio.run(verify())

@@ -1,0 +1,18 @@
+services:
+  polygon:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POLYGON_DATA: /data
+      POLYGON_INSTALLER: /installer
+    volumes:
+      - ./installer-state:/installer/state:ro
+      - polygon-state:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+volumes:
+  polygon-state:

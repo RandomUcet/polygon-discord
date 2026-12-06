@@ -1,0 +1,5 @@
+state/
+backups/
+__pycache__/
+.env
+*.token

@@ -1,0 +1,62 @@
+"""Local configuration and state, independent of Discord transport."""
+import json, os, re, tempfile
+from pathlib import Path
+GUILD = 1579192544305221632
+STAFF = ('Administrator', 'Moderator')
+PUBLISH = {
+    'brief': ('POLYGON / Brief', 0x91B2D0, ('Media & Design','Community Manager','Administrator')),
+    'security': ('POLYGON / Security Radar', 0xE18484, ('Research','Community Manager','Administrator')),
+    'journal': ('POLYGON / Lab Journal', 0x83B9AA, ('Infrastructure','Engineering','Administrator')),
+    'events': ('POLYGON / Events', 0xC2AFE8, ('Events Team','Community Manager','Administrator')),
+    'news': ('POLYGON / Bulletin', 0xE6C57C, ('Media & Design','Community Manager','Administrator')),
+    'labaccess': ('POLYGON / Open Lab', 0x83B9AA, ('Infrastructure','Administrator')),
+}
+ROLE_KEYS = set(STAFF).union(*(set(x[2]) for x in PUBLISH.values()))
+CHANNEL_KEYS = {'feedback','general','rules','directory','help','support',*PUBLISH}
+TOPIC = 'POLYGON-TICKET:v1:'
+TICKET_TYPES = {'support':'Pomoc a dotazy','safety':'Bezpečnost a moderace','collab':'Spolupráce','lab':'Laboratoř a přístup'}
+
+def snowflake(x):
+    if not re.fullmatch(r'[0-9]{17,22}', str(x)): raise ValueError('Neplatné Discord ID')
+    return int(x)
+
+def load_install(root, guild):
+    root=Path(root)/'state'; guild=snowflake(guild)
+    roles=json.loads((root/f'{guild}.json').read_text())
+    channels=json.loads((root/f'{guild}-server.json').read_text())['channels']
+    for needed, data in [(ROLE_KEYS, roles),(CHANNEL_KEYS, channels)]:
+        if needed-set(data): raise ValueError('Chybí ID: '+', '.join(sorted(needed-set(data))))
+        ids=[snowflake(v) for v in data.values()]
+        if len(set(ids))!=len(ids) or guild in ids: raise ValueError('Neplatná mapa ID')
+    if set(map(int,roles.values())) & set(map(int,channels.values())): raise ValueError('Kolize ID')
+    return {k:int(v) for k,v in roles.items()}, {k:int(v) for k,v in channels.items()}
+
+def authorized(user_id, owner_id, member_roles, role_ids, names):
+    return user_id == owner_id or bool(set(member_roles) & {role_ids[n] for n in names})
+
+def ticket_topic(owner, kind):
+    if kind not in TICKET_TYPES: raise ValueError('Neplatný typ ticketu')
+    return f'{TOPIC}{snowflake(owner)}:{kind}'
+
+def parse_ticket(topic):
+    m=re.fullmatch(re.escape(TOPIC)+r'([0-9]{17,22}):([a-z]+)', topic or '')
+    return (int(m[1]),m[2]) if m and m[2] in TICKET_TYPES else None
+
+def stat_names(count, online):
+    return {'members':f'👥 │ Členové: ~{count}' if count is not None else '👥 │ Členové: —', 'online':f'🟢 │ Online: ~{online}' if online is not None else '🟢 │ Online: —'}
+
+class State:
+    def __init__(self,path,guild):
+        self.path=Path(path);self.guild=guild
+        self.data=json.loads(self.path.read_text()) if self.path.exists() else {'guild':guild,'objects':{}}
+        if self.data['guild']!=guild:raise ValueError('Stav patří jinému serveru')
+        for v in self.data['objects'].values():snowflake(v)
+    def get(self,k):return self.data['objects'].get(k)
+    def put(self,k,v):
+        self.data['objects'][k]=snowflake(v); self.path.parent.mkdir(parents=True,exist_ok=True)
+        fd,tmp=tempfile.mkstemp(dir=self.path.parent,prefix='.state-')
+        try:
+            with os.fdopen(fd,'w') as f:json.dump(self.data,f,indent=2);f.flush();os.fsync(f.fileno())
+            os.replace(tmp,self.path)
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)

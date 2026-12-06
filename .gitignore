@@ -1,0 +1,20 @@
+.env
+.venv/
+data/
+installer-state/
+__pycache__/
+
+# Runtime state and secrets are never versioned
+.env.*
+!.env.example
+state/
+backups/
+*.sqlite3*
+*.db
+*.pem
+*.key
+*.log
+.pytest_cache/
+*.py[cod]
+
+*.token
