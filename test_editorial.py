@@ -1,0 +1,63 @@
+import tempfile, unittest
+from pathlib import Path
+from editorial import Editorial
+
+AUTHOR=100000000000000001
+REVIEWER=100000000000000002
+CHANNEL=100000000000000003
+MESSAGE=100000000000000004
+class EditorialTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'editorial.sqlite3';self.store=Editorial(self.path)
+    def tearDown(self):
+        self.store.db.close();self.tmp.cleanup()
+    def article(self):return self.store.submit('brief',AUTHOR,'Nadpis','Text','https://example.org/article',now=100)['id']
+    def test_source_required(self):
+        for service in ('brief','security'):
+            with self.assertRaises(ValueError):self.store.submit(service,AUTHOR,'Nadpis','Text')
+    def test_self_review_rejected(self):
+        aid=self.article()
+        for approve in (True,False):
+            with self.assertRaises(ValueError):self.store.review(aid,AUTHOR,approve,'Důvod',now=100)
+        self.assertEqual(self.store.get(aid)['status'],'pending')
+    def test_schedule_and_duplicate_claim(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,publish_at=150,now=100)
+        self.assertFalse(self.store.claim(aid,149));self.assertEqual(self.store.due(149),[])
+        self.assertEqual(self.store.due(150)[0]['id'],aid);self.assertTrue(self.store.claim(aid,150));self.assertFalse(self.store.claim(aid,150))
+        self.store.finish(aid,CHANNEL,MESSAGE);self.assertEqual(self.store.get(aid)['message_id'],str(MESSAGE));self.assertEqual(self.store.due(150),[])
+    def test_rejection_reason(self):
+        aid=self.article()
+        with self.assertRaises(ValueError):self.store.review(aid,REVIEWER,False,now=100)
+        self.store.review(aid,REVIEWER,False,'Chybí kontext',now=100)
+        self.assertFalse(self.store.claim(aid,100));self.assertEqual(self.store.get(aid)['status'],'rejected')
+    def test_review_only_once(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,now=100)
+        with self.assertRaises(ValueError):self.store.review(aid,REVIEWER,False,'Změna',now=100)
+    def test_restart_recovery(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100)
+        other=Editorial(self.path)
+        try:
+            other.recover();self.assertEqual(other.get(aid)['status'],'blocked');self.assertEqual(other.due(200),[])
+        finally:other.db.close()
+    def test_scope_and_owner(self):
+        aid=self.article();self.assertEqual(self.store.list(['news']),[]);self.assertEqual(self.store.list(['brief'],author=REVIEWER),[])
+        self.assertEqual(self.store.list(['brief'],author=AUTHOR)[0]['id'],aid)
+    def test_persistence(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,publish_at=150,now=100)
+        other=Editorial(self.path)
+        try:self.assertEqual(other.due(150)[0]['reviewer'],str(REVIEWER))
+        finally:other.db.close()
+    def test_failed_send_not_repeated(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100);self.store.fail(aid,'Neověřeno')
+        self.assertEqual(self.store.get(aid)['status'],'blocked');self.assertFalse(self.store.claim(aid,200))
+    def test_invalid_schedule(self):
+        aid=self.article()
+        for due in (99,100+31*86400):
+            with self.assertRaises(ValueError):self.store.review(aid,REVIEWER,True,publish_at=due,now=100)
+    def test_withdraw_approved(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,now=100)
+        with self.assertRaises(ValueError):self.store.withdraw(aid,REVIEWER,'Změna')
+        self.store.withdraw(aid,AUTHOR,'Aktualizace faktů');self.assertFalse(self.store.claim(aid,100))
+    def test_withdraw_sending_denied(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100)
+        with self.assertRaises(ValueError):self.store.withdraw(aid,AUTHOR,'Změna')
