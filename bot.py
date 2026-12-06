@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from knowledge import Knowledge
+from knowledge_ui import register as register_knowledge
 from pathlib import Path
 import discord
 from discord import app_commands
@@ -14,6 +16,7 @@ ROLES, CHANNELS=load_install(INSTALL,GUILD_ID)
 STATE=State(Path(os.environ.get('POLYGON_DATA','data'))/'state.json',GUILD_ID)
 CASES=Cases(Path(os.environ.get('POLYGON_DATA','data'))/'cases.sqlite3')
 ARTICLES=Editorial(Path(os.environ.get('POLYGON_DATA','data'))/'editorial.sqlite3')
+KNOWLEDGE=Knowledge(Path(os.environ.get('POLYGON_DATA','data'))/'knowledge.sqlite3')
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
@@ -539,6 +542,8 @@ async def editorial_worker():
         except Exception as exc:
             LOG.warning('Editorial article %s paused: %s',r['id'],type(exc).__name__)
             ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
+
+register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
