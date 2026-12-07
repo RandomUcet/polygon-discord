@@ -17,6 +17,11 @@ class Editorial:
             source TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL,
             reviewer TEXT, reviewed INTEGER, reason TEXT, publish_at INTEGER,
             message_id TEXT, channel_id TEXT)''')
+        if 'revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(articles)')}:
+            self.db.execute('ALTER TABLE articles ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
+        self.db.execute('''CREATE TABLE IF NOT EXISTS article_revisions(
+            article_id INTEGER NOT NULL, revision INTEGER NOT NULL, snapshot TEXT NOT NULL,
+            changed INTEGER NOT NULL, PRIMARY KEY(article_id,revision))''')
         self.db.commit()
 
     def get(self, aid):
@@ -40,10 +45,11 @@ class Editorial:
                 VALUES(?,?,?,?,?,'pending',?)''', (service,author,title,body,source,int(time.time() if now is None else now)))
         return self.get(cur.lastrowid)
 
-    def review(self, aid, reviewer, approve, reason='', publish_at=None, now=None):
+    def review(self, aid, reviewer, approve, reason='', publish_at=None, now=None, expected_revision=None):
         reviewer = str(snowflake(reviewer))
         now = int(time.time() if now is None else now)
         article = self.get(aid)
+        if expected_revision is not None and article['revision']!=expected_revision:raise ValueError('Koncept byl upraven; otevři nový náhled.')
         if article['author'] == reviewer:
             raise ValueError('Vlastní článek nesmíš schválit ani zamítnout jako recenzent.')
         reason = reason.strip()
@@ -56,11 +62,42 @@ class Editorial:
             raise ValueError('Termín publikace musí být v příštích 30 dnech.')
         with self.db:
             cur = self.db.execute('''UPDATE articles SET status=?,reviewer=?,reviewed=?,reason=?,publish_at=?
-                WHERE id=? AND status='pending' ''', ('approved' if approve else 'rejected',reviewer,now,reason,due if approve else None,aid))
+                WHERE id=? AND status='pending' AND revision=? ''', ('approved' if approve else 'rejected',reviewer,now,reason,due if approve else None,aid,article['revision']))
             if cur.rowcount != 1:
                 raise ValueError('Článek už není ve frontě ke schválení.')
         return self.get(aid)
 
+    def revision_content(self,aid,actor,body,title=None,source=None):
+        article=self.get(aid)
+        if str(snowflake(actor))!=article['author'] or article['status'] not in ('rejected','withdrawn'):
+            raise ValueError('Upravit lze pouze vlastní vrácený nebo stažený koncept.')
+        # Weekly digest retains its original source selection and period.
+        has_digests=self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observatory_digests'").fetchone()
+        digest=has_digests and self.db.execute('SELECT 1 FROM observatory_digests WHERE article_id=?',(aid,)).fetchone()
+        body=body.strip()
+        if digest:
+            marker='\n\n**Výběr ze zdroje — nikoli úplný soupis**'
+            if title is not None or source is not None or not 20<=len(body)<=1200 or marker in body:
+                raise ValueError('U digestu uprav pouze český kontext (20–1200 znaků).')
+            _,sep,tail=article['body'].partition(marker)
+            if not sep:raise ValueError('Původní zdrojový výběr nelze ověřit.')
+            body=body+sep+tail
+        title=article['title'] if title is None else title.strip()
+        source=article['source'] if source is None else valid_source(source)
+        if not 1<=len(title)<=200 or not 1<=len(body)<=3500:raise ValueError('Nadpis 1–200 znaků, text 1–3500 znaků.')
+        if article['service'] in ('brief','security') and not source:raise ValueError('Veřejný zdroj je povinný.')
+        return article,title,body,source
+    def revise(self,aid,actor,body,title=None,source=None,expected_revision=None,now=None):
+        import json
+        with self.db:
+            r,title,body,source=self.revision_content(aid,actor,body,title,source)
+            if expected_revision!=r['revision']:raise ValueError('Koncept se změnil; otevři nový náhled.')
+            if (title,body,source)==(r['title'],r['body'],r['source']):raise ValueError('Obsah nebyl změněn.')
+            self.db.execute('INSERT INTO article_revisions VALUES(?,?,?,?)',(aid,r['revision'],json.dumps(r,ensure_ascii=False),int(time.time() if now is None else now)))
+            cur=self.db.execute("UPDATE articles SET title=?,body=?,source=?,revision=revision+1,status='pending',reviewer=NULL,reviewed=NULL,reason=NULL,publish_at=NULL WHERE id=? AND revision=? AND status IN ('rejected','withdrawn')",
+                (title,body,source,aid,r['revision']))
+            if cur.rowcount!=1:raise ValueError('Koncept se změnil.')
+        return self.get(aid)
     def list(self, services, author=None, pending_only=False, limit=15):
         services = tuple(services)
         if not services:

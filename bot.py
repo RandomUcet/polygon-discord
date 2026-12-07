@@ -632,7 +632,7 @@ async def editorial_detail(i:discord.Interaction,cislo:int):
     except ValueError:return await respond(i,'Článek není dostupný.')
     if r['service'] not in services or await publication_target(i,r['service']) is None:return await respond(i,'Článek není dostupný.')
     e=article_embed(r['service'],r['title'],r['body'],r['source'])
-    e.add_field(name='Stav konceptu',value=f'#{cislo} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
+    e.add_field(name='Stav konceptu',value=f'#{cislo} · revize {r["revision"]} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
     if r['reason']:e.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
     if r['publish_at']:e.add_field(name='Termín publikace',value=f'<t:{r["publish_at"]}:F>',inline=False)
     if r['message_id']:e.add_field(name='Publikace',value=f'https://discord.com/channels/{GUILD_ID}/{r["channel_id"]}/{r["message_id"]}',inline=False)
@@ -649,11 +649,11 @@ async def editorial_review(i:discord.Interaction,cislo:int,schvalit:bool,poznamk
     # Explicit second step with the exact current content.
     if str(i.user.id)==r['author']:return await respond(i,'Vlastní článek musí posoudit jiný redaktor.')
     if r['status']!='pending':return await respond(i,'Článek už není ve frontě ke schválení.')
-    await i.followup.send(f'**Nezávislé posouzení — {"schválit" if schvalit else "vrátit"}**\n{"Odklad od potvrzení: "+str(za_minut)+" min." if schvalit else "Článek nebude zveřejněn."}\nOvěř fakta, zdroj, soukromí a vhodnost pro veřejnou komunitu. Potvrzením uložíš rozhodnutí.',embed=article_embed(r['service'],r['title'],r['body'],r['source']),view=ReviewDecision(i.user.id,cislo,schvalit,poznamka,za_minut),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    await i.followup.send(f'**Nezávislé posouzení — {"schválit" if schvalit else "vrátit"}**\n{"Odklad od potvrzení: "+str(za_minut)+" min." if schvalit else "Článek nebude zveřejněn."}\nOvěř fakta, zdroj, soukromí a vhodnost pro veřejnou komunitu. Potvrzením uložíš rozhodnutí.',embed=article_embed(r['service'],r['title'],r['body'],r['source']),view=ReviewDecision(i.user.id,cislo,schvalit,poznamka,za_minut,r['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 class ReviewDecision(discord.ui.View):
-    def __init__(self,uid,aid,approve,note,delay):
-        super().__init__(timeout=300);self.uid=uid;self.aid=aid;self.approve=approve;self.note=note;self.delay=delay;self.used=False
+    def __init__(self,uid,aid,approve,note,delay,revision):
+        super().__init__(timeout=300);self.uid=uid;self.aid=aid;self.approve=approve;self.note=note;self.delay=delay;self.revision=revision;self.used=False
     @discord.ui.button(label='Potvrdit rozhodnutí',style=discord.ButtonStyle.primary)
     async def confirm(self,i,button):
         if self.used or i.user.id!=self.uid:return await respond(i,'Toto rozhodnutí není dostupné.')
@@ -664,13 +664,36 @@ class ReviewDecision(discord.ui.View):
             if await publication_target(i,r['service']) is None:return await respond(i,'Oprávnění již není dostupné.')
             import time
             now=int(time.time())
-            r=ARTICLES.review(self.aid,i.user.id,self.approve,self.note,now+self.delay*60,now=now)
+            r=ARTICLES.review(self.aid,i.user.id,self.approve,self.note,now+self.delay*60,now=now,expected_revision=self.revision)
         except ValueError as exc:return await respond(i,str(exc))
         self.stop();await respond(i,f'Článek #{self.aid}: {ARTICLE_STATUS[r["status"]]}.')
     @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
     async def cancel(self,i,button):
         if self.used or i.user.id!=self.uid:return await respond(i,'Toto rozhodnutí není dostupné.')
         self.used=True;self.stop();await i.response.edit_message(content='Posouzení zrušeno.',embed=None,view=None)
+
+class RevisionDecision(discord.ui.View):
+    def __init__(self,uid,aid,rev,body,title,source):
+        super().__init__(timeout=300);self.uid=uid;self.aid=aid;self.rev=rev;self.body=body;self.title=title;self.source=source;self.used=False
+    @discord.ui.button(label='Předat novou revizi',style=discord.ButtonStyle.success)
+    async def confirm(self,i,button):
+        if self.used or i.user.id!=self.uid:return await respond(i,'Náhled není dostupný.')
+        self.used=True;self.stop();await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            r=ARTICLES.get(self.aid)
+            if await publication_target(i,r['service']) is None:return await respond(i,'Oprávnění již není dostupné.')
+            result=ARTICLES.revise(self.aid,i.user.id,self.body,self.title,self.source,self.rev)
+        except ValueError as exc:return await respond(i,str(exc))
+        await respond(i,f"Koncept #{self.aid}, revize {result['revision']}, čeká na nové nezávislé schválení.")
+@bot.tree.command(name='redakcni-upravit',description='Upravit vlastní vrácený či stažený koncept a předat znovu',guild=GUILD_OBJ)
+async def editorial_revise(i:discord.Interaction,cislo:int,text:str,nadpis:str|None=None,zdroj:str|None=None):
+    if not editorial_services(i):return await respond(i,'Redakce není dostupná.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        r,title,body,source=ARTICLES.revision_content(cislo,i.user.id,text,nadpis,zdroj)
+        if await publication_target(i,r['service']) is None:return await respond(i,'Oprávnění není dostupné.')
+    except ValueError as exc:return await respond(i,str(exc))
+    await i.followup.send('Náhled nové revize. U týdenního digestu zůstává původní výběr a odkazy, mění se pouze český kontext. Potvrzením se koncept vrátí do fronty, nikoli do veřejného kanálu.',embed=article_embed(r['service'],title,body,source),view=RevisionDecision(i.user.id,cislo,r['revision'],text,nadpis,zdroj),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 @bot.tree.command(name='redakcni-stahnout',description='Zastavit vlastní koncept nebo naplánovanou publikaci',guild=GUILD_OBJ)
 async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):

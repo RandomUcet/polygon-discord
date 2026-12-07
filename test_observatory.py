@@ -153,3 +153,15 @@ class ObservatoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
         self.assertEqual(self.ed.list(['brief']),[])
         self.assertEqual(self.o.db.execute('SELECT COUNT(*) FROM observatory_digests').fetchone()[0],0)
+
+    def test_digest_revision_keeps_source_selection(self):
+        cid=self.digest_seed()
+        aid=self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+        self.ed.review(aid,REVIEWER,False,'Doplň kontext',now=NOW)
+        with self.assertRaises(ValueError):self.ed.revise(aid,AUTHOR,'Nové české vysvětlení pro komunitu.',source='https://example.org/',expected_revision=1)
+        old=self.ed.get(aid)
+        new=self.ed.revise(aid,AUTHOR,'Nové české vysvětlení pro komunitu.',expected_revision=1)
+        self.assertEqual(new['title'],old['title'])
+        self.assertEqual(new['body'].split('**Výběr',1)[1],old['body'].split('**Výběr',1)[1])
+        self.assertEqual(new['status'],'pending')
+        self.assertEqual(self.o.db.execute('SELECT article_id FROM observatory_digests').fetchone()[0],aid)

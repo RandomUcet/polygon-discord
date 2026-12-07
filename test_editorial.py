@@ -61,3 +61,27 @@ class EditorialTests(unittest.TestCase):
     def test_withdraw_sending_denied(self):
         aid=self.article();self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100)
         with self.assertRaises(ValueError):self.store.withdraw(aid,AUTHOR,'Změna')
+
+    def test_revision_requires_new_approval_and_preserves_history(self):
+        aid=self.article();self.store.review(aid,REVIEWER,False,'Chybí kontext',now=100)
+        r=self.store.revise(aid,AUTHOR,'Nový kontext',expected_revision=1,now=110)
+        self.assertEqual((r['revision'],r['status'],r['reviewer']),(2,'pending',None))
+        self.assertEqual(self.store.due(120),[])
+        with self.assertRaises(ValueError):self.store.review(aid,REVIEWER,True,now=120,expected_revision=1)
+        self.store.review(aid,REVIEWER,True,now=120,expected_revision=2)
+        import json
+        old=json.loads(self.store.db.execute('SELECT snapshot FROM article_revisions').fetchone()[0])
+        self.assertEqual((old['body'],old['reason']),('Text','Chybí kontext'))
+    def test_revision_owner_state_and_version(self):
+        aid=self.article()
+        with self.assertRaises(ValueError):self.store.revise(aid,AUTHOR,'New',expected_revision=1)
+        self.store.withdraw(aid,AUTHOR,'Změna')
+        for actor,version in [(REVIEWER,1),(AUTHOR,2)]:
+            with self.assertRaises(ValueError):self.store.revise(aid,actor,'New',expected_revision=version)
+        self.assertEqual(self.store.get(aid)['status'],'withdrawn')
+    def test_revision_cannot_reopen_uncertain_send(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100);self.store.fail(aid,'Unknown')
+        with self.assertRaises(ValueError):self.store.revise(aid,AUTHOR,'New',expected_revision=1)
+    def test_revision_requires_source(self):
+        aid=self.article();self.store.withdraw(aid,AUTHOR,'Změna')
+        with self.assertRaises(ValueError):self.store.revise(aid,AUTHOR,'New',source='',expected_revision=1)

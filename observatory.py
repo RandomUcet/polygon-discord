@@ -186,7 +186,7 @@ class Observatory:
         if feed not in SOURCES or not 1<=len(ids)<=5 or len(set(ids))!=len(ids) or any(type(v) is not int or v<=0 for v in ids):
             raise ValueError('Vyber 1–5 různých podnětů z jednoho zdroje.')
         context=context.strip()
-        if not 20<=len(context)<=1200:raise ValueError('Vlastní český kontext musí mít 20–1200 znaků.')
+        if not 20<=len(context)<=1200 or '**Výběr ze zdroje — nikoli úplný soupis**' in context:raise ValueError('Vlastní český kontext musí mít 20–1200 znaků.')
         # Escape external Markdown and prevent source text from injecting mentions.
         def literal(s):
             return re.sub(r'([\\*_~\x60|\[\]()#])',r'\\\1',s).replace('<','‹').replace('>','›').replace('@','＠')
