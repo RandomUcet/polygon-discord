@@ -2,6 +2,7 @@
 import sqlite3,time,unicodedata
 from datetime import datetime,timezone
 from pathlib import Path
+from event_notifications import schema,enqueue
 
 TYPES={'workshop':'Workshop','talk':'Přednáška','meetup':'Komunitní setkání','ctf':'CTF / soutěž','other':'Ostatní'}
 STATES={'draft':'Koncept','open':'Registrace otevřena','cancelled':'Zrušeno','finished':'Ukončeno'}
@@ -37,6 +38,7 @@ class Events:
         );
         CREATE INDEX IF NOT EXISTS events_state ON events(status,starts);
         """)
+        schema(self.db)
         self.db.commit()
     def get(self,eid):
         r=self.db.execute('SELECT * FROM events WHERE id=?',(eid,)).fetchone()
@@ -88,8 +90,10 @@ class Events:
             if not old:self.db.commit();return False
             self.db.execute('DELETE FROM event_regs WHERE event=? AND member=?',(eid,str(uid)))
             if old=='confirmed':
-                next_member=self.db.execute("SELECT seq FROM event_regs WHERE event=? AND status='waiting' ORDER BY seq LIMIT 1",(eid,)).fetchone()
-                if next_member:self.db.execute("UPDATE event_regs SET status='confirmed' WHERE seq=?",(next_member['seq'],))
+                next_member=self.db.execute("SELECT seq,member FROM event_regs WHERE event=? AND status='waiting' ORDER BY seq LIMIT 1",(eid,)).fetchone()
+                if next_member:
+                    self.db.execute("UPDATE event_regs SET status='confirmed' WHERE seq=?",(next_member['seq'],))
+                    enqueue(self.db,eid,next_member['seq'],next_member['member'],'promotion',now,r['starts'])
             self.db.commit();return True
         except Exception:self.db.rollback();raise
     def close(self,eid,actor,action,note,override=False,now=None):
@@ -104,6 +108,9 @@ class Events:
                 if r['status']!='open' or now<r['ends']:raise ValueError('Akci lze ukončit až po jejím termínu.')
             else:raise ValueError('Neplatná změna.')
             self.db.execute('UPDATE events SET status=?,note=? WHERE id=?',(action,note,eid))
+            if action=='cancelled' and r['status']=='open':
+                for reg in self.db.execute('SELECT seq,member FROM event_regs WHERE event=?',(eid,)).fetchall():
+                    enqueue(self.db,eid,reg['seq'],reg['member'],'cancelled',now,now+48*3600)
         return self.get(eid)
     def listing(self,mode,uid,page=1,now=None):
         now=int(time.time()) if now is None else now

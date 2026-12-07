@@ -7,6 +7,8 @@ from challenge_ui import register as register_challenges, sync_challenge_panel
 from observatory import Observatory
 from observatory_ui import ObservatoryService
 from events import Events
+from event_notifications import Notices
+from event_notifications_ui import NotificationService
 from events_ui import register as register_events, sync_events_panel
 from voice import VoiceRooms
 from voice_ui import DynamicVoice
@@ -78,6 +80,7 @@ class Polygon(discord.Client):
                     self.installed=True
             if not stats.is_running():stats.start()
             if not gateway_worker.is_running():gateway_worker.start()
+            if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
             if not voice_worker.is_running():voice_worker.start()
             if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
             if not editorial_worker.is_running():
@@ -642,6 +645,16 @@ register_gateway(bot,GUILD_OBJ,GATEWAY,embed,respond,check_guild)
 @tasks.loop(minutes=5)
 async def gateway_worker():
     if bot.installed:await GATEWAY.collect()
+
+NOTICES=Notices(EVENTS)
+NOTICES.recover()
+NOTIFICATIONS=NotificationService(bot,GUILD_OBJ,CHANNELS.get('events'),NOTICES,os.environ.get('POLYGON_EVENT_DM','0')=='1')
+NOTIFICATIONS.register(embed,respond,check_guild)
+
+@tasks.loop(seconds=30)
+async def notification_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None:await NOTIFICATIONS.collect(g)
 
 @bot.tree.error
 async def error(i,error):

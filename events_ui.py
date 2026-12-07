@@ -115,7 +115,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         if r['status']=='cancelled' and r['reviewer'] is None and not staff(i):return await respond(i,'Akce není dostupná.')
         kw={'embed':card(r,i.user.id),'ephemeral':True,'allowed_mentions':none}
         if r['status']=='open' and r['starts']>time.time() and eligible(i):
-            kw.update(view=RSVP(i.user.id,cislo),content='Registrací souhlasíš s evidencí svého Discord ID a stavu registrace pro pořadatele. Účast je dobrovolná a zdarma. Automatické zprávy do DM neposíláme; stav kontroluj přes /akce moje.')
+            kw.update(view=RSVP(i.user.id,cislo),content='Registrací souhlasíš s evidencí svého Discord ID a stavu registrace pro pořadatele. Účast je dobrovolná a zdarma. Stav kontroluj přes /akce moje. Dobrovolná soukromá upozornění nastavíš přes /akce upozorneni.')
         await i.response.send_message(**kw)
     @group.command(name='ucastnici',description='Neveřejný seznam registrací pro pořadatele akce')
     async def roster(i:discord.Interaction,cislo:int,strana:app_commands.Range[int,1,100]=1):
@@ -138,7 +138,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError as exc:return await respond(i,str(exc))
         def op(j):
             r=store.close(cislo,j.user.id,stav.value,duvod,admin(j));return 'Stav akce: '+STATES[r['status']]+'. Registrace zůstávají v neveřejné evidenci.'
-        await i.response.send_message('Potvrzením změníš stav akce. Automatické upozornění účastníkům se neodešle; pořadatel musí změnu oznámit.',embed=card(r,i.user.id),view=Confirm(i.user.id,op),ephemeral=True,allowed_mentions=none)
+        await i.response.send_message('Potvrzením změníš stav akce. Přihlášení k dobrovolným upozorněním mohou dostat DM, je-li doručování aktivní. Pořadatel stále musí změnu oznámit.',embed=card(r,i.user.id),view=Confirm(i.user.id,op),ephemeral=True,allowed_mentions=none)
     class EventsPanel(discord.ui.View):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Nadcházející akce',style=discord.ButtonStyle.primary,custom_id='polygon:events:upcoming:v1')

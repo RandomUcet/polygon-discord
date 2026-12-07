@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (state/f'{guild}.json').write_text(json.dumps(roles))
     (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
     os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
-    for key in ('DISCORD_TOKEN','POLYGON_CYRIS_ORIGIN','POLYGON_INTRANET_ORIGIN','POLYGON_GITHUB_RELEASE'):os.environ.pop(key,None)
+    for key in ('DISCORD_TOKEN','POLYGON_CYRIS_ORIGIN','POLYGON_INTRANET_ORIGIN','POLYGON_GITHUB_RELEASE','POLYGON_EVENT_DM'):os.environ.pop(key,None)
     import asyncio
     async def verify():
         import bot
@@ -35,18 +35,19 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not bot.bot.intents.members and not bot.bot.intents.message_content
         assert bot.bot._connection.member_cache_flags.voice and not bot.bot._connection.member_cache_flags.joined
         events=bot.bot.tree.get_command('akce',guild=bot.GUILD_OBJ)
-        assert {c.name for c in events.commands}=={'pripravit','schvalit','prehled','moje','fronta','poradam','detail','ucastnici','ukoncit'}
+        assert {c.name for c in events.commands}=={'pripravit','schvalit','prehled','moje','fronta','poradam','detail','ucastnici','ukoncit','upozorneni'}
         obs=bot.bot.tree.get_command('observatory',guild=bot.GUILD_OBJ)
         assert {c.name for c in obs.commands}=={'fronta','detail','odlozit','stav'}
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
         assert {c.name for c in challenges.commands}=={'pripravit','schvalit','prehled','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura'}
+        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura','automatizace'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
         assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
+        assert not bot.NOTIFICATIONS.enabled
         bot.CHALLENGES.db.close()
         bot.EVENTS.db.close()
         bot.VOICE_ROOMS.db.close()
