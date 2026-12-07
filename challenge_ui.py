@@ -56,7 +56,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         def __init__(self,uid,cid):
             super().__init__(timeout=300);self.uid=uid;self.cid=cid
         async def on_submit(self,i):
-            if i.user.id!=self.uid or not participate(i):return await respond(i,'Formulář není dostupný.')
+            if i.user.id!=self.uid or not participate(i) or staff(i):return await respond(i,'Formulář není dostupný.')
             try:aid=store.submit(self.cid,i.user.id,self.answer.value)
             except ValueError as exc:return await respond(i,str(exc))
             await respond(i,f'Řešení #{aid} je neveřejně uloženo. Hodnotitel poskytne zpětnou vazbu. Stav sleduj přes /vyzvy moje.')
@@ -65,7 +65,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             super().__init__(timeout=180);self.uid=uid;self.cid=cid
         @discord.ui.button(label='Odevzdat řešení',style=discord.ButtonStyle.primary)
         async def solve(self,i,button):
-            if i.user.id!=self.uid or not participate(i):return await respond(i,'Formulář není dostupný.')
+            if i.user.id!=self.uid or not participate(i) or staff(i):return await respond(i,'Formulář není dostupný.')
             await i.response.send_modal(Submit(self.uid,self.cid))
     @group.command(name='pripravit',description='Připravit koncept praktické výzvy')
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],obtiznost=[app_commands.Choice(name=v,value=k) for k,v in LEVELS.items()])
@@ -151,7 +151,9 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         if not read(i):return await respond(i,'Žebříček není dostupný.')
         e=embed('Polygon | Výzvy','Pouze dobrovolně zveřejněné výsledky. Body neudělují pravomoci ani přístup do laboratoře.',0xE6C57C,'LEARNING / SCOREBOARD')
         rows=store.scoreboard()
-        e.add_field(name='Výsledky',value='\n'.join(f"{n}. <@{r['member']}> · {r['points']} b · {r['solved']} výzev" for n,r in enumerate(rows,1)) or 'Zatím bez zveřejněných výsledků.',inline=False)
+        if not rows:e.add_field(name='Výsledky',value='Zatím bez zveřejněných výsledků.',inline=False)
+        for start in range(0,len(rows),5):
+            e.add_field(name=f'Pořadí {start+1}–{min(start+5,len(rows))}',value='\n'.join(f"{n}. <@{r['member']}> · {r['points']} b · {r['solved']} výzev" for n,r in enumerate(rows[start:start+5],start+1)),inline=False)
         await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
     @group.command(name='viditelnost',description='Změnit dobrovolné zveřejnění výsledků v žebříčku')
     async def visibility(i:discord.Interaction,zverejnit:bool):
