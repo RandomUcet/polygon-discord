@@ -22,6 +22,6 @@ def register(bot,guild,service,embed,respond,check_guild):
             if r.last_verified and r.last_verified!=r.checked:lines.append(f'Poslední ověřená odpověď <t:{r.last_verified}:R>')
             for k,v in r.detail:lines.append(f'{k}: '+(f'<t:{v}:D>' if isinstance(v,int) else TRANSLATE.get(v,v)))
             e.add_field(name=LABELS[key],value='\n'.join(lines),inline=False)
-        e.add_field(name='Rozsah','Zdraví API není důkazem funkčnosti celé laboratoře. Verze vydání na GitHubu nemusí být nasazenou verzí. Nepřipojené služby nejsou výpadek.',inline=False)
+        e.add_field(name='Rozsah',value='Zdraví API není důkazem funkčnosti celé laboratoře. Verze vydání na GitHubu nemusí být nasazenou verzí. Nepřipojené služby nejsou výpadek.',inline=False)
         await i.followup.send(embed=e,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
     return group

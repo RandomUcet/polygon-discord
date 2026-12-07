@@ -38,9 +38,9 @@ def origin(value):
 
 def config(env):
     result={}
-    for key,variable,paths in [
-        ('cyris','POLYGON_CYRIS_ORIGIN',{'cyris':'/health','readiness':'/health/ready'}),
-        ('intranet','POLYGON_INTRANET_ORIGIN',{'intranet':'/api/health'})]:
+    for variable,paths in [
+        ('POLYGON_CYRIS_ORIGIN',{'cyris':'/health','readiness':'/health/ready'}),
+        ('POLYGON_INTRANET_ORIGIN',{'intranet':'/api/health'})]:
         try:
             root=origin(env.get(variable))
             for name,path in paths.items():result[name]=Endpoint(root+path if root else None)
@@ -118,7 +118,7 @@ class Gateway:
             now=int(self.clock())
             state,detail=interpret(key,status,payload,now)
             self.results[key]=Result(state,now,detail,now)
-        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,OverflowError,OSError):
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,OverflowError,OSError,RecursionError):
             self.results[key]=Result('unavailable',int(self.clock()),(),old.last_verified if old else None)
     async def collect(self):
         if self.lock.locked():return
