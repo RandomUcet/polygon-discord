@@ -25,7 +25,7 @@ class AuditUITests(unittest.IsolatedAsyncioTestCase):
         for c in (self.cat,self.ch):
             c.overwrites=policy(self.g,self.staff,self.g.me)
             c.permissions_for.return_value=SimpleNamespace(view_channel=False)
-        self.hook=SimpleNamespace(id=202,type=discord.WebhookType.incoming,channel_id=201,guild_id=G,user=SimpleNamespace(id=BOT),token='synthetic-token',send=AsyncMock())
+        self.hook=SimpleNamespace(id=202,type=discord.WebhookType.incoming,channel_id=201,guild_id=G,user=SimpleNamespace(id=BOT),token='synthetic-token',send=AsyncMock(return_value=SimpleNamespace(id=203,webhook_id=202,channel=self.ch)))
         self.ch.webhooks=AsyncMock(return_value=[self.hook])
         self.bot.fetch_channel.side_effect=lambda cid:{200:self.cat,201:self.ch}[cid]
         self.embed=lambda t,d,c,s:discord.Embed(title=t,description=d,color=c)
@@ -34,7 +34,7 @@ class AuditUITests(unittest.IsolatedAsyncioTestCase):
         self.hook.send.assert_awaited_once()
         kw=self.hook.send.call_args.kwargs
         self.assertNotIn('synthetic-token',str(kw['embed'].to_dict()))
-        self.store.finish.assert_called_once_with(self.store.due.return_value[0],'sent')
+        self.store.finish.assert_called_once_with(self.store.due.return_value[0],'sent',(201,202,203))
     async def test_acl_drift_blocks_send(self):
         self.ch.overwrites[self.default]=discord.PermissionOverwrite(view_channel=True)
         await self.s.collect(self.g,self.embed)
@@ -75,3 +75,8 @@ class AuditUITests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(p[self.default].view_channel)
         self.assertFalse(p[self.staff[0]].manage_webhooks);self.assertFalse(p[self.staff[0]].send_messages)
         self.assertTrue(p[self.g.me].manage_webhooks)
+
+    async def test_unverified_receipt_not_marked_sent(self):
+        self.hook.send.return_value.webhook_id=999
+        await self.s.collect(self.g,self.embed)
+        self.store.finish.assert_called_once_with(self.store.due.return_value[0],'uncertain')

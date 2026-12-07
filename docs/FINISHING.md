@@ -15,3 +15,5 @@ Development candidate and production readiness are distinct. Current repository 
 Audit destination expansion: all 17 requested channels now have actual bounded source adapters in the integration branch. Remaining coverage is invite attribution, Discord audit-log actor correlation, complete resource/achievement/automation lifecycle coverage, full retention and live verification. See AUDIT.md. Do not equate destination count with complete logging coverage.
 
 Anti-Scam increment: optional local configured domain detection, signal-only and no external URL fetch. Empty list by default; live intent and content boundaries need verification. External reputation and automatic link actions are not implemented. This is partial coverage, not a fully validated replacement for native AutoMod.
+
+Audit-copy retention: explicit owner policy, preview, protected records, exact webhook receipt deletion and bounded retry implemented (RETENTION.md). Not yet live-verified; full retention for sanctions, tickets, incidents, backups and legacy untracked Discord messages remains open. No automatic deletion enabled by default.
