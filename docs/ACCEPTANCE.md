@@ -1,0 +1,57 @@
+# Polygon 3.0 — live acceptance protocol
+
+Status: NOT EXECUTED. This protocol supplements RELEASE.md and PRODUCT.md, not a waiver. Test one exact candidate commit and its archive. Use a separate guild, separate installer maps and data, same application, with the old bot stopped before starting any gateway runtime. Never copy production member data into staging. Explicitly confirm staging guild ID; do not use the production guild 1579192544305221632. No live credentials or screenshots containing private information in Git. Synthetic accounts/fixtures only, human-operated Discord clients (no self-bots). Use actual desktop and mobile clients.
+
+## Roles and evidence
+
+O = owner; A = mapped Administrator role **without** Discord Administrator; M = moderator; E = editorial team member; L = education/challenge reviewer; U and V = two distinct ordinary members; B = the bot with scoped rights. Confirm the role inventory and exact guild ID before any action. Test optional member/content intent separately, only when authorized; default runtime requires neither. Capture candidate SHA, UTC time, scenario ID, actor role, expected/observed result, PASS/FAIL/BLOCKED, redacted screenshot or local log reference. No tokens, invite codes, ticket text, private IDs, or webhook URLs in evidence committed to Git. A missing scenario is NOT RUN, never PASS. Any change to candidate code invalidates affected evidence; repeat affected and regression scenarios. Confirm cleanup of synthetic records separately; no blanket purge.
+
+## Live matrix
+
+| ID | Actor | Steps and required observation |
+|---|---|---|
+| PL-01 | O/B | Run verified snapshot preflight; record findings. Start candidate only on staging, check startup and guild-scoped command sync. No global command mutation or production activity. |
+| PL-02 | O/B | Restart twice with same staging maps and data. Existing object/message IDs remain stable, no duplicate panels or workers. |
+| PL-03 | O/B | Back up staged data, verify and rehearse upgrade on separate copy; compare representative ticket, sanction, event, article and challenge records; restore original snapshot and compare hashes. |
+| PL-04 | O/B | Review projected permissions, then stage scoped privileges without standing Administrator. Repeat all positive and negative operations; permission audit is not proof by itself. |
+| UX-01 | U/V | Welcome, directory, /zacni, /polygon, /napoveda; verify Czech copy, navigation, actual command mentions and private response on desktop and mobile. |
+| UX-02 | U | /role and /profil: add/remove allowed profile role; verify no rights change beyond profile. Attempt privileged role, cross-user component and stale selection; denied. |
+| UX-03 | M/E/O | Compare Navigator team and Control Centre visibility; owner-only links absent for ordinary roles; refresh after role revocation. |
+| DE-01 | U/V | Open each of four ticket types with synthetic text. Another member cannot view, fetch or use controls; second active ticket refused; no intake sent before correct ACL. |
+| DE-02 | M/A | Claim, change state/priority, transfer to current staff. Attempt transfer to ordinary or timed-out member; denied. Revoke staff role before confirmation; denied. |
+| DE-03 | U/M | Close and reopen same ticket, preserve message ID; closed member cannot send, react or create/write threads; test actual existing thread and webhook access. Attempt reopening when another active ticket exists; denied. |
+| DE-04 | A/O | Induce permission failure during closure on synthetic ticket, verify pending status and explicit /desk overit; no blind retry. Confirm retained-channel capacity warning and approved archival procedure before acceptance. |
+| MO-01 | M/U | Warn and timeout synthetic ordinary member; confirm hierarchy and explicit confirmation. Attempt action against owner/staff, self and higher roles; denied. |
+| MO-02 | U/M/A | Submit appeal; original actor cannot adjudicate own action; independent review records result without pretending to undo timeout. |
+| MO-03 | O/U/M | Activate audit in staging, verify 17 owned webhook destinations and read-only staff policy. Trigger sample events; verify no message contents or secrets; tamper ACL or add foreign webhook, delivery stops. |
+| MO-04 | O/U/M | Configure flood, mass mention and join burst in synthetic channels. Check threshold, cooldown, exemptions, incident review, default no sanctions and explicit warning mode. No live raids or real spam campaigns. |
+| MO-05 | O/U | Enable content intent only if approved; synthetic reserved .example domain denylist and benign links; test exact/subdomain match, no URL visit, no private text capture. Restore default policy. |
+| MO-06 | O | Preview retention; use synthetic aged receipts only. Verify exact owned webhook deletion, pinned/held/untracked/uncertain rows preserved. Do not delete real member data. |
+| ED-01 | E/M | Draft sourced article, independent approval, scheduled publication in staging. Remove reviewer role before send; block. Check no duplicate send after ambiguous failure or restart. |
+| ED-02 | E | Enable approved feed, verify real source response or clear disabled/unavailable state, dedup and reviewed draft; malformed response and timeout covered with controlled fixture. Verify security/technology digest workflow separately. |
+| KN-01 | U/E | Submit resource with attribution and explicit consent; independent review, accent-insensitive search, duplicate link handling, removal and private pending items. |
+| CO-01 | U/V/M | Suggest, review, vote once, decide, withdraw; no private data leaked. Test limits and denied unauthorized review. |
+| CO-02 | U/E/O | Prepare and review event, register/waitlist/leave, promotion and cancellation, optional private reminder, disabled DM handling; actual event discovery and external opportunity coverage recorded separately. |
+| CO-03 | U/V/M | Starboard nomination threshold, author consent, independent review, edited-message revalidation, withdrawal; private achievement/scoreboard opt-in and no access escalation. |
+| VO-01 | U/V/O | Activate dedicated voice category, join/create, rename, limit, transfer and empty-room cleanup; preserve unmanaged rooms, test reconnect and owner departure. |
+| CH-01 | L/U/V | Curated authorized lab challenge, independent review, private rubric, submission and grading; rejected duplicate or excessive attempts; opt-in scoreboard. Verify no real production access and document lab provisioning availability. |
+| IN-01 | O | Check actual configured CYRIS/intranet/GitHub endpoints or explicit disabled state. Verify stale/error states, no fake metrics or leaked secrets. Record CYLAB/CzechCybertron coverage separately. |
+| AU-01 | O/U | Weekly/monthly aggregate digests opt-in, actual private delivery on a controlled boundary; no prior-owner delivery or public fallback; event DMs and blocked DMs observed separately. |
+| QA-01 | O/B | Disconnect/reconnect, controlled API failure, rate-limit and duplicate-interaction fixtures; verify workers recover and pending remote mutations are not blindly repeated. |
+| QA-02 | O | Review all representative forms, messages, error and empty states on both clients. Approved graphics only, preserve custom panel edits; capture evidence. |
+| RL-01 | O | Compare actual installed 1.0 snapshot with verified candidate, rehearse rollback without changing Discord, record server-side rollback actions separately. |
+| RL-02 | O | Approve full scope or explicitly renegotiate outstanding items, privacy/retention policy, reviewed evidence and exact artifact/commit. Only then authorize one production upgrade. |
+
+## Unresolved functional work (not just live QA)
+
+- Desk: retained rooms count toward capacity; specialized team routing, approved retention and moderation-case linkage remain incomplete.
+- Editorial/Observatory: public security/technology digest workflow, complete revision/reconciliation lifecycle remain incomplete.
+- Knowledge: explicit licence and forum integration acceptance still outstanding.
+- Events/opportunities: external opportunity workflow and native discovery incomplete.
+- Challenges: actual authorized lab provisioning and curated content not verified.
+- Integrations: CYLAB/CloudStack and CzechCybertron coverage incomplete; actual optional endpoints not verified.
+- Guard: full native AutoMod replacement, raid lockdown, reputation coverage and invite attribution incomplete.
+- Privacy: full domain/backup retention policy; audit-copy policy is not enough.
+- Official artwork and actual client review outstanding.
+
+Do not mark any of these complete based on this protocol, CI alone, or a zero-finding preflight. Existing production stays unchanged.

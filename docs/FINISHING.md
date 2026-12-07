@@ -29,3 +29,5 @@ Offline upgrade rehearsal now restores a separate verified snapshot copy and ini
 Distribution: exact-commit allowlisted development ZIP, per-file checksums and extracted-runtime smoke added to the existing Python 3.12 CI job. No stable publication; dependency lock, live acceptance and owner-approved cutover remain open.
 
 Read-only Discord preflight now accepts a verified offline snapshot, uses authenticated REST only (no gateway, command sync, runtime startup or guild mutations), checks current identity maps, bot permissions, case metadata and panel ownership, and re-verifies source snapshot integrity. See PREFLIGHT.md. Actual live run requires the operator's local token/snapshot; results not yet collected. Does not replace staging.
+
+Live acceptance protocol: [ACCEPTANCE.md](ACCEPTANCE.md) provides 31 explicit scenarios across the product, distinct human test roles, negative checks, failure/restart evidence, redaction and remaining functional gaps. NOT EXECUTED. Desk authorization now checks fresh raw role IDs, denies timed-out staff and verifies channel identity after mutation. No release criteria waived.

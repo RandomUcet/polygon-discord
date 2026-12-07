@@ -22,3 +22,5 @@ Development change: `run.py` now acquires a state-directory process lock before 
 ## Consolidation quality review
 
 See [QUALITY.md](QUALITY.md) for cross-module defects, required evidence and review order. It supplements, never replaces, the original release gates.
+
+Use [ACCEPTANCE.md](ACCEPTANCE.md) for the staging role matrix and evidence protocol. It does not mark any gate complete.
