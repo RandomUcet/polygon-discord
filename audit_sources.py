@@ -1,6 +1,5 @@
 """Privacy-minimal optional audit adapters. No invite codes, URLs, text or raw errors."""
 import logging,sqlite3
-import discord
 LOG=logging.getLogger('polygon.audit.sources')
 
 def emit(audit,stream,event,**kwargs):
