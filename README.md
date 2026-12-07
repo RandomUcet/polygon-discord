@@ -35,3 +35,5 @@ Feature documentation describes capabilities and limitations. Optional external 
 ## State and release
 
 [Recovery](docs/RECOVERY.md) documents offline snapshot/verify/restore. Never commit tokens, private data, state or backups. Restore produces a separate directory and cannot undo Discord-side mutations. Do not start two hosts with different copies of the same state and token. Production rollout instructions will be finalized only after actual staging, backup/restore and rollback validation. No new installation or version is requested now.
+
+[Offline upgrade rehearsal](docs/UPGRADE.md) prepares a separate migration candidate without connecting to Discord. This is not a stable installer or production cutover.
