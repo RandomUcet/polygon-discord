@@ -2,6 +2,7 @@ import asyncio, logging, os, sys, math
 from editorial import Editorial
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
+from audit_sources import Sources
 from guard import Guard
 from guard_ui import GuardService
 from guard_reactions import Reactions
@@ -68,7 +69,7 @@ def embed(title, description, color=ACCENT, section='COMMUNITY'):
 
 class Polygon(discord.Client):
     def __init__(self):
-        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True
+        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
@@ -115,6 +116,10 @@ class Polygon(discord.Client):
     async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
     async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
     async def on_raw_bulk_message_delete(self,payload):AUDIT.bulk_message(payload)
+    async def on_invite_create(self,invite):AUDIT_SOURCES.invite(invite,'invite_created')
+    async def on_invite_delete(self,invite):AUDIT_SOURCES.invite(invite,'invite_deleted')
+    async def on_guild_role_update(self,before,after):AUDIT_SOURCES.role(before,after)
+    async def on_guild_channel_update(self,before,after):AUDIT_SOURCES.channel(before,after)
     async def on_member_remove(self,member):
         if AUDIT_MEMBERS:AUDIT.member_event(member,'member_leave')
     async def on_member_update(self,before,after):
@@ -673,7 +678,8 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
-register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,Recognition(CULTURE),embed,respond,check_guild)
+RECOGNITION=Recognition(CULTURE)
+register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_guild)
 
 register_intelligence(bot,GUILD_OBJ,Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS),embed,respond,check_guild)
 
@@ -698,6 +704,9 @@ AUDIT_STORE=AuditStream(MODERATION,CASES)
 AUDIT_STORE.recover()
 AUDIT=AuditService(bot,GUILD_OBJ,STATE,ROLES,CHANNELS,AUDIT_STORE,MOD_GUARD)
 AUDIT.register(embed,respond,check_guild)
+AUDIT_SOURCES=Sources(AUDIT_STORE,AUDIT,GUILD_OBJ)
+KNOWLEDGE.audit=AUDIT_STORE
+RECOGNITION.audit=AUDIT_STORE
 GUARD_STORE=Guard(AUDIT_STORE)
 GUARD=GuardService(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES,AUDIT_MEMBERS)
 GUARD.register(embed,respond,check_guild)
@@ -706,7 +715,9 @@ GUARD_REACTIONS=Reactions(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES)
 @tasks.loop(seconds=30)
 async def audit_worker():
     g=bot.get_guild(GUILD_ID)
-    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('audit',lambda:AUDIT.collect(g,embed))
+    if g is not None and bot.is_ready() and not g.unavailable:
+        AUDIT_SOURCES.poll(GATEWAY,HEALTH,WORKERS,NOTICES)
+        await HEALTH.run('audit',lambda:AUDIT.collect(g,embed))
 
 HEALTH=WorkerHealth()
 WORKERS={'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}

@@ -1,6 +1,7 @@
 """Opt-in reviewed resource catalogue. No remote fetch or message copying."""
 import sqlite3, time, unicodedata, re
 from pathlib import Path
+from audit_sources import emit
 from urllib.parse import urlsplit, urlunsplit
 
 TOPICS={'security':'Kyberbezpečnost','network':'Sítě','systems':'Linux a infrastruktura','dev':'Vývoj softwaru','data':'Data a AI','hardware':'Hardware a IoT','society':'Technologie a společnost','other':'Ostatní'}
@@ -32,6 +33,7 @@ def folded(text):
 
 class Knowledge:
     def __init__(self,path):
+        self.audit=None
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         self.db=sqlite3.connect(path);self.db.row_factory=sqlite3.Row
         self.db.create_function('folded',1,folded,deterministic=True)
@@ -79,12 +81,14 @@ class Knowledge:
             cur=self.db.execute("""UPDATE knowledge SET status=?,reviewer=?,note=?,updated=?
             WHERE id=? AND status='pending' AND author<>?""",('published' if approve else 'returned',str(reviewer),note,int(time.time()),aid,str(reviewer)))
             if cur.rowcount!=1:raise ValueError('Stav návrhu se mezitím změnil.')
+        if approve:emit(self.audit,'resources','resource_published',object_id=aid)
         return self.get(aid)
     def remove(self,aid,actor,staff=False):
         with self.db:
             row=self.get(aid)
             if row['author']!=str(actor) and not staff:raise ValueError('Položka není dostupná.')
             self.db.execute('DELETE FROM knowledge WHERE id=?',(aid,))
+        if row['status']=='published':emit(self.audit,'resources','resource_removed',object_id=aid)
     def search(self,query='',topic=None,language=None,page=1):
         query=clean(query,100,False)
         if (topic is not None and topic not in TOPICS) or (language is not None and language not in LANGUAGES):raise ValueError('Neplatný filtr.')

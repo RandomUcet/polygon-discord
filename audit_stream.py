@@ -13,6 +13,13 @@ STREAMS={
  'tickets':('「🎫」tickets','Životní cyklus případů'),
  'incidents':('「🚨」incidents','Posouzení incidentů'),
  'updates':('「🔧」updates','Změny konfigurace'),
+ 'invites':('「🎟️」invites','Životní cyklus pozvánek'),
+ 'resources':('「💾」resources','Schválené znalostní zdroje'),
+ 'ranking':('「🏅」ranking','Komunitní ocenění'),
+ 'infrastructure':('「📡」infrastructure','Stav externích služeb'),
+ 'automation':('「⚙️」automation','Stav doručování'),
+ 'permissions':('「🔑」permissions','Změny oprávnění'),
+ 'health':('「🩺」health','Stav pracovních smyček'),
 }
 MAX_PENDING=3000
 class AuditStream:

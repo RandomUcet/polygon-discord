@@ -1,6 +1,7 @@
 """Consent-based, link-only community recognition in the existing culture DB."""
 import re,time
 from core import snowflake
+from audit_sources import emit
 
 SOURCE_KEYS=('show','discussion','development','general')
 THRESHOLD=3
@@ -11,7 +12,7 @@ def parse_link(value,guild):
 
 class Recognition:
     def __init__(self,culture):
-        self.db=culture.db
+        self.db=culture.db;self.audit=None
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS highlights(
           id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, message TEXT NOT NULL UNIQUE,
@@ -54,10 +55,12 @@ class Recognition:
             self.db.commit();return cid
         except Exception:self.db.rollback();raise
     def unvote(self,cid,voter):
+        removed=False
         with self.db:
             self.db.execute('UPDATE highlight_votes SET active=0 WHERE highlight=? AND voter=?',(cid,str(voter)))
             if self.count(cid)<THRESHOLD:
-                self.db.execute("UPDATE highlights SET status='pending',reviewer=NULL WHERE id=? AND status='published'",(cid,))
+                removed=bool(self.db.execute("UPDATE highlights SET status='pending',reviewer=NULL WHERE id=? AND status='published'",(cid,)).rowcount)
+        if removed:emit(self.audit,'ranking','highlight_withdrawn',object_id=cid)
     def consent(self,cid,author,yes):
         with self.db:
             r=self.get(cid)
@@ -65,6 +68,7 @@ class Recognition:
             desired=1 if yes else -1
             if r['consent']==desired:return
             self.db.execute("UPDATE highlights SET consent=?,status='pending',reviewer=NULL WHERE id=?",(desired,cid))
+        if r['status']=='published':emit(self.audit,'ranking','highlight_withdrawn',object_id=cid)
     def approve(self,cid,reviewer,revision='original'):
         with self.db:
             r=self.get(cid)
@@ -73,10 +77,12 @@ class Recognition:
             if self.db.execute('SELECT 1 FROM highlight_votes WHERE highlight=? AND voter=? AND active=1',(cid,str(reviewer))).fetchone():
                 raise ValueError('Vlastní nominaci musí posoudit jiný člen týmu.')
             self.db.execute("UPDATE highlights SET status='published',reviewer=?,reviewed_revision=? WHERE id=?",(str(reviewer),revision,cid))
+        if r['status']!='published':emit(self.audit,'ranking','highlight_published',object_id=cid)
     def hide(self,cid):
         with self.db:
-            self.get(cid)
+            r=self.get(cid)
             self.db.execute("UPDATE highlights SET status='hidden' WHERE id=?",(cid,))
+        if r['status']=='published':emit(self.audit,'ranking','highlight_withdrawn',object_id=cid)
     def listing(self,mode,uid=None,page=1):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
         if mode=='public':where,params="h.status='published' AND h.consent=1",[]
