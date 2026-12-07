@@ -15,9 +15,9 @@ with tempfile.TemporaryDirectory() as tmp:
     async def verify():
         import bot
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
-        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti'}
+        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil'}
         assert expected <= commands, expected-commands
-        for view in (bot.TicketPanel(),bot.ClosePanel()):
+        for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView()):
             assert view.is_persistent(), type(view).__name__
         e=bot.desk_embed(); assert len(e.fields)<=25 and len(e)<=6000
         for field in e.fields: assert len(field.name)<=256 and len(field.value)<=1024

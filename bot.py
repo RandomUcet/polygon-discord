@@ -2,6 +2,7 @@ import asyncio, logging, os, sys, math
 from editorial import Editorial
 from knowledge import Knowledge
 from knowledge_ui import register as register_knowledge
+from community_ui import register as register_community, sync_welcome_panel
 from pathlib import Path
 import discord
 from discord import app_commands
@@ -32,7 +33,7 @@ class Polygon(discord.Client):
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags.none(),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
-        self.add_view(TicketPanel()); self.add_view(ClosePanel())
+        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView())
         # Never sync global commands or touch another guild.
         await self.tree.sync(guild=GUILD_OBJ)
     async def on_ready(self):
@@ -41,7 +42,9 @@ class Polygon(discord.Client):
                 if not self.installed:
                     g=self.get_guild(GUILD_ID)
                     if not g: raise RuntimeError('Bot není na cílovém serveru')
-                    await setup(g); self.installed=True
+                    await setup(g)
+                    LOG.info('Welcome panel: %s',await sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView))
+                    self.installed=True
             if not stats.is_running():stats.start()
             if not editorial_worker.is_running():
                 ARTICLES.recover();editorial_worker.start()
@@ -54,7 +57,7 @@ class Polygon(discord.Client):
         try:
             ch=member.guild.get_channel(CHANNELS['general'])
             if isinstance(ch,discord.TextChannel):
-                await ch.send(embed=welcome_embed(member))
+                await ch.send(embed=welcome_embed(member),view=WelcomeView(),allowed_mentions=NO_MENTIONS)
         except discord.HTTPException: LOG.warning('Uvítání se nepodařilo odeslat.')
 
 bot=Polygon()
@@ -199,7 +202,7 @@ def desk_embed():
 
 def welcome_embed(member):
     e=embed('Vítej v Polygonu!',f'Ahoj, **{discord.utils.escape_markdown(member.display_name)}**. Jsme otevřená česko-slovenská technologická komunita. Znalosti, spolupráce a praktické zkušenosti bez poplatků.',ACCENT,'WELCOME / COMMUNITY')
-    for title,text in [('01 / Začni tady',f'<#{CHANNELS["rules"]}> · <#{CHANNELS["directory"]}>'),('02 / Najdi svoje téma','V Kanály a role si nastav zájmy a oznámení. Role nejsou soutěž o status.'),('03 / Zapoj se',f'<#{CHANNELS["general"]}> · <#{CHANNELS["help"]}> · <#{CHANNELS.get("projects",CHANNELS["general"])}>'),('04 / Potřebuješ pomoc?',f'<#{STATE.get("panel")}> · `/polygon`')]:e.add_field(name=title,value=text,inline=False)
+    for title,text in [('01 / Začni tady',f'<#{CHANNELS["rules"]}> · <#{CHANNELS["directory"]}>'),('02 / Najdi svoje téma','V Kanály a role nebo přes /role si nastav zájmy a oznámení. Role nejsou soutěž o status.'),('03 / Zapoj se',f'<#{CHANNELS["general"]}> · <#{CHANNELS["help"]}> · <#{CHANNELS.get("projects",CHANNELS["general"])}>'),('04 / Potřebuješ pomoc?',f'<#{STATE.get("panel")}> · `/polygon`')]:e.add_field(name=title,value=text,inline=False)
     return e
 
 def case_embed(cid,kind):
@@ -293,6 +296,7 @@ async def polygon(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     e=embed('Polygon | Rozcestník','Česká a slovenská komunita pro technologie, znalosti, projekty a spolupráci. Všechny základní komunitní služby jsou bezplatné.',ACCENT,'DIRECTORY')
     for name,value in [('Komunita',f'<#{CHANNELS["general"]}> · <#{CHANNELS["rules"]}>'),('Znalosti',f'<#{CHANNELS["help"]}> · <#{CHANNELS.get("archive",CHANNELS["directory"])}>'),('Laboratoř',f'<#{CHANNELS.get("projects",CHANNELS["journal"])}> · <#{CHANNELS["labaccess"]}>'),('Síť a příležitosti',f'<#{CHANNELS["events"]}> · <#{CHANNELS.get("opportunities",CHANNELS["directory"])}>'),('Komunitní služby',f'<#{STATE.get("panel")}> · `/ticket` · `/stav` · `/napoveda`')]:e.add_field(name=name,value=value,inline=False)
+    e.add_field(name='Tvůj Polygon',value='**/zacni** — průvodce prvními kroky · **/role** — výběr zájmů · **/profil** — tvé dobrovolné role',inline=False)
     e.add_field(name='Katalog znalostí',value='Hledej schválené české a slovenské materiály pomocí **/znalosti hledat** nebo navrhni vlastní zdroj přes **/znalosti pridat**.',inline=False)
     await i.response.send_message(embed=e,ephemeral=True)
 
@@ -397,6 +401,7 @@ async def help_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
+    e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)
     e.add_field(name='Znalosti',value='**/znalosti hledat** — vyhledávání podle tématu a jazyka\n**/znalosti pridat** — navrhni bezplatný veřejný materiál\n**/znalosti moje** — stav a správa vlastních návrhů',inline=False)
     e.add_field(name='Uvnitř ticketu',value='`/ticket-info` — přehled\n`/ticket-close` — uzavření po potvrzení. Pozor: kanál bude odstraněn.',inline=False)
     if is_staff(i):e.add_field(name='Moderace',value='`/ticket-fronta` — přehled případů\n`/ticket-prevzit` — převzetí\n`/ticket-stav` — změna stavu. Používej podle skutečného průběhu řešení.',inline=False)
@@ -546,6 +551,7 @@ async def editorial_worker():
             ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
 
 register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
+WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
