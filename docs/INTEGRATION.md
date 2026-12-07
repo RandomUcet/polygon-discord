@@ -12,3 +12,7 @@ Created integration/3.0 from 0da647327868e18a35de8bc28a298ca569dd60c2. GitHub co
 ## Evidence and outstanding gates
 
 Baseline PR #18 CI passed 5/5, run 47883049423. Integration changes require their own CI. Live staging not performed. All ten RELEASE.md gates are retained. The remaining scope includes closed-room retention/capacity, moderation incident handling and safety escalation, editorial revision/digest, external opportunities, recognition UX, actual integration contracts, official visual identity, full cross-role mobile/desktop testing, migration and rollback. No release version or production changes. Do not treat number of commits or tests as percentage of completion.
+
+## Native moderation and audit increment
+
+Owner-provisioned Audit Centre, eight distinct webhook streams and metadata-only flood signal added. Installer native AutoMod is explicit opt-in; existing rules untouched. See [AUDIT.md](AUDIT.md). This is not a full native AutoMod replacement: enforcement, invitation attribution, wider audit sources, retention and live verification remain required. Do not remove protections before testing replacement.

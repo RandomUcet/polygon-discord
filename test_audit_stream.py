@@ -1,4 +1,4 @@
-import tempfile,unittest
+import tempfile,unittest,time
 from pathlib import Path
 from desk import Desk
 from moderation import Moderation
@@ -9,7 +9,7 @@ C=A+2
 class AuditStreamTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();p=Path(self.tmp.name)
-        self.m=Moderation(p/'mod.db');self.d=Desk(p/'desk.db');self.now=1800000000
+        self.m=Moderation(p/'mod.db');self.d=Desk(p/'desk.db');self.now=int(time.time())
         self.s=AuditStream(self.m,self.d,lambda:self.now)
     def tearDown(self):
         self.m.db.close();self.d.db.close();self.tmp.cleanup()

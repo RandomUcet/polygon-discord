@@ -8,6 +8,8 @@ LOG=logging.getLogger('polygon.audit')
 CATEGORY='━━・🔒 AUDIT & MODERATION・━━'
 PUBLIC=('general','discussion','intro','show','off','development','projects')
 NONE=discord.AllowedMentions.none()
+EVENT_LABELS={'warning_recorded':'Evidované varování','timeout_requested':'Timeout připraven k provedení','timeout_confirmed':'Timeout potvrzen','timeout_uncertain':'Timeout vyžaduje ověření','restart_uncertain':'Zásah přerušen restartem','manual_verified':'Zásah ručně potvrzen','manual_not_applied':'Zásah ručně označen jako neprovedený','appeal_submitted':'Podané odvolání','appeal_accepted':'Odvolání uznáno','appeal_upheld':'Rozhodnutí potvrzeno','registered':'Případ zaevidován','closed':'Případ uzavřen','reopened':'Případ znovu otevřen','message_edit':'Událost změny zprávy','message_delete':'Odstranění zprávy','bulk_delete':'Hromadné odstranění zpráv','voice_join':'Vstup do hlasové místnosti','voice_leave':'Odchod z hlasové místnosti','voice_move':'Přesun mezi místnostmi','member_join':'Příchod člena','member_leave':'Odchod člena','role_added':'Přidána role','role_removed':'Odebrána role','flood_signal':'Podezření na zahlcení zprávami'}
+COLORS={'warnings':0xE18484,'reports':0xE18484,'messages':0x92B6DA,'voice':0x83B9AA,'entrance':0x83B9AA,'modlogs':0xE18484,'roles':0xC2AFE8,'tickets':0xE6C57C}
 
 def policy(g,staff,bot_member):
     deny=discord.PermissionOverwrite(view_channel=False)
@@ -115,11 +117,13 @@ class AuditService:
                     blocked.add(key);continue
                 if not self.active() or not self.bot.is_ready() or g.unavailable:break
                 if not self.store.claim(r):continue
-                e=embed('Polygon | '+STREAMS[key][1],'Auditní událost · '+r['event'],0xE6C57C,'AUDIT / '+key.upper())
+                e=embed('Polygon | '+STREAMS[key][1],EVENT_LABELS.get(r['event'],'Auditní událost'),COLORS[key],'AUDIT / '+key.upper())
+                e.add_field(name='Typ události',value=r['event'])
                 e.add_field(name='Záznam',value=f"#{r['id']} · <t:{r['created']}:F>",inline=False)
                 for k,label in [('subject','Člen / zdrojový kanál'),('object_id','Objekt / případ / počet'),('actor','Známý původce')]:
                     if r[k] is not None:e.add_field(name=label,value=r[k])
-                if r['actor'] is None:e.add_field(name='Původce',value='Neověřen; z gateway události nelze určit odpovědnou osobu.',inline=False)
+                if r['actor'] is None and key in ('messages','roles'):e.add_field(name='Původce',value='Neověřen; z gateway události nelze určit odpovědnou osobu.',inline=False)
+                if key=='reports':e.add_field(name='Posouzení',value='Automatický signál, nikoli potvrzené porušení. Zkontroluj kontext; žádná sankce nebyla uložena.',inline=False)
                 try:await asyncio.wait_for(w.send(embed=e,wait=True,allowed_mentions=NONE),timeout=20)
                 except asyncio.CancelledError:self.store.finish(r,'uncertain');raise
                 except (discord.HTTPException,ValueError,OSError,asyncio.TimeoutError):
