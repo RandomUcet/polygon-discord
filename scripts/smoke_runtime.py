@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
         assert {c.name for c in challenges.commands}=={'pripravit','schvalit','prehled','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'kontrola','opravneni'}
+        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)

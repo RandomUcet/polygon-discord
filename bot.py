@@ -13,6 +13,8 @@ from voice_ui import DynamicVoice
 from culture import Culture
 from recognition import Recognition
 from intelligence import Intelligence
+from gateway import Gateway,config as gateway_config
+from gateway_ui import register as register_gateway
 from intelligence_ui import register as register_intelligence
 from recognition_ui import register as register_recognition
 from culture_ui import register as register_culture, sync_ideas_panel
@@ -75,6 +77,7 @@ class Polygon(discord.Client):
                     LOG.info('Challenge panel: %s',await sync_challenge_panel(self,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel))
                     self.installed=True
             if not stats.is_running():stats.start()
+            if not gateway_worker.is_running():gateway_worker.start()
             if not voice_worker.is_running():voice_worker.start()
             if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
             if not editorial_worker.is_running():
@@ -632,6 +635,13 @@ register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond
 register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,Recognition(CULTURE),embed,respond,check_guild)
 
 register_intelligence(bot,GUILD_OBJ,Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS),embed,respond,check_guild)
+
+GATEWAY=Gateway(gateway_config(os.environ))
+register_gateway(bot,GUILD_OBJ,GATEWAY,embed,respond,check_guild)
+
+@tasks.loop(minutes=5)
+async def gateway_worker():
+    if bot.installed:await GATEWAY.collect()
 
 @bot.tree.error
 async def error(i,error):
