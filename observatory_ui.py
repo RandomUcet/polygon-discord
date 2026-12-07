@@ -92,6 +92,30 @@ class ObservatoryService:
                 svc.store.dismiss(cislo,i.user.id,duvod)
             except ValueError as exc:return await svc.respond(i,str(exc))
             await svc.respond(i,'Podnět byl odložen. Opakované načtení jej nevrátí do fronty.')
+        @group.command(name='tyden',description='Redakční výběr podnětů z posledního dokončeného týdne')
+        @app_commands.choices(zdroj=[app_commands.Choice(name=v[0],value=k) for k,v in SOURCES.items()])
+        async def week(i:discord.Interaction,zdroj:app_commands.Choice[str],strana:app_commands.Range[int,1,10]=1):
+            await ack(i)
+            feed=zdroj.value
+            if feed not in SOURCES or not await allowed(i,SOURCES[feed][1]):return await svc.respond(i,'Přehled není dostupný.')
+            start,end=svc.store.digest_period()
+            e=svc.embed('Observatory | Týdenní výběr',f'<t:{start}:D> – <t:{end-1}:D> · UTC\nVyber ID 1–5 položek a použij /observatory digest. Napiš vlastní český kontext a ověř originály. Nejde o úplný soupis.',0x92B6DA,'EDITORIAL / DIGEST')
+            for r in svc.store.digest_items(feed)[(strana-1)*10:strana*10]:
+                e.add_field(name=f"#{r['id']} · "+safe(r['title'])[:200],value=f"<t:{r['published']}:D> · {r['url']}",inline=False)
+            if not e.fields:e.add_field(name='Žádné položky',value='Zkontroluj stav zdroje a období.')
+            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=svc.none)
+        @group.command(name='digest',description='Předat týdenní výběr s vlastní analýzou k nezávislému schválení')
+        @app_commands.choices(zdroj=[app_commands.Choice(name=v[0],value=k) for k,v in SOURCES.items()])
+        async def digest(i:discord.Interaction,zdroj:app_commands.Choice[str],cisla:str,kontext:str):
+            await ack(i)
+            feed=zdroj.value
+            if not svc.enabled or feed not in SOURCES or not await allowed(i,SOURCES[feed][1]):return await svc.respond(i,'Přehled není dostupný; ověř aktivaci zdroje a oprávnění.')
+            try:
+                parts=cisla.replace(',',' ').split()
+                if len(cisla)>100 or not 1<=len(parts)<=5 or any(not p.isascii() or not p.isdecimal() or len(p)>12 for p in parts):raise ValueError('Zadej 1–5 čísel podnětů.')
+                aid=svc.store.digest_create(feed,i.user.id,[int(p) for p in parts],kontext)
+            except ValueError as exc:return await svc.respond(i,str(exc))
+            await svc.respond(i,f'Týdenní přehled #{aid} je v /redakcni-fronta. Jiný redaktor musí zkontrolovat český kontext a všechny zdroje. Nic nebylo zveřejněno.')
         @group.command(name='stav',description='Stav veřejných zdrojů a posledního sběru')
         async def health(i:discord.Interaction):
             await ack(i)

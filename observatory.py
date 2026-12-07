@@ -116,6 +116,10 @@ class Observatory:
           status TEXT NOT NULL DEFAULT 'pending', article_id INTEGER UNIQUE,
           actor TEXT, note TEXT, UNIQUE(feed,external_id)
         );
+        CREATE TABLE IF NOT EXISTS observatory_digests(
+          feed TEXT NOT NULL, period_end INTEGER NOT NULL, article_id INTEGER NOT NULL UNIQUE,
+          item_ids TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(feed,period_end)
+        );
         CREATE TABLE IF NOT EXISTS observatory_health(
           feed TEXT PRIMARY KEY, checked INTEGER NOT NULL, success INTEGER, error TEXT, imported INTEGER NOT NULL
         );
@@ -166,3 +170,48 @@ class Observatory:
         with self.db:
             cur=self.db.execute("UPDATE observatory_items SET status='dismissed',actor=?,note=? WHERE id=? AND status='pending'",(str(snowflake(actor)),note,cid))
             if cur.rowcount!=1:raise ValueError('Podnět již není ve frontě.')
+
+    def digest_period(self,now=None):
+        now=int(time.time()) if now is None else now
+        day=dt.datetime.fromtimestamp(now,dt.timezone.utc).replace(hour=0,minute=0,second=0,microsecond=0)
+        end=int((day-dt.timedelta(days=day.weekday())).timestamp())
+        return end-7*86400,end
+    def digest_items(self,feed,now=None):
+        if feed not in SOURCES:raise ValueError('Neznámý zdroj.')
+        start,end=self.digest_period(now)
+        return [dict(r) for r in self.db.execute("SELECT * FROM observatory_items WHERE feed=? AND published>=? AND published<? AND status IN ('pending','converted') ORDER BY published DESC,id DESC LIMIT 100",(feed,start,end))]
+    def digest_create(self,feed,author,ids,context,now=None):
+        author=str(snowflake(author));now=int(time.time()) if now is None else now
+        start,end=self.digest_period(now)
+        if feed not in SOURCES or not 1<=len(ids)<=5 or len(set(ids))!=len(ids) or any(type(v) is not int or v<=0 for v in ids):
+            raise ValueError('Vyber 1–5 různých podnětů z jednoho zdroje.')
+        context=context.strip()
+        if not 20<=len(context)<=1200:raise ValueError('Vlastní český kontext musí mít 20–1200 znaků.')
+        # Escape external Markdown and prevent source text from injecting mentions.
+        def literal(s):
+            return re.sub(r'([\\*_~\x60|\[\]()#])',r'\\\1',s).replace('<','‹').replace('>','›').replace('@','＠')
+        with self.db:
+            if self.db.execute('SELECT 1 FROM observatory_digests WHERE feed=? AND period_end=?',(feed,end)).fetchone():
+                raise ValueError('Přehled tohoto týdne už má evidovaný koncept. Ověř jeho stav v redakci.')
+            health=self.health().get(feed)
+            if not health or health['error'] or not health['success'] or not 0<=now-health['success']<=7200:
+                raise ValueError('Zdroj není aktuálně ověřený. Vyčkej na úspěšný sběr.')
+            available={r['id']:r for r in self.digest_items(feed,now)}
+            if not set(ids)<=available.keys():raise ValueError('Podnět nepatří do vybraného týdne nebo zdroje.')
+            rows=[available[k] for k in ids]
+            label='Security Radar' if feed=='kev' else 'Polygon Brief'
+            date=lambda t:dt.datetime.fromtimestamp(t,dt.timezone.utc).strftime('%d.%m.%Y')
+            title=f'{label} | Týden {date(start)}–{date(end-1)}'
+            lines=[context,'','**Výběr ze zdroje — nikoli úplný soupis**']
+            for r in rows:
+                url='https://www.cisa.gov/known-exploited-vulnerabilities-catalog' if feed=='kev' else github_url(r['url'])
+                if r['url']!=url:raise ValueError('Odkaz zdroje nesouhlasí.')
+                lines.append(f"• {literal(r['title'])} · {date(r['published'])}\n<{url}>")
+            if feed=='kev':lines.append('\nDatum znamená zařazení do CISA KEV, nikoli datum zveřejnění zranitelnosti.')
+            body='\n'.join(lines)
+            if len(body)>3500:raise ValueError('Přehled je příliš dlouhý. Vyber méně položek nebo zkrať kontext.')
+            source='https://www.cisa.gov/known-exploited-vulnerabilities-catalog' if feed=='kev' else 'https://github.blog/changelog/'
+            cur=self.db.execute("INSERT INTO articles(service,author,title,body,source,status,created) VALUES(?,?,?,?,?,'pending',?)",(SOURCES[feed][1],author,title,body,source,now))
+            aid=cur.lastrowid
+            self.db.execute('INSERT INTO observatory_digests VALUES(?,?,?,?,?)',(feed,end,aid,json.dumps(ids),now))
+        return aid
