@@ -75,6 +75,8 @@ def main():
             # a valid snapshot layout and no token before importing candidate code.
             root=Path(a.internal_initialize)
             if os.environ.get('DISCORD_TOKEN') or any(k.startswith('POLYGON_') for k in os.environ):raise ValueError('Nepovolené prostředí.')
+            if root.name!='candidate' or not root.parent.name.startswith('.polygon-stage-'):
+                raise ValueError('Interní inicializace vyžaduje pracovní kopii.')
             verify(root,a.guild)
             asyncio.run(initialize(root,a.guild));return
         if not a.snapshot or not a.out:p.error('Vyžaduje --snapshot a --out.')

@@ -23,3 +23,5 @@ Automatic digest increment: weekly operations and monthly aggregate snapshot, ex
 Visual/UX increment: shared runtime design tokens and exact historical footer, native mentions from real guild command sync, owner Control Centre separated from team tools, explicit Navigator refresh and offline bounds checks. See DESIGN.md. Official assets and actual desktop/mobile verification still outstanding; no new branding claim.
 
 Permission hardening: audit projection now checks the same exact read-only staff ACL as runtime delivery, parent identity, and bot ownership of the one registered webhook per audit destination. No mutations or token disclosure. Actual delivery and Administrator-free staging remain required.
+
+Offline upgrade rehearsal now restores a separate verified snapshot copy and initializes the actual integrated runtime without login, preserving identity maps and checking all eight stores and nondecreasing original table counts. Both entrypoints refuse the rehearsal layout. See UPGRADE.md. Actual 1.0 state and Discord-side rollback remain unverified; no release authorization.
