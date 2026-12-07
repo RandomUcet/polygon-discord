@@ -13,7 +13,7 @@ class GuardService:
         # Count distinct directly mentioned users and roles; everyone/here is a separate high-impact mention.
         count=len({x.id for x in m.mentions})+len({x.id for x in m.role_mentions})
         if m.mention_everyone:count=max(count,self.store.rules()['mentions']['threshold'])
-        self.store.message(m.author.id,m.channel.id,m.id,[r.id for r in m.author.roles],count)
+        return self.store.message(m.author.id,m.channel.id,m.id,[r.id for r in m.author.roles],count)
     def join(self,m):
         if self.member_events and self.audit.active() and self.bot.installed and self.bot.is_ready() and m.guild.id==self.guild.id and not m.bot:
             self.store.join(m.id,[r.id for r in m.roles])
@@ -45,20 +45,28 @@ class GuardService:
         @group.command(name='pravidla',description='Přehled pravidel a jejich skutečné aktivace')
         async def rules(i:discord.Interaction):
             if not await verify(i):return
-            e=embed('Polygon | Guard','Pravidla generují signály pro tým. Nejsou automatickými sankcemi.',0xE18484,'OPERATIONS / GUARD')
+            e=embed('Polygon | Guard','Pravidla generují signály. Vlastník může u zpráv výslovně povolit automatické evidované varování.',0xE18484,'OPERATIONS / GUARD')
             for k,r in self.store.rules().items():
                 available=self.audit.active() and (k!='raid' or self.member_events)
-                e.add_field(name=RULES[k][0],value=f"{'Povoleno' if r['enabled'] else 'Vypnuto'} · {'příjem událostí dostupný' if available else 'příjem neaktivní'}\nLimit {r['threshold']} / {r['window']} s",inline=False)
+                e.add_field(name=RULES[k][0],value=f"{'Povoleno' if r['enabled'] else 'Vypnuto'} · {'příjem událostí dostupný' if available else 'příjem neaktivní'}\nLimit {r['threshold']} / {r['window']} s · {r.get('reaction','signal')}",inline=False)
             e.add_field(name='Výjimky',value=str(len(self.store.exemptions())))
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
         @group.command(name='nastavit',description='Vlastník: nastavit pravidlo v režimu detekce')
         @app_commands.choices(pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items()])
         async def configure(i:discord.Interaction,pravidlo:app_commands.Choice[str],povolit:bool,limit:app_commands.Range[int,3,50],sekundy:app_commands.Range[int,1,300],potvrdit:bool=False):
             if not await verify(i,True):return
-            if not potvrdit:return await respond(i,'Změna se uloží až s potvrdit:true. Žádné automatické tresty.')
+            if not potvrdit:return await respond(i,'Změna se uloží až s potvrdit:true. Reakce se nastavuje samostatně přes /guard reakce.')
             try:self.store.configure(pravidlo.value,povolit,limit,sekundy,i.user.id)
             except ValueError as exc:return await respond(i,str(exc))
             await respond(i,'Pravidlo uloženo. Pokud audit není aktivní, detekce neběží.')
+        @group.command(name='reakce',description='Vlastník: nastavit signál nebo automatické evidované varování')
+        @app_commands.choices(pravidlo=[app_commands.Choice(name=RULES[k][0],value=k) for k in ('flood','mentions')],rezim=[app_commands.Choice(name='Pouze signál',value='signal'),app_commands.Choice(name='Evidované varování',value='warning')])
+        async def reaction(i:discord.Interaction,pravidlo:app_commands.Choice[str],rezim:app_commands.Choice[str],potvrdit:bool=False):
+            if not await verify(i,True):return
+            if not potvrdit:return await respond(i,'Varování bude evidováno a člen se může odvolat. Nejvýše jedno automatické varování za 24 hodin. Žádné automatické timeouty. Potvrď potvrdit:true až po živém ověření.')
+            try:self.store.reaction(pravidlo.value,rezim.value,i.user.id)
+            except ValueError as exc:return await respond(i,str(exc))
+            await respond(i,'Reakce uložena. Změna se týká pouze nových incidentů.')
         @group.command(name='vyjimka',description='Vlastník: přidat nebo odebrat výjimku pro roli či kanál')
         async def exemption(i:discord.Interaction,povolit:bool,role:discord.Role|None=None,kanal:discord.TextChannel|None=None,potvrdit:bool=False):
             if not await verify(i,True):return

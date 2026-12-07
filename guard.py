@@ -30,9 +30,11 @@ class Guard:
         );
         CREATE INDEX IF NOT EXISTS guard_open ON guard_incidents(state,id);
         """)
+        if 'reaction' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}:
+            self.db.execute("ALTER TABLE guard_rules ADD COLUMN reaction TEXT NOT NULL DEFAULT 'signal'")
         with self.db:
             for k,(_,n,w,*_) in RULES.items():
-                self.db.execute('INSERT OR IGNORE INTO guard_rules VALUES(?,?,?, ?,NULL,?)',(k,0,n,w,int(self.clock())))
+                self.db.execute('INSERT OR IGNORE INTO guard_rules(rule,enabled,threshold,window,changed_by,changed) VALUES(?,?,?, ?,NULL,?)',(k,0,n,w,int(self.clock())))
     def rules(self):
         return {r['rule']:dict(r) for r in self.db.execute('SELECT * FROM guard_rules')}
     def reset(self):
@@ -46,6 +48,31 @@ class Guard:
                 (int(enabled),n,w,str(snowflake(actor)),int(self.clock()),key))
             if self.audit.ready():self.audit._record('updates','guard_rule_changed',object_id=key,actor=actor)
         self.reset()
+    def reaction(self,key,mode,actor):
+        if key not in ('flood','mentions') or mode not in ('signal','warning'):raise ValueError('Automatické varování je dostupné pouze pro zprávy.')
+        with self.db:
+            self.db.execute('UPDATE guard_rules SET reaction=?,changed_by=?,changed=? WHERE rule=?',(mode,str(snowflake(actor)),int(self.clock()),key))
+            if self.audit.ready():self.audit._record('updates','guard_reaction_changed',object_id=key,actor=actor)
+    def automatic_warning(self,cid,bot_id,roles,channel):
+        """One atomic local warning + incident link. Caller verifies fresh Discord access."""
+        from moderation import text
+        now=int(self.clock())
+        with self.db:
+            r=self.get(cid)
+            if not self.audit.ready() or r['state']!='open' or r['rule'] not in ('flood','mentions') or r['subject'] in (None,str(bot_id)) or r['channel']!=str(channel):
+                return None
+            rule=self.rules()[r['rule']]
+            if not rule['enabled'] or rule['reaction']!='warning' or r['threshold']!=rule['threshold'] or r['window']!=rule['window'] or self.excluded(roles,channel) or not 0<=now-r['created']<=30:
+                return None
+            # One automatic warning per person per 24 hours, across both rules.
+            if self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND actor=? AND kind='warning' AND created>? LIMIT 1",(r['subject'],str(bot_id),now-86400)).fetchone():return None
+            if self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND status IN ('executing','uncertain')",(r['subject'],)).fetchone():return None
+            reason=text(f"Automatické varování Polygon Guard: {RULES[r['rule']][0]}, zjištěno {r['observed']} při limitu {r['threshold']}. Incident #{cid}. Pokud byl kontext vyhodnocen nesprávně, můžeš podat odvolání.")
+            case=self.db.execute("INSERT INTO sanctions(target,actor,kind,minutes,reason,status,created,updated) VALUES(?,?,'warning',0,?,'applied',?,?)",(r['subject'],str(bot_id),reason,now,now)).lastrowid
+            self.db.execute("INSERT INTO moderation_events(case_id,actor,event,created) VALUES(?,?,'warning_recorded',?)",(case,str(bot_id),now))
+            self.db.execute("UPDATE guard_incidents SET state='linked',reviewer=?,case_id=?,resolved=? WHERE id=? AND state='open'",(str(bot_id),case,now,cid))
+            self.audit._record('incidents','guard_auto_warning',r['subject'],cid,bot_id,now)
+            return case
     def exemptions(self):
         return {(r['kind'],r['target']) for r in self.db.execute('SELECT * FROM guard_exemptions')}
     def exempt(self,kind,target,enabled,actor):

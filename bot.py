@@ -4,6 +4,7 @@ from audit_stream import AuditStream
 from audit_stream_ui import AuditService
 from guard import Guard
 from guard_ui import GuardService
+from guard_reactions import Reactions
 from worker_health import WorkerHealth, stop_workers
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel
@@ -109,7 +110,8 @@ class Polygon(discord.Client):
         await VOICE.joined(member,before,after)
     async def on_message(self,message):
         AUDIT.message(message)
-        GUARD.message(message)
+        ids=GUARD.message(message) or []
+        for cid in ids:await GUARD_REACTIONS.apply(message.guild,cid)
     async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
     async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
     async def on_raw_bulk_message_delete(self,payload):AUDIT.bulk_message(payload)
@@ -699,6 +701,7 @@ AUDIT.register(embed,respond,check_guild)
 GUARD_STORE=Guard(AUDIT_STORE)
 GUARD=GuardService(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES,AUDIT_MEMBERS)
 GUARD.register(embed,respond,check_guild)
+GUARD_REACTIONS=Reactions(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES)
 
 @tasks.loop(seconds=30)
 async def audit_worker():
