@@ -42,7 +42,7 @@ def embed(title, description, color=ACCENT, section='COMMUNITY'):
 class Polygon(discord.Client):
     def __init__(self):
         intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME;intents.voice_states=True
-        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True),chunk_guilds_at_startup=False)
+        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=False),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel())

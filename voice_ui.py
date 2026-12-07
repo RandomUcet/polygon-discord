@@ -56,6 +56,8 @@ class DynamicVoice:
     async def joined(self,member,before,after):
         g=member.guild
         if g.id!=self.guild.id or not self.bot.installed:return
+        if g.unavailable or not self.bot.is_ready():
+            self.store.reset_observations();return
         if after.channel:
             room=self.store.by_channel(after.channel.id)
             if room:self.store.observe(room['key'],True)

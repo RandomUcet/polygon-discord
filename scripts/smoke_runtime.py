@@ -32,6 +32,8 @@ with tempfile.TemporaryDirectory() as tmp:
         voice=bot.bot.tree.get_command('voice',guild=bot.GUILD_OBJ)
         assert {c.name for c in voice.commands}=={'panel','nazev','limit','predat','aktivovat','diagnostika','uvolnit-rezervaci'}
         assert bot.bot.intents.voice_states
+        assert not bot.bot.intents.members and not bot.bot.intents.message_content
+        assert bot.bot._connection.member_cache_flags.voice and not bot.bot._connection.member_cache_flags.joined
         bot.VOICE_ROOMS.db.close()
         bot.CULTURE.db.close()
         bot.CASES.db.close();bot.ARTICLES.db.close();bot.KNOWLEDGE.db.close();bot.MODERATION.db.close()
