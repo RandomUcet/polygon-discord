@@ -11,3 +11,5 @@ No additional unrequested product workstreams. Owner wants rapid completion and 
 - Release: test migration from actual installed state, restore and rollback; verified commit, artifacts, owner approval.
 
 Development candidate and production readiness are distinct. Current repository CI is evidence of automated checks only. Dec 8 is owner's desired milestone, not a release commitment. Do not waive gates to meet a date.
+
+Audit destination expansion: all 17 requested channels now have actual bounded source adapters in the integration branch. Remaining coverage is invite attribution, Discord audit-log actor correlation, complete resource/achievement/automation lifecycle coverage, full retention and live verification. See AUDIT.md. Do not equate destination count with complete logging coverage.

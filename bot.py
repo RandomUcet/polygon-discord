@@ -716,8 +716,11 @@ GUARD_REACTIONS=Reactions(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES)
 async def audit_worker():
     g=bot.get_guild(GUILD_ID)
     if g is not None and bot.is_ready() and not g.unavailable:
-        AUDIT_SOURCES.poll(GATEWAY,HEALTH,WORKERS,NOTICES)
-        await HEALTH.run('audit',lambda:AUDIT.collect(g,embed))
+        await HEALTH.run('audit',lambda:collect_audit(g))
+
+async def collect_audit(g):
+    AUDIT_SOURCES.poll(GATEWAY,HEALTH,WORKERS,NOTICES)
+    await AUDIT.collect(g,embed)
 
 HEALTH=WorkerHealth()
 WORKERS={'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
