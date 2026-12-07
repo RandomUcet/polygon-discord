@@ -10,7 +10,7 @@ def main():
     load_install(a.installer,a.guild)
     exe=ROOT/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
     if not exe.exists():venv.EnvBuilder(with_pip=True).create(ROOT/'.venv')
-    check=subprocess.run([str(exe),'-c','import discord; assert discord.version_info.major == 2'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    check=subprocess.run([str(exe),'-c','import discord; assert (discord.version_info.major, discord.version_info.minor) >= (2, 6) and discord.version_info.major < 3'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     if check.returncode:subprocess.check_call([str(exe),'-m','pip','install','-r',str(ROOT/'requirements.txt')])
     token=os.environ.get('DISCORD_TOKEN') or getpass.getpass('Polygon Bot token (hidden): ').strip()
     if not token:sys.exit('Chybí token')
