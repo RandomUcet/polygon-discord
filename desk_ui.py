@@ -56,7 +56,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         return eligible_staff(m) and (m.id==g.owner_id or roles['Administrator'] in raw_roles(m))
     async def current_member(g,uid,fresh_roles):
         m=await g.fetch_member(uid)
-        if m.id!=uid or m.bot or m.pending or not raw_roles(m)<=fresh_roles:
+        if m.id!=uid or m.bot or m.pending or not raw_roles(m)<=fresh_roles.keys():
             raise ValueError('Aktuální členství nelze ověřit.')
         return m
     async def role_snapshot(g):

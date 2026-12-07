@@ -247,7 +247,10 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         cat=await bot.fetch_channel(STATE.get('cases'))
         if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Ticket systém není připraven.')
         verify_private(g,cat)
-        tickets=[c for c in await g.fetch_channels() if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
+        current=await g.fetch_channels()
+        for row in CASES.db.execute("SELECT d.id FROM desk_cases d JOIN desk_archive a ON a.id=d.id WHERE d.owner=? AND a.pending IS NOT NULL",(str(i.user.id),)):
+            return await respond(i,'Předchozí ticket čeká na ověření přesunu.')
+        tickets=[c for c in current if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
         for c in tickets:
             if parse_ticket(c.topic)[0]==i.user.id:
                 existing_team=service_staff(base,fresh.values(),CASES.route(c.id,parse_ticket(c.topic)[1],ROLES))
@@ -519,7 +522,7 @@ async def case_info(i:discord.Interaction):
     if not closable(i):return await respond(i,'Použij uvnitř svého ticketu.')
     await i.response.send_message(embed=case_embed(i.channel_id,parse_ticket(i.channel.topic)[1]),ephemeral=True)
 
-@bot.tree.command(name='ticket-prevzit',description='Převzít tento ticket jako moderátor',guild=GUILD_OBJ)
+@bot.tree.command(name='ticket-prevzit',description='Převzít tento ticket jako člen pověřeného týmu',guild=GUILD_OBJ)
 async def case_claim(i:discord.Interaction):await case_action(i,'claim')
 
 @bot.tree.command(name='ticket-stav',description='Změnit stav řešení ticketu',guild=GUILD_OBJ)
@@ -544,21 +547,42 @@ async def status_command(i:discord.Interaction):
     except discord.HTTPException:e.add_field(name='Statistiky',value='Discord aktuálně neposkytl údaje.',inline=False)
     e.timestamp=discord.utils.utcnow();await i.followup.send(embed=e,ephemeral=True)
 
-@bot.tree.command(name='ticket-fronta',description='Přehled otevřených případů pro moderátory',guild=GUILD_OBJ)
+@bot.tree.command(name='ticket-fronta',description='Přehled otevřených případů pro pověřené týmy',guild=GUILD_OBJ)
 async def queue(i:discord.Interaction):
-    if not bot.installed or not is_staff(i):return await respond(i,'Fronta je dostupná pouze pověřeným moderátorům.')
+    if not bot.installed or not check_guild(i):return await respond(i,'Fronta není dostupná.')
     await i.response.defer(ephemeral=True,thinking=True)
-    g=i.guild;cat=await bot.fetch_channel(STATE.get('cases'));verify_private(g,cat)
+    g=i.guild
+    try:
+        actor=await g.fetch_member(i.user.id)
+        fresh={r.id:r for r in await g.fetch_roles()}
+        raw=set(actor._roles)
+        base=staff_roles(g);base_ids={r.id for r in base}
+        specialist_ids=set().union(*(route_ids(k,ROLES,True) for k in SPECIALISTS))
+        if actor.id!=i.user.id or actor.bot or actor.pending or actor.is_timed_out() or not raw<=fresh.keys() or not base_ids<=fresh.keys() or not (actor.id==g.owner_id or raw & (base_ids|specialist_ids)):
+            return await respond(i,'Fronta není dostupná.')
+        cat=await bot.fetch_channel(STATE.get('cases'))
+        if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Fronta není dostupná.')
+        verify_private(g,cat)
+        channels=await g.fetch_channels()
+    except (discord.HTTPException,ValueError,RuntimeError,AttributeError,KeyError):return await respond(i,'Frontu nelze ověřit.')
     groups={k:[] for k in STATUS};skipped=0
-    for c in await g.fetch_channels():
+    for c in channels:
         if not isinstance(c,discord.TextChannel) or c.category_id!=cat.id:continue
         data=parse_ticket(c.topic)
         if not data or CASES.phase(c.id)!='open':continue
-        try:verify_private(g,c,data[0])
-        except RuntimeError:skipped+=1;continue
-        if not c.permissions_for(i.user).view_channel:continue
+        try:
+            extra=CASES.route(c.id,data[1],ROLES)
+            if not (actor.id==g.owner_id or raw & (base_ids|extra)):continue
+            if CASES.archive_state(c.id)['pending'] or CASES.archive_state(c.id)['location']!='active':continue
+            team=service_staff(base,fresh.values(),extra)
+            requester=discord.Object(id=data[0],type=discord.Member)
+            if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError('ACL')
+            if not c.permissions_for(actor).view_channel:continue
+        except (ValueError,KeyError):
+            if actor.id==g.owner_id or raw & base_ids:skipped+=1
+            continue
         case=CASES.get(c.id);groups[case['status']].append(f'{c.mention} · {SERVICES[data[1]].title}')
-    e=embed('Community Desk | Fronta případů','Soukromý přehled pro koordinaci moderace. Neobsahuje podklady žádostí ani jejich text.',ACCENT,'OPERATIONS / QUEUE')
+    e=embed('Community Desk | Fronta případů','Soukromý přehled pouze případů dostupných tvému týmu. Neobsahuje podklady žádostí ani jejich text.',ACCENT,'OPERATIONS / QUEUE')
     for key,rows in groups.items():
         e.add_field(name=f'{STATUS[key]} · {len(rows)}',value='\n'.join(rows[:10])+(f'\n… a dalších {len(rows)-10}' if len(rows)>10 else '') if rows else 'Žádný případ',inline=False)
     if skipped:e.add_field(name='Kontrola přístupu',value=f'{skipped} případů nebylo zobrazeno kvůli nečekanému ACL. Správce musí ověřit jejich nastavení.',inline=False)

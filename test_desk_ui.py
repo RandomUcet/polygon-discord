@@ -37,7 +37,8 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         async def respond(i,text):
             if i.response.is_done():await i.followup.send(text,ephemeral=True)
             else:await i.response.send_message(text,ephemeral=True)
-        self.group=register(self.bot,self.gobj,{'Moderator':111,'Administrator':112},self.state,self.store,
+        self.mapped={'Moderator':111,'Administrator':112,'Infrastructure':113,'Engineering':114,'Community Manager':115}
+        self.group=register(self.bot,self.gobj,self.mapped,self.state,self.store,
             lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==123,
             lambda g:self.roles,self.refresh)
         self.store.save(300,'active',10,42);self.store.track(300,self.uid,'support')
@@ -223,3 +224,56 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         i=self.interaction();await self.cmd('otevrit',i,'Pokračujeme')
         self.assertNotIn('view',i.followup.send.call_args.kwargs)
         self.c.edit.assert_not_awaited()
+
+    def route_fixture(self,kind='lab',consent=True):
+        self.store.db.execute('UPDATE desk_cases SET kind=? WHERE id=?',(kind,'300'))
+        self.store.db.execute('UPDATE cases SET intro=NULL WHERE id=?',('300',));self.store.db.commit()
+        self.c.topic=f'POLYGON-TICKET:v1:{self.uid}:{kind}'
+        extras=[discord.Object(id=x) for x in (113,114,115)]
+        self.g.fetch_roles.return_value=[self.g.default_role,*self.roles,*extras]
+        self.technician=self.member(13,[extras[0]])
+        self.partner=self.member(14,[extras[2]])
+        self.members.update({13:self.technician,14:self.partner})
+        if consent:self.store.record_route(300,self.uid,kind,self.mapped)
+        ids=self.store.route(300,kind,self.mapped)
+        self.c.overwrites=ticket_acl(self.g,self.requester,[*self.roles,*(r for r in extras if r.id in ids)],False)
+    async def test_lab_consent_grants_only_lab_team(self):
+        self.route_fixture()
+        i=self.interaction(self.technician);await self.cmd('historie',i)
+        self.assertIn('embed',i.followup.send.call_args.kwargs)
+        j=self.interaction(self.partner);await self.cmd('historie',j)
+        self.assertNotIn('embed',j.followup.send.call_args.kwargs)
+    async def test_no_consent_no_specialist_access(self):
+        self.route_fixture(consent=False)
+        i=self.interaction(self.technician);await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_safety_never_routes_to_specialists(self):
+        self.route_fixture('safety',False)
+        with self.assertRaises(ValueError):self.store.record_route(300,self.uid,'safety',self.mapped)
+        i=self.interaction(self.technician);await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_collab_only_community_manager(self):
+        self.route_fixture('collab')
+        i=self.interaction(self.partner);await self.cmd('historie',i)
+        self.assertIn('embed',i.followup.send.call_args.kwargs)
+        j=self.interaction(self.technician);await self.cmd('historie',j)
+        self.assertNotIn('embed',j.followup.send.call_args.kwargs)
+    async def test_routed_close_preserves_specialist_acl(self):
+        self.route_fixture()
+        await self.confirm(self.interaction(self.technician))
+        self.assertEqual(self.store.phase(300),'closed')
+        self.assertEqual({x.id for x in self.c.overwrites},{123,900,self.uid,111,112,113,114})
+    async def test_route_role_revocation_denies_confirmation(self):
+        self.route_fixture()
+        i=self.interaction(self.technician);await self.cmd('uzavrit',i,'Hotovo')
+        v=i.followup.send.call_args.kwargs['view']
+        self.technician._roles=[]
+        await v.children[0].callback(i)
+        self.c.edit.assert_not_awaited()
+    async def test_role_map_change_fails_closed(self):
+        self.route_fixture();self.mapped['Infrastructure']=999
+        i=self.interaction(self.technician);await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_existing_ticket_cannot_get_new_route(self):
+        self.store.db.execute("UPDATE desk_cases SET kind='lab'");self.store.db.commit()
+        with self.assertRaises(ValueError):self.store.record_route(300,self.uid,'lab',self.mapped)

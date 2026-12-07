@@ -17,7 +17,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 | UX-01 | U/V | Welcome, directory, /zacni, /polygon, /napoveda; verify Czech copy, navigation, actual command mentions and private response on desktop and mobile. |
 | UX-02 | U | /role and /profil: add/remove allowed profile role; verify no rights change beyond profile. Attempt privileged role, cross-user component and stale selection; denied. |
 | UX-03 | M/E/O | Compare Navigator team and Control Centre visibility; owner-only links absent for ordinary roles; refresh after role revocation. |
-| DE-01 | U/V | Open each of four ticket types with synthetic text. Another member cannot view, fetch or use controls; second active ticket refused; no intake sent before correct ACL. |
+| DE-01 | U/V | Open each of four ticket types with synthetic text. Test explicit ANO and no-consent lab/collab routes; specialist can see and claim only consented cases for their team, never safety or support. Another member cannot view, fetch or use controls; second active ticket refused; no intake sent before correct ACL. |
 | DE-02 | M/A | Claim, change state/priority, transfer to current staff. Attempt transfer to ordinary or timed-out member; denied. Revoke staff role before confirmation; denied. |
 | DE-03 | U/M | Close and reopen same ticket, preserve message ID; closed member cannot send, react or create/write threads; test actual existing thread and webhook access. Attempt reopening when another active ticket exists; denied. |
 | DE-04 | A/O | Induce permission failure during closure on synthetic ticket, verify pending status and explicit /desk overit; no blind retry. Activate private archive, move closed case and return without ID/ACL changes; exercise full destination, foreign webhook and ambiguous move reconciliation. Confirm finite capacity and approved retention before acceptance. |
@@ -44,7 +44,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 
 ## Unresolved functional work (not just live QA)
 
-- Desk: explicit owner-controlled archive frees active capacity but is finite and not live verified; specialized team routing, approved retention and moderation-case linkage remain incomplete.
+- Desk: explicit owner-controlled archive frees active capacity but is finite and not live verified; opt-in specialist routing implemented but not live verified; approved retention, consent withdrawal workflow and moderation-case linkage remain incomplete.
 - Editorial/Observatory: public security/technology digest workflow, complete revision/reconciliation lifecycle remain incomplete.
 - Knowledge: explicit licence and forum integration acceptance still outstanding.
 - Events/opportunities: external opportunity workflow and native discovery incomplete.
