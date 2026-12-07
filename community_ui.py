@@ -1,0 +1,165 @@
+"""Personal onboarding and self-role controls. No extra privileged intents."""
+import asyncio
+import logging
+import discord
+from discord import app_commands
+from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_change
+
+LOG=logging.getLogger('polygon.community')
+COLOR=0x83B9AA
+
+def register(bot,guild,roles,channels,embed,respond,check_guild):
+    none=discord.AllowedMentions.none()
+    available=mapped_roles(roles)
+    mutation_lock=asyncio.Lock()
+
+    def eligible(i):
+        return check_guild(i) and not getattr(i.user,'bot',False) and not getattr(i.user,'pending',False) and not i.user.is_timed_out()
+
+    def current_ids(member):return {r.id for r in member.roles}
+
+    def guide():
+        def links(*keys):
+            return ' · '.join(f'<#{channels[k]}>' for k in keys if k in channels) or 'Použij /polygon.'
+        e=embed('Začni v Polygonu','Jsme otevřená česko-slovenská technologická komunita. Znalosti, praktické zkušenosti a spolupráce bez poplatků. Nemusíš být expert.',COLOR,'COMMUNITY / START')
+        for title,body in [
+            ('01 / Zorientuj se',links('rules','directory')+'\nPravidla chrání členy a naše laboratorní prostředí.'),
+            ('02 / Vyber si témata','V nabídce **Kanály a role** nebo přes **/role** si nastav, co tě zajímá. Volba je dobrovolná; neuděluje odbornou kvalifikaci ani přístup do interních systémů.'),
+            ('03 / Potkej ostatní',links('general','intro','show')+'\nPředstavení je dobrovolné. Stačí přezdívka a zájmy; nesdílej osobní údaje.'),
+            ('04 / Získej znalosti',links('help','archive')+'\n**/znalosti hledat** najde schválené zdroje, **/znalosti pridat** nabídne vlastní materiál.'),
+            ('05 / Tvoř a experimentuj',links('projects','challenges','labaccess')+'\nTestuj pouze vlastní nebo výslovně povolené izolované cíle. Přístup do laboratoře podléhá schválení.'),
+            ('06 / Potřebuješ pomoc?','**/ticket** otevře soukromou žádost. **/napoveda** vysvětluje další služby. Bezpečnostní problémy neřeš veřejně.'),
+        ]:e.add_field(name=title,value=body,inline=False)
+        return e
+
+    def profile(member):
+        owned=current_ids(member)
+        e=embed('Můj profil','Soukromý náhled dobrovolných rolí na tomto serveru. Nic dalšího o tobě neukládáme. Změny se projeví v Discord profilu.',COLOR,'COMMUNITY / PROFILE')
+        count=0
+        for title,keys in GROUPS.values():
+            names=[label(k) for k in keys if available.get(k) in owned]
+            count+=len(names)
+            e.add_field(name=title,value=' · '.join(names) or 'Zatím nevybráno',inline=False)
+        e.add_field(name='Správa profilu',value=f'{count} dobrovolných rolí. Tlačítkem níže je můžeš upravit. Organizační role a ocenění přiděluje tým.',inline=False)
+        return e
+
+    async def open_roles(i):
+        if not eligible(i):return await respond(i,'Výběr rolí je dostupný členům po potvrzení pravidel, mimo režim omezení.')
+        if not available:return await respond(i,'Výběr rolí zatím není nakonfigurovaný. Použij Kanály a role nebo kontaktuj správce.')
+        e=embed('Přizpůsob si Polygon','Vyber oblast, potom konkrétní roli. Před změnou uvidíš její význam a samostatné potvrzení. Role nezvyšují oprávnění a nejsou podmínkou členství.',COLOR,'COMMUNITY / ROLES')
+        for title,body in [
+            ('Kdo jsem','Dobrovolné označení studia, profese nebo zájmu. Nejde o ověření identity.'),
+            ('Odborné oblasti','Najdi lidi s podobnými zájmy. Role nevyjadřují úroveň znalostí.'),
+            ('Odebíraná oznámení','Vyber si témata, o kterých chceš dostávat upozornění, až je redakce používá.'),
+            ('Bezpečnost','Bot nepřiděluje týmové, systémové, historické ani interní přístupové role.'),
+        ]:e.add_field(name=title,value=body,inline=False)
+        await i.response.send_message(embed=e,view=CategoryView(i.user.id),ephemeral=True,allowed_mentions=none)
+
+    def facts(role,g):
+        return RoleFacts(role.id,role.position,role.permissions.value,role.managed,role.id==g.id)
+
+    async def apply(i,key,desired):
+        if not eligible(i):raise ValueError('Tato změna už není dostupná.')
+        if key not in available:raise ValueError('Tato role není dostupná.')
+        async with mutation_lock:
+            g=i.guild
+            # Re-read Discord state; never derive authority from names or a stale picker.
+            member=await g.fetch_member(i.user.id)
+            me=await g.fetch_member(bot.user.id)
+            fresh={r.id:r for r in await g.fetch_roles()}
+            target=fresh.get(available[key])
+            if not target or g.id not in fresh:raise ValueError('Role není dostupná.')
+            if member.bot or member.pending or member.is_timed_out():raise ValueError('Výběr rolí není nyní dostupný.')
+            bot_roles=[fresh[x] for x in current_ids(me) if x in fresh]
+            if not bot_roles:raise ValueError('Bot nemá dostupnou roli.')
+            bot_top=max(bot_roles,key=lambda r:(r.position,-r.id))
+            perm=0
+            for r in bot_roles:perm|=r.permissions.value
+            p=discord.Permissions(perm)
+            # All channels, including categories and forums. Threads inherit their parent.
+            overwrites=[]
+            for ch in await g.fetch_channels():
+                for subject,ow in ch.overwrites.items():
+                    if subject.id==target.id:
+                        allow,deny=ow.pair();overwrites.append((allow.value,deny.value))
+            validate_change(key,roles,facts(target,g),facts(bot_top,g),p.manage_roles or p.administrator,overwrites)
+            owned=target.id in current_ids(member)
+            if owned==desired:return 'Role už je nastavena podle tvé volby.'
+            if desired:await member.add_roles(target,reason='POLYGON: dobrovolná profilová role',atomic=True)
+            else:await member.remove_roles(target,reason='POLYGON: odebrání dobrovolné profilové role',atomic=True)
+            verified=await g.fetch_member(member.id)
+            if (target.id in current_ids(verified))!=desired:
+                raise ValueError('Discord změnu nepotvrdil. Ověř svůj profil před dalším pokusem.')
+            return 'Role byla přidána.' if desired else 'Role byla odebrána.'
+
+    class RoleConfirm(discord.ui.View):
+        def __init__(self,uid,key,desired):
+            super().__init__(timeout=180);self.uid=uid;self.key=key;self.desired=desired;self.used=False
+        @discord.ui.button(label='Potvrdit změnu',style=discord.ButtonStyle.primary)
+        async def confirm(self,i,button):
+            if self.used or i.user.id!=self.uid or not eligible(i):return await respond(i,'Toto potvrzení není dostupné.')
+            self.used=True;self.stop()
+            await i.response.defer(ephemeral=True,thinking=True)
+            try:msg=await apply(i,self.key,self.desired)
+            except ValueError as exc:msg=str(exc)
+            except discord.HTTPException:
+                LOG.warning('Role mutation could not be verified')
+                msg='Změnu se nepodařilo ověřit. Zkontroluj profil; neopakuj akci naslepo.'
+            await i.followup.send(msg+' Aktuální výběr zobrazíš přes /profil.',ephemeral=True,allowed_mentions=none)
+        @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
+        async def cancel(self,i,button):
+            if self.used or i.user.id!=self.uid:return await respond(i,'Toto potvrzení není dostupné.')
+            self.used=True;self.stop()
+            await i.response.edit_message(content='Změna zrušena.',embed=None,view=None)
+
+    class RoleSelect(discord.ui.Select):
+        def __init__(self,uid,category,owned):
+            self.uid=uid;self.keys=tuple(k for k in GROUPS[category][1] if k in available)
+            super().__init__(placeholder='Vyber jednu roli',min_values=1,max_values=1,
+                options=[discord.SelectOption(label=label(k),value=k,description='Máš tuto roli · nabídne odebrání' if available[k] in owned else 'Nemáš tuto roli · nabídne přidání') for k in self.keys])
+        async def callback(self,i):
+            if i.user.id!=self.uid or not eligible(i) or self.values[0] not in self.keys:return await respond(i,'Tento výběr není dostupný.')
+            key=self.values[0];desired=available[key] not in current_ids(i.user)
+            e=embed('Potvrzení změny',('Přidat' if desired else 'Odebrat')+' roli **'+label(key)+'**?',COLOR,'COMMUNITY / ROLES')
+            e.add_field(name='Dopad',value='Změní se pouze tato dobrovolná role. Ostatní role a oprávnění zůstanou beze změny. Bot ještě ověří bezpečnost role přímo v Discordu.',inline=False)
+            await i.response.edit_message(embed=e,view=RoleConfirm(self.uid,key,desired))
+
+    class CategorySelect(discord.ui.Select):
+        def __init__(self,uid):
+            self.uid=uid
+            super().__init__(placeholder='Vyber oblast',options=[discord.SelectOption(label=title,value=k,description=f'{sum(n in available for n in names)} dostupných rolí') for k,(title,names) in GROUPS.items() if any(n in available for n in names)])
+        async def callback(self,i):
+            category=self.values[0]
+            if i.user.id!=self.uid or not eligible(i) or category not in GROUPS:return await respond(i,'Tento výběr není dostupný.')
+            e=embed(GROUPS[category][0],'Vyber jednu roli. Další změnu provedeš opět přes /role; můžeš mít více odborných i notifikačních rolí současně.',COLOR,'COMMUNITY / ROLES')
+            v=discord.ui.View(timeout=180);v.add_item(RoleSelect(self.uid,category,current_ids(i.user)))
+            await i.response.edit_message(embed=e,view=v)
+
+    class CategoryView(discord.ui.View):
+        def __init__(self,uid):
+            super().__init__(timeout=180);self.add_item(CategorySelect(uid))
+
+    class WelcomeView(discord.ui.View):
+        """Public persistent entry point; all personal content is ephemeral."""
+        def __init__(self):super().__init__(timeout=None)
+        @discord.ui.button(label='Jak začít',style=discord.ButtonStyle.primary,custom_id='polygon:community:start:v1')
+        async def start(self,i,button):
+            if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
+            await i.response.send_message(embed=guide(),ephemeral=True,allowed_mentions=none)
+        @discord.ui.button(label='Vybrat role',style=discord.ButtonStyle.secondary,custom_id='polygon:community:roles:v1')
+        async def role(self,i,button):await open_roles(i)
+
+    @bot.tree.command(name='zacni',description='Osobní průvodce prvními kroky na Polygonu',guild=guild)
+    async def start_command(i:discord.Interaction):
+        if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
+        await i.response.send_message(embed=guide(),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
+
+    @bot.tree.command(name='role',description='Vybrat nebo odebrat dobrovolnou profilovou roli',guild=guild)
+    async def role_command(i:discord.Interaction):await open_roles(i)
+
+    @bot.tree.command(name='profil',description='Soukromý přehled tvých dobrovolných rolí',guild=guild)
+    async def profile_command(i:discord.Interaction):
+        if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
+        await i.response.send_message(embed=profile(i.user),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
+
+    return WelcomeView
