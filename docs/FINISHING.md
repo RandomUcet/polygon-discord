@@ -1,0 +1,13 @@
+# 3.0 completion focus — 2026-12-07
+
+No additional unrequested product workstreams. Owner wants rapid completion and native moderation. Prioritize a verified integrated candidate, not an arbitrary number of new commands. All original RELEASE.md gates remain.
+
+## Blocking work
+- Own moderation: review automatic warning behavior, invite/resource/ranking/infrastructure audit coverage, and scoped safe permissions. No silent native AutoMod removal.
+- Product gaps: resolve existing scope in PRODUCT.md, including optional integrations with actual contracts or explicitly disabled states, desk retention/capacity, public discovery and digest workflows. No invented health data.
+- Privacy: owner-approved retention for local records and Discord copies; separate deletion/backup policy.
+- UX: actual mobile/desktop screenshots and official visual assets; no mock-ups as evidence.
+- Staging: separate guild, same application, explicit operator-controlled configuration, real role matrix and denied operations; no production writes.
+- Release: test migration from actual installed state, restore and rollback; verified commit, artifacts, owner approval.
+
+Development candidate and production readiness are distinct. Current repository CI is evidence of automated checks only. Dec 8 is owner's desired milestone, not a release commitment. Do not waive gates to meet a date.

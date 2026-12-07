@@ -32,6 +32,10 @@ class Guard:
         """)
         if 'reaction' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}:
             self.db.execute("ALTER TABLE guard_rules ADD COLUMN reaction TEXT NOT NULL DEFAULT 'signal'")
+        if 'revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}:
+            self.db.execute('ALTER TABLE guard_rules ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
+        if 'rule_revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_incidents)')}:
+            self.db.execute('ALTER TABLE guard_incidents ADD COLUMN rule_revision INTEGER NOT NULL DEFAULT -1')
         with self.db:
             for k,(_,n,w,*_) in RULES.items():
                 self.db.execute('INSERT OR IGNORE INTO guard_rules(rule,enabled,threshold,window,changed_by,changed) VALUES(?,?,?, ?,NULL,?)',(k,0,n,w,int(self.clock())))
@@ -44,14 +48,14 @@ class Guard:
         _,_,_,lo,hi,wlo,whi=RULES[key]
         if not lo<=n<=hi or not wlo<=w<=whi:raise ValueError(f'Povolený limit {lo}–{hi}; okno {wlo}–{whi} s.')
         with self.db:
-            self.db.execute('UPDATE guard_rules SET enabled=?,threshold=?,window=?,changed_by=?,changed=? WHERE rule=?',
+            self.db.execute('UPDATE guard_rules SET enabled=?,threshold=?,window=?,changed_by=?,changed=?,revision=revision+1 WHERE rule=?',
                 (int(enabled),n,w,str(snowflake(actor)),int(self.clock()),key))
             if self.audit.ready():self.audit._record('updates','guard_rule_changed',object_id=key,actor=actor)
         self.reset()
     def reaction(self,key,mode,actor):
         if key not in ('flood','mentions') or mode not in ('signal','warning'):raise ValueError('Automatické varování je dostupné pouze pro zprávy.')
         with self.db:
-            self.db.execute('UPDATE guard_rules SET reaction=?,changed_by=?,changed=? WHERE rule=?',(mode,str(snowflake(actor)),int(self.clock()),key))
+            self.db.execute('UPDATE guard_rules SET reaction=?,changed_by=?,changed=?,revision=revision+1 WHERE rule=?',(mode,str(snowflake(actor)),int(self.clock()),key))
             if self.audit.ready():self.audit._record('updates','guard_reaction_changed',object_id=key,actor=actor)
     def automatic_warning(self,cid,bot_id,roles,channel):
         """One atomic local warning + incident link. Caller verifies fresh Discord access."""
@@ -62,7 +66,7 @@ class Guard:
             if not self.audit.ready() or r['state']!='open' or r['rule'] not in ('flood','mentions') or r['subject'] in (None,str(bot_id)) or r['channel']!=str(channel):
                 return None
             rule=self.rules()[r['rule']]
-            if not rule['enabled'] or rule['reaction']!='warning' or r['threshold']!=rule['threshold'] or r['window']!=rule['window'] or self.excluded(roles,channel) or not 0<=now-r['created']<=30:
+            if not rule['enabled'] or rule['reaction']!='warning' or r['rule_revision']!=rule['revision'] or r['threshold']!=rule['threshold'] or r['window']!=rule['window'] or self.excluded(roles,channel) or not 0<=now-r['created']<=30:
                 return None
             # One automatic warning per person per 24 hours, across both rules.
             if self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND actor=? AND kind='warning' AND created>? LIMIT 1",(r['subject'],str(bot_id),now-86400)).fetchone():return None
@@ -83,6 +87,7 @@ class Guard:
                 if len(self.exemptions())>=100 and (kind,target) not in self.exemptions():raise ValueError('Limit výjimek je 100.')
                 self.db.execute('INSERT OR IGNORE INTO guard_exemptions VALUES(?,?)',(kind,target))
             else:self.db.execute('DELETE FROM guard_exemptions WHERE kind=? AND target=?',(kind,target))
+            self.db.execute('UPDATE guard_rules SET revision=revision+1')
             if self.audit.ready():self.audit._record('updates','guard_exemption_changed',target,kind,actor)
         self.reset()
     def excluded(self,roles,channel=None):
@@ -95,8 +100,8 @@ class Guard:
             if self.db.execute("SELECT COUNT(*) FROM guard_incidents WHERE state='open'").fetchone()[0]>=OPEN_LIMIT:
                 self.db.execute("INSERT INTO audit_metrics VALUES('guard_dropped',1) ON CONFLICT(key) DO UPDATE SET value=value+1")
                 return None
-            cid=self.db.execute('INSERT INTO guard_incidents(rule,subject,channel,message,observed,threshold,window,created) VALUES(?,?,?,?,?,?,?,?)',
-                (key,str(subject) if subject is not None else None,str(channel) if channel is not None else None,str(message) if message is not None else None,count,rule['threshold'],rule['window'],now)).lastrowid
+            cid=self.db.execute('INSERT INTO guard_incidents(rule,subject,channel,message,observed,threshold,window,created,rule_revision) VALUES(?,?,?,?,?,?,?,?,?)',
+                (key,str(subject) if subject is not None else None,str(channel) if channel is not None else None,str(message) if message is not None else None,count,rule['threshold'],rule['window'],now,rule['revision'])).lastrowid
             self.audit._record('reports','guard_'+key,subject,cid,created=now)
             return cid
     def message(self,uid,channel,message,roles,mentions):

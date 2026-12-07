@@ -91,3 +91,36 @@ class GuardTests(unittest.TestCase):
         rows=self.a.due()
         self.assertEqual({r['stream'] for r in rows},{'updates','reports','incidents'})
         self.assertTrue(any(r['object_id']==str(cid) and r['stream']=='incidents' for r in rows))
+
+    def test_auto_warning_default_off_then_opt_in(self):
+        cid=self.hit()
+        self.assertIsNone(self.g.automatic_warning(cid,C,[],CH))
+        self.g.reaction('mentions','warning',B)
+        self.assertIsNone(self.g.automatic_warning(cid,C,[],CH))
+        self.mono=61;cid=self.g.message(A,CH,M+1,[],3)[0]
+        case=self.g.automatic_warning(cid,C,[],CH)
+        self.assertEqual(self.m.get(case)['kind'],'warning')
+        self.assertEqual(self.g.get(cid)['case_id'],case)
+        self.assertIsNone(self.g.automatic_warning(cid,C,[],CH))
+        self.m.appeal(case,A,'Nesouhlasím')
+        self.m.decide(case,B,True,'Kontext ověřen')
+        self.assertEqual(self.m.get_appeal(case)['status'],'accepted')
+    def test_auto_warning_rate_limit(self):
+        self.g.reaction('mentions','warning',B);cid=self.hit()
+        self.assertIsNotNone(self.g.automatic_warning(cid,C,[],CH))
+        self.mono=61;self.now+=61
+        cid2=self.g.message(A,CH,M+1,[],3)[0]
+        self.assertIsNone(self.g.automatic_warning(cid2,C,[],CH))
+        self.assertEqual(self.g.get(cid2)['state'],'open')
+    def test_auto_warning_stale_or_exempt(self):
+        self.g.reaction('mentions','warning',B);cid=self.hit()
+        self.g.exempt('role',B,True,C)
+        self.assertIsNone(self.g.automatic_warning(cid,C,[B],CH))
+        self.now+=31
+        self.assertIsNone(self.g.automatic_warning(cid,C,[],CH))
+    def test_auto_warning_pending_case(self):
+        self.g.reaction('mentions','warning',B);cid=self.hit()
+        self.m.create(A,B,'timeout',5,'Pending')
+        self.assertIsNone(self.g.automatic_warning(cid,C,[],CH))
+    def test_raid_reaction_rejected(self):
+        with self.assertRaises(ValueError):self.g.reaction('raid','warning',B)
