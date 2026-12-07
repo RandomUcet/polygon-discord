@@ -118,3 +118,18 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         kw=i.followup.send.call_args.kwargs
         self.assertTrue(kw['ephemeral']);self.assertEqual(kw['file'].filename,'polygon-permission-audit.json')
         kw['file'].close()
+
+    async def test_real_channel_projection_and_parent_drift(self):
+        channel=MagicMock(spec=discord.TextChannel)
+        channel.id=300;channel.category_id=999
+        channel.overwrites={discord.Object(id=1,type=discord.Role):discord.PermissionOverwrite(send_messages=False)}
+        self.g.fetch_channels.return_value=[channel]
+        self.state.update(panel=300)
+        r=await audit(self.g,100,{}, {'feedback':301},self.state,self.desk)
+        rows=[x for x in r['findings'] if x['object']=='panel']
+        self.assertTrue(any('send_messages' in x['issues'] for x in rows))
+        self.assertTrue(any('nesprávná rodičovská kategorie' in x['issues'] for x in rows))
+    async def test_ticket_requires_acl_management(self):
+        from permission_audit import CASE
+        self.assertIn('manage_roles',CASE)
+        self.assertIn('manage_roles',missing(bits(view_channel=True,send_messages=True),CASE))

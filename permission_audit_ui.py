@@ -2,7 +2,7 @@
 import io,json,logging
 import discord
 from discord import app_commands
-from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan
+from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,CASE,VOICE
 from core import STAFF,parse_ticket
 from community_roles import ALLOWED
 
@@ -47,6 +47,18 @@ async def audit(g,bot_id,mapped,channels,state,desk):
             finding('kanály',key,('chybí nebo nesprávný typ',));continue
         bits=effective(roles,g.id,assigned,bot_id,acls[cid])
         finding('kanály',key,missing(bits,flags))
+    # Parent identity matters: permissions on a relocated managed object are not enough.
+    for child,parent in [('ticketlog','cases'),('members','live'),('online','live'),('voice_entry','voice_category')]:
+        c=by_id.get(state.get(child))
+        if c is not None and (not state.get(parent) or c.category_id!=state.get(parent)):
+            finding('kanály',child,('nesprávná rodičovská kategorie',))
+    panel=by_id.get(state.get('panel'))
+    if panel is not None and panel.category_id!=channels.get('feedback'):
+        finding('kanály','panel',('nesprávná rodičovská kategorie',))
+    if state.get('voice_category'):
+        for c in fresh_channels:
+            if isinstance(c,discord.VoiceChannel) and c.category_id==state.get('voice_category') and c.id!=state.get('voice_entry'):
+                finding('kanály',c.id,missing(effective(roles,g.id,assigned,bot_id,acls[c.id]),VOICE))
     profiles=self_role_issues(roles,g.id,assigned,mapped,acls.values())
     for key,issues in profiles.items():finding('profilové role',key,issues)
     staff_ids={mapped[k] for k in STAFF if k in mapped}
@@ -64,7 +76,7 @@ async def audit(g,bot_id,mapped,channels,state,desk):
             if phase not in ('open','closed'):
                 finding('soukromí',c.id,('neověřená změna životního cyklu',));continue
             finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,staff_ids,data[0],phase=='closed'))
-            finding('kanály',c.id,missing(effective(roles,g.id,assigned,bot_id,acls[c.id]),TEXT))
+            finding('kanály',c.id,missing(effective(roles,g.id,assigned,bot_id,acls[c.id]),CASE))
     external=[str(r.id) for r in roles.values() if r.bits&discord.Permissions(administrator=True).value ]
     return {'administrator':discord.Permissions(current).administrator,'checked_channels':len(plan),'profile_roles_checked':len(ALLOWED),'administrator_role_ids':external,'findings':results}
 

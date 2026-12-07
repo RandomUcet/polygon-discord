@@ -10,7 +10,8 @@ SEND=discord.Permissions(send_messages=True).value
 CONNECT=discord.Permissions(connect=True).value
 TEXT=('view_channel','send_messages','read_message_history','embed_links','attach_files')
 MANAGE=('view_channel','manage_channels')
-VOICE=('view_channel','connect','manage_channels','move_members')
+VOICE=('view_channel','connect','manage_channels','move_members','manage_roles')
+CASE=TEXT+('manage_channels','manage_roles')
 @dataclass(frozen=True)
 class Role:
     id:int
@@ -61,7 +62,7 @@ def missing(bits,required):
     for name in required:
         # Treat access and implicit send/connect dependencies conservatively.
         ok=getattr(p,name,False)
-        if name in ('send_messages','read_message_history','embed_links','attach_files','manage_channels','connect','move_members'):ok=ok and p.view_channel
+        if name in ('send_messages','read_message_history','embed_links','attach_files','manage_channels','manage_roles','connect','move_members'):ok=ok and p.view_channel
         if name in ('embed_links','attach_files'):ok=ok and p.send_messages
         if name=='move_members':ok=ok and p.connect
         if not ok:result.append(name)
@@ -104,8 +105,8 @@ def private_issues(overwrites,default,bot_id,staff_ids,requester=None,closed=Fal
 def channel_plan(mapped,state):
     out=[]
     for k in PUBLISH:out.append((k,mapped.get(k),'text',TEXT))
-    for k,typ,perms in [('panel','text',TEXT),('ticketlog','text',TEXT),('cases','category',MANAGE),('live','category',MANAGE),('members','voice',MANAGE),('online','voice',MANAGE)]:
+    for k,typ,perms in [('panel','text',TEXT),('ticketlog','text',TEXT),('cases','category',MANAGE+('manage_roles',)),('live','category',MANAGE),('members','voice',MANAGE),('online','voice',MANAGE)]:
         out.append((k,state.get(k),typ,perms))
     if state.get('voice_category') or state.get('voice_entry'):
-        out.extend([('voice_category',state.get('voice_category'),'category',MANAGE),('voice_entry',state.get('voice_entry'),'voice',VOICE)])
+        out.extend([('voice_category',state.get('voice_category'),'category',MANAGE+('manage_roles',)),('voice_entry',state.get('voice_entry'),'voice',VOICE)])
     return out
