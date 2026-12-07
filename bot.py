@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from challenges import Challenges
+from challenge_ui import register as register_challenges
 from observatory import Observatory
 from observatory_ui import ObservatoryService
 from events import Events
@@ -35,6 +37,7 @@ MODERATION.recover()
 CULTURE=Culture(Path(os.environ.get('POLYGON_DATA','data'))/'culture.sqlite3')
 VOICE_ROOMS=VoiceRooms(Path(os.environ.get('POLYGON_DATA','data'))/'voice.sqlite3')
 EVENTS=Events(Path(os.environ.get('POLYGON_DATA','data'))/'events.sqlite3')
+CHALLENGES=Challenges(Path(os.environ.get('POLYGON_DATA','data'))/'challenges.sqlite3')
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
@@ -452,6 +455,7 @@ async def help_command(i:discord.Interaction):
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
     e.add_field(name='Nápady komunity',value='**/napady pridat** — navrhni zlepšení\n**/napady prehled** — prohlédni návrhy a rozhodnutí\n**/napady detail** — hlasuj o otevřeném návrhu',inline=False)
     if is_staff(i):e.add_field(name='Observatory',value='**/observatory fronta** — zdrojové podněty · **/observatory stav** — stav sběru',inline=False)
+    e.add_field(name='Praktické výzvy',value='**/vyzvy prehled** — zadání · **/vyzvy moje** — výsledky · **/vyzvy zebricek** — dobrovolné pořadí',inline=False)
     e.add_field(name='Akce Polygonu',value='**/akce prehled** — kalendář · **/akce detail** — program a registrace · **/akce moje** — stav tvé registrace',inline=False)
     e.add_field(name='Hlasové místnosti',value='**/voice panel** — průvodce a ovládání dočasné místnosti. Aktivuje vlastník serveru.',inline=False)
     e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)
@@ -630,6 +634,8 @@ OBSERVATORY.register()
 @tasks.loop(hours=1)
 async def observatory_worker():
     if bot.installed:await OBSERVATORY.collect()
+
+register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
