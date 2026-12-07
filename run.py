@@ -8,9 +8,10 @@ def main():
     if not token:sys.exit('Chybí DISCORD_TOKEN. Spusť start.py.')
     try:
         with exclusive_runtime(os.environ.get('POLYGON_DATA','data')):
-            from bot import bot, CASES
+            from bot import bot, CASES, ARTICLES, KNOWLEDGE, MODERATION, CULTURE, VOICE_ROOMS, EVENTS, CHALLENGES
             try:bot.run(token,log_handler=None)
-            finally:CASES.db.close()
+            finally:
+                for store in (CASES,ARTICLES,KNOWLEDGE,MODERATION,CULTURE,VOICE_ROOMS,EVENTS,CHALLENGES):store.db.close()
     except RuntimeError as e:sys.exit('START FAILED: '+str(e))
 
 if __name__=='__main__':main()
