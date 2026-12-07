@@ -28,7 +28,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 | MO-05 | O/U | Enable content intent only if approved; synthetic reserved .example domain denylist and benign links; test exact/subdomain match, no URL visit, no private text capture. Restore default policy. |
 | MO-06 | O | Preview retention; use synthetic aged receipts only. Verify exact owned webhook deletion, pinned/held/untracked/uncertain rows preserved. Do not delete real member data. |
 | ED-01 | E/M | Draft sourced article, independent approval, scheduled publication in staging. Remove reviewer role before send; block. Check no duplicate send after ambiguous failure or restart. |
-| ED-02 | E | Enable approved feed, verify real source response or clear disabled/unavailable state, dedup and reviewed draft; malformed response and timeout covered with controlled fixture. Verify security/technology digest workflow separately. |
+| ED-02 | E | Enable approved feed, verify real source response or clear disabled/unavailable state, dedup and reviewed draft; malformed response and timeout covered with controlled fixture. Use /observatory tyden and digest for a source-bound weekly selection, stale source denial, cross-feed denial, independent approval and no duplicate per feed/week. |
 | KN-01 | U/E | Submit resource with attribution and explicit consent; independent review, accent-insensitive search, duplicate link handling, removal and private pending items. |
 | CO-01 | U/V/M | Suggest, review, vote once, decide, withdraw; no private data leaked. Test limits and denied unauthorized review. |
 | CO-02 | U/E/O | Prepare and review event, register/waitlist/leave, promotion and cancellation, optional private reminder, disabled DM handling; actual event discovery and external opportunity coverage recorded separately. |
@@ -45,7 +45,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 ## Unresolved functional work (not just live QA)
 
 - Desk: explicit owner-controlled archive frees active capacity but is finite and not live verified; opt-in specialist routing implemented but not live verified; approved retention, consent withdrawal workflow and moderation-case linkage remain incomplete.
-- Editorial/Observatory: public security/technology digest workflow, complete revision/reconciliation lifecycle remain incomplete.
+- Editorial/Observatory: source-bound public weekly digest draft workflow implemented but not live verified; complete revision/reconciliation lifecycle remains incomplete.
 - Knowledge: explicit licence and forum integration acceptance still outstanding.
 - Events/opportunities: external opportunity workflow and native discovery incomplete.
 - Challenges: actual authorized lab provisioning and curated content not verified.

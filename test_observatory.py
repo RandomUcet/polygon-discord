@@ -93,3 +93,63 @@ class ObservatoryTests(unittest.TestCase):
             conn.return_value.close.assert_called_once()
     def test_long_link_rejected(self):
         with self.assertRaises(ValueError):github_url('https://github.blog/changelog/'+'x'*500)
+
+    def digest_seed(self):
+        start,end=self.o.digest_period(NOW)
+        url='https://github.blog/changelog/feature/'
+        self.o.ingest('github',[('github','digest-item','Feature @everyone **test**',url,start+100)],NOW)
+        return self.o.digest_items('github',NOW)[0]['id']
+    def test_digest_pending_and_independent_review(self):
+        cid=self.digest_seed()
+        aid=self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+        article=self.ed.get(aid)
+        self.assertEqual(article['status'],'pending')
+        self.assertEqual(article['service'],'brief')
+        self.assertIn('https://github.blog/changelog/feature/',article['body'])
+        self.assertNotIn('@everyone',article['body'])
+        self.assertEqual(self.o.get(cid)['status'],'pending')
+        self.assertEqual(self.ed.due(NOW),[])
+        with self.assertRaises(ValueError):self.ed.review(aid,AUTHOR,True,now=NOW)
+        self.ed.review(aid,REVIEWER,True,now=NOW)
+        self.assertEqual(self.ed.due(NOW)[0]['id'],aid)
+    def test_digest_one_per_period(self):
+        cid=self.digest_seed()
+        aid=self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+        self.ed.withdraw(aid,AUTHOR,'Úprava')
+        with self.assertRaises(ValueError):self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+        self.assertEqual(len(self.ed.list(['brief'])),1)
+    def test_digest_rejects_stale_and_failed_source(self):
+        cid=self.digest_seed()
+        with self.assertRaises(ValueError):self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW+7201)
+        self.o.failure('github',NOW)
+        with self.assertRaises(ValueError):self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+        self.assertEqual(self.ed.list(['brief']),[])
+    def test_digest_period_boundaries(self):
+        start,end=self.o.digest_period(NOW)
+        url='https://github.blog/changelog/feature/'
+        self.o.ingest('github',[('github',str(n),'Title',url,n) for n in (start-1,start,end-1,end)],NOW)
+        self.assertEqual({r['published'] for r in self.o.digest_items('github',NOW)},{start,end-1})
+    def test_digest_invalid_selection(self):
+        cid=self.digest_seed()
+        for ids in ([],[cid,cid],[999],[True],[cid]*6):
+            with self.assertRaises(ValueError):self.o.digest_create('github',AUTHOR,ids,'České vysvětlení významu pro komunitu.',NOW)
+        self.assertEqual(self.ed.list(['brief']),[])
+    def test_digest_cross_source_and_dismissed_denied(self):
+        cid=self.digest_seed();self.o.ingest('kev',[],NOW)
+        with self.assertRaises(ValueError):self.o.digest_create('kev',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+        self.o.dismiss(cid,AUTHOR,'Nerelevantní')
+        with self.assertRaises(ValueError):self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+    def test_kev_digest_correct_date_label(self):
+        start,end=self.o.digest_period(NOW)
+        self.o.ingest('kev',[('kev','CVE-2027-1234','CVE-2027-1234 · Vendor / Product','https://www.cisa.gov/known-exploited-vulnerabilities-catalog',start)],NOW)
+        cid=self.o.digest_items('kev',NOW)[0]['id']
+        a=self.ed.get(self.o.digest_create('kev',AUTHOR,[cid],'Vysvětlení významu pro správce systémů.',NOW))
+        self.assertEqual(a['service'],'security')
+        self.assertIn('nikoli datum zveřejnění',a['body'])
+    def test_digest_invalid_source_atomic(self):
+        start,end=self.o.digest_period(NOW)
+        self.o.ingest('github',[('github','bad','Title','https://example.invalid/',start)],NOW)
+        cid=self.o.digest_items('github',NOW)[0]['id']
+        with self.assertRaises(ValueError):self.o.digest_create('github',AUTHOR,[cid],'České vysvětlení významu pro komunitu.',NOW)
+        self.assertEqual(self.ed.list(['brief']),[])
+        self.assertEqual(self.o.db.execute('SELECT COUNT(*) FROM observatory_digests').fetchone()[0],0)
