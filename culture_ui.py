@@ -86,7 +86,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def submit(i:discord.Interaction,oblast:app_commands.Choice[str],uvest_autora:bool=False):
         if not participate(i):return await respond(i,'Návrhy nejsou dostupné.')
         e=embed('Tvůj nápad má prostor','Navrhni změnu, vysvětli problém a očekávaný přínos. Návrh nejprve posoudí tým; potom jej mohou členové podpořit nebo odmítnout.',0x83B9AA,'COMMUNITY / IDEAS')
-        e.add_field(name='Co bude zveřejněno',value='Název, popis a oblast po schválení. '+('Tvé Discord jméno bude uvedeno.' if uvest_autora else 'Autor nebude veřejně uveden; tým má přístup k internímu záznamu.'),inline=False)
+        e.add_field(name='Co bude zveřejněno',value='Název, popis a oblast po schválení. '+('Tvůj Discord účet bude uveden.' if uvest_autora else 'Autor nebude veřejně uveden; tým má přístup k internímu záznamu.'),inline=False)
         e.add_field(name='Soukromí',value='Citlivá hlášení patří do /ticket. Nevkládej soukromé zprávy, osobní údaje ani tajné klíče. Hlasy nejsou veřejně přiřazené členům; provozovatel databáze je může dohledat.',inline=False)
         e.add_field(name='Jak se rozhoduje',value='Hlasování je poradní. Tým zveřejní odůvodnění dalšího postupu; přijetí návrhu není příslib termínu realizace.',inline=False)
         await i.response.send_message(embed=e,view=Consent(i.user.id,oblast.value,uvest_autora),ephemeral=True,allowed_mentions=none)
@@ -145,6 +145,20 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError as exc:return await respond(i,str(exc))
         def operation(j):store.withdraw(cislo,j.user.id);return 'Návrh byl stažen, text a hlasy odstraněny z aktivní evidence.'
         await i.response.send_message('Stažením odstraníš text a hlasy z aktivní evidence. Zůstane minimální záznam o stažení; již sdílené kopie a zálohy nezmizí automaticky.',embed=card(r,True),view=Decision(i.user.id,operation),ephemeral=True,allowed_mentions=none)
+    @group.command(name='skryt',description='Skrýt závadný zveřejněný návrh s odůvodněním')
+    async def hide(i:discord.Interaction,cislo:int,duvod:str):
+        if not reviewer(i):return await respond(i,'Tato akce není dostupná.')
+        try:
+            note=clean(duvod,500);r=store.get(cislo)
+            if r['author']==str(i.user.id) or r['status'] not in PUBLIC:raise ValueError('Skrýt lze pouze zveřejněný cizí návrh.')
+        except ValueError as exc:return await respond(i,str(exc))
+        def operation(j):
+            if not reviewer(j):raise ValueError('Oprávnění už není dostupné.')
+            store.hide(cislo,j.user.id,note);return 'Návrh byl skryt z komunitního přehledu. Autor a pověřený tým mají nadále přístup k evidenci.'
+        e=embed('Skrytí návrhu', 'Návrh zmizí z komunitního přehledu a hlasování bude zastaveno. Podklady zůstanou v neveřejné evidenci; nejde o smazání.',0xE18484,'COMMUNITY / REVIEW')
+        e.add_field(name='Návrh',value=f"#{r['id']} · "+safe(r['title'],200),inline=False)
+        e.add_field(name='Důvod sdílený s autorem',value=safe(note),inline=False)
+        await i.response.send_message(embed=e,view=Decision(i.user.id,operation),ephemeral=True,allowed_mentions=none)
     class IdeasPanel(discord.ui.View):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Prohlédnout návrhy',style=discord.ButtonStyle.primary,custom_id='polygon:ideas:browse:v1')

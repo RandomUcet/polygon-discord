@@ -60,3 +60,12 @@ class CultureTests(unittest.TestCase):
     def test_invalid_vote(self):
         p=self.opened()
         with self.assertRaises(ValueError):self.c.vote(p,3,'other')
+
+    def test_staff_hide_stops_votes_and_public_discovery(self):
+        p=self.opened();self.c.vote(p,3,'yes')
+        with self.assertRaises(ValueError):self.c.hide(p,1,'Důvod')
+        self.c.hide(p,2,'Porušení pravidel')
+        self.assertEqual(self.c.listing('public'),[])
+        self.assertEqual(self.c.get(p)['status'],'hidden')
+        with self.assertRaises(ValueError):self.c.vote(p,3,'no')
+        self.assertEqual(self.c.counts(p)['yes'],1)

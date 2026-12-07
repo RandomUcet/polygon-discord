@@ -3,7 +3,7 @@ import sqlite3,time,unicodedata
 from pathlib import Path
 
 TOPICS={'community':'Komunita','education':'Vzdělávání','lab':'Laboratoř','events':'Akce','technical':'Technické zlepšení','other':'Ostatní'}
-STATES={'pending':'Čeká na zveřejnění','returned':'Vráceno k úpravě','open':'Otevřeno hlasování','review':'V posouzení','accepted':'Přijato','declined':'Nepřijato','implemented':'Realizováno','withdrawn':'Staženo'}
+STATES={'pending':'Čeká na zveřejnění','returned':'Vráceno k úpravě','open':'Otevřeno hlasování','review':'V posouzení','accepted':'Přijato','declined':'Nepřijato','implemented':'Realizováno','withdrawn':'Staženo','hidden':'Skryto moderací'}
 TRANSITIONS={'open':{'review'},'review':{'accepted','declined','open'},'accepted':{'implemented','review'}}
 VOTES={'yes':'Podporuji','no':'Nepodporuji','abstain':'Zdržuji se'}
 
@@ -97,6 +97,15 @@ class Culture:
             self.db.execute('DELETE FROM proposal_votes WHERE proposal=?',(pid,))
             self.db.execute('DELETE FROM proposal_events WHERE proposal=?',(pid,))
             self.event(pid,author,'withdrawn')
+    def hide(self,pid,actor,note):
+        note=clean(note,500)
+        with self.db:
+            r=self.get(pid)
+            if r['author']==str(actor) or r['status'] not in ('open','review','accepted','declined','implemented'):
+                raise ValueError('Skrýt lze pouze zveřejněný cizí návrh.')
+            self.db.execute("UPDATE proposals SET status='hidden',note=?,updated=? WHERE id=?",(note,int(time.time()),pid))
+            self.event(pid,actor,'hidden',note)
+        return self.get(pid)
     def listing(self,mode,page=1,author=None):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
         if mode=='public':where,params="status IN ('open','review','accepted','declined','implemented')",[]

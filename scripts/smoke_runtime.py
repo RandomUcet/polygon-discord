@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)
         assert {c.name for c in desk.commands}=={'uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled'}
         ideas=bot.bot.tree.get_command('napady',guild=bot.GUILD_OBJ)
-        assert {c.name for c in ideas.commands}=={'pridat','prehled','moje','fronta','detail','posoudit','rozhodnout','stahnout'}
+        assert {c.name for c in ideas.commands}=={'pridat','prehled','moje','fronta','detail','posoudit','rozhodnout','stahnout','skryt'}
         bot.CULTURE.db.close()
         bot.CASES.db.close();bot.ARTICLES.db.close();bot.KNOWLEDGE.db.close();bot.MODERATION.db.close()
         await bot.bot.close()
