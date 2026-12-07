@@ -114,7 +114,7 @@ def safe_ticket_panel(message,bot_id):
     if len(message.embeds)!=1:return False
     e=message.embeds[0]
     if e.title!='Community Desk | Jak ti můžeme pomoci?':return False
-    if not (e.footer.text or '').startswith('POLYGON'):return False
+    if e.footer.text!='POLYGON  /  COMMUNITY SERVICES / 01  •  Technologie patří všem.':return False
     if any(not getattr(row,'children',None) for row in message.components):return False
     children=[child for row in message.components for child in row.children]
     return len(children)<=1 and all(getattr(c,'custom_id',None)=='polygon:ticket:open:v1' for c in children)

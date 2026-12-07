@@ -98,7 +98,7 @@ class NavigatorUITests(unittest.IsolatedAsyncioTestCase):
 class TicketPanelTests(unittest.TestCase):
     def message(self):
         return SimpleNamespace(author=SimpleNamespace(id=900),webhook_id=None,content='',attachments=[],
-            embeds=[discord.Embed(title="Community Desk | Jak ti můžeme pomoci?").set_footer(text='POLYGON / DESK')],
+            embeds=[discord.Embed(title="Community Desk | Jak ti můžeme pomoci?").set_footer(text='POLYGON  /  COMMUNITY SERVICES / 01  •  Technologie patří všem.')],
             components=[SimpleNamespace(children=[SimpleNamespace(custom_id='polygon:ticket:open:v1')])])
     def test_known_panel(self):self.assertTrue(safe_ticket_panel(self.message(),900))
     def test_custom_content_and_components_preserved(self):
@@ -107,3 +107,6 @@ class TicketPanelTests(unittest.TestCase):
     def test_unknown_embed_and_author(self):
         m=self.message();m.embeds.append(discord.Embed());self.assertFalse(safe_ticket_panel(m,900))
         self.assertFalse(safe_ticket_panel(self.message(),901))
+
+    def test_unknown_footer_preserved(self):
+        m=self.message();m.embeds[0].set_footer(text='POLYGON / custom');self.assertFalse(safe_ticket_panel(m,900))
