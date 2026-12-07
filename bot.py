@@ -1,6 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
 from navigator_ui import register as register_navigator, safe_ticket_panel
+from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
 from challenge_ui import register as register_challenges, sync_challenge_panel
 from observatory import Observatory
@@ -621,6 +622,8 @@ async def observatory_worker():
 CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
 
 NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled)
+
+register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):

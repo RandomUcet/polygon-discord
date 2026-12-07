@@ -10,7 +10,7 @@ One application, one coherent service experience. A module is not complete becau
 
 | Severity | Finding and source | Required resolution/evidence |
 |---|---|---|
-| P0 | bot.py setup accepts standing Administrator; its required-permissions list predates self-role, timeout and voice operations. | Read-only global permission preflight added in PR #13; scoped channel/hierarchy verification, operational health and least-privilege staging without Administrator remain required. Do not remove live privileges blindly. |
+| P0 | bot.py setup accepts standing Administrator; its required-permissions list predates self-role, timeout and voice operations. | Global preflight PR #13 and owner-only scoped Administrator-free projection PR #14 implemented; real member/target hierarchy, thread/webhook access, operational health and least-privilege staging still required. Do not remove live privileges blindly. |
 | P0 | run.py holds one local state lock but has no consistent all-database backup/restore manifest or rollback validation. | Offline backup/verify/restore and legacy migration fixture implemented in recovery.py (PR #12); full live migration, rollback drill and backup operational policy remain required. Never commit state or tokens. |
 | P0 | docs/DESK.md and bot.py: retained closed rooms count toward the 40-channel limit, and existing thread/webhook access is not live verified. | Approved retention/archival strategy and live ACL matrix including closed channels and existing threads. |
 | P0 | No staged ordinary-member, moderator, editorial, education and owner end-to-end evidence yet. | Use isolated guild and actual Discord desktop/mobile clients; record redacted results. |
