@@ -1,5 +1,6 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from navigator_ui import register as register_navigator, safe_ticket_panel
 from challenges import Challenges
 from challenge_ui import register as register_challenges, sync_challenge_panel
 from observatory import Observatory
@@ -151,7 +152,9 @@ async def setup(g):
     else:
         m=await panel.fetch_message(STATE.get('panel_message'))
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
-        await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
+        if safe_ticket_panel(m,g.me.id):
+            await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
+        else:LOG.warning('Ticket panel contains custom content or components; preserved without changes.')
     LOG.info('Setup verified: statistics, ticket panel, private log and category')
 
 def verify_private(g,ch,requester=None):
@@ -346,12 +349,7 @@ class ConfirmClose(discord.ui.View):
 
 @bot.tree.command(name='polygon',description='Rozcestník a služby Polygonu',guild=GUILD_OBJ)
 async def polygon(i:discord.Interaction):
-    if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
-    e=embed('Polygon | Rozcestník','Česká a slovenská komunita pro technologie, znalosti, projekty a spolupráci. Všechny základní komunitní služby jsou bezplatné.',ACCENT,'DIRECTORY')
-    for name,value in [('Komunita',f'<#{CHANNELS["general"]}> · <#{CHANNELS["rules"]}>'),('Znalosti',f'<#{CHANNELS["help"]}> · <#{CHANNELS.get("archive",CHANNELS["directory"])}>'),('Laboratoř',f'<#{CHANNELS.get("projects",CHANNELS["journal"])}> · <#{CHANNELS["labaccess"]}>'),('Síť a příležitosti',f'<#{CHANNELS["events"]}> · <#{CHANNELS.get("opportunities",CHANNELS["directory"])}>'),('Komunitní služby',f'<#{STATE.get("panel")}> · `/ticket` · `/stav` · `/napoveda`')]:e.add_field(name=name,value=value,inline=False)
-    e.add_field(name='Tvůj Polygon',value='**/zacni** — průvodce prvními kroky · **/role** — výběr zájmů · **/profil** — tvé dobrovolné role',inline=False)
-    e.add_field(name='Katalog znalostí',value='Hledej schválené české a slovenské materiály pomocí **/znalosti hledat** nebo navrhni vlastní zdroj přes **/znalosti pridat**.',inline=False)
-    await i.response.send_message(embed=e,ephemeral=True)
+    await NAVIGATOR(i)
 
 @bot.tree.command(name='ticket',description='Otevřít soukromý ticket',guild=GUILD_OBJ)
 @app_commands.choices(duvod=[app_commands.Choice(name=v,value=k) for k,v in TICKET_TYPES.items()])
@@ -451,23 +449,7 @@ async def case_status_command(i:discord.Interaction,stav:app_commands.Choice[str
 
 @bot.tree.command(name='napoveda',description='Přehled funkcí a pravidel použití bota',guild=GUILD_OBJ)
 async def help_command(i:discord.Interaction):
-    if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
-    e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
-    e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
-    e.add_field(name='Nápady komunity',value='**/napady pridat** — navrhni zlepšení\n**/napady prehled** — prohlédni návrhy a rozhodnutí\n**/napady detail** — hlasuj o otevřeném návrhu',inline=False)
-    if is_staff(i):e.add_field(name='Observatory',value='**/observatory fronta** — zdrojové podněty · **/observatory stav** — stav sběru',inline=False)
-    e.add_field(name='Praktické výzvy',value='**/vyzvy prehled** — zadání · **/vyzvy moje** — výsledky · **/vyzvy zebricek** — dobrovolné pořadí',inline=False)
-    e.add_field(name='Akce Polygonu',value='**/akce prehled** — kalendář · **/akce detail** — program a registrace · **/akce moje** — stav tvé registrace',inline=False)
-    e.add_field(name='Hlasové místnosti',value='**/voice panel** — průvodce a ovládání dočasné místnosti. Aktivuje vlastník serveru.',inline=False)
-    e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)
-    e.add_field(name='Znalosti',value='**/znalosti hledat** — vyhledávání podle tématu a jazyka\n**/znalosti pridat** — navrhni bezplatný veřejný materiál\n**/znalosti moje** — stav a správa vlastních návrhů',inline=False)
-    e.add_field(name='Moderátorská rozhodnutí',value='**/moderace moje** — tvé evidované případy\n**/moderace odvolani** — požádej o nové posouzení vlastního případu',inline=False)
-    if is_staff(i):e.add_field(name='Moderátorské centrum',value='**/moderace zasah** — varování nebo timeout s potvrzením\n**/moderace fronta** — neveřejná evidence a odvolání',inline=False)
-    e.add_field(name='Uvnitř ticketu',value='`/ticket-info` — přehled\n`/ticket-close` — uzavření po potvrzení; kontext zůstane zachován.',inline=False)
-    e.add_field(name='Životní cyklus ticketu',value='**/desk historie** — historie · **/desk uzavrit** — odůvodněné uzavření · **/desk otevrit** — znovuotevření · **/desk hodnoceni** — zpětná vazba',inline=False)
-    if is_staff(i):e.add_field(name='Moderace',value='`/ticket-fronta` — přehled případů\n`/ticket-prevzit` — převzetí\n`/ticket-stav` — změna stavu. Používej podle skutečného průběhu řešení.',inline=False)
-    if any(authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2]) for p in PUBLISH.values()):e.add_field(name='Redakce',value='`/redakce` — formulář a náhled\n`/publikovat` — text a náhled. Obě cesty ukládají koncept ke schválení. `/redakcni-fronta` · `/redakcni-detail` · `/redakcni-rozhodnuti` · `/moje-clanky` · `/redakcni-stahnout`.',inline=False)
-    await i.response.send_message(embed=e,ephemeral=True)
+    await NAVIGATOR(i)
 
 @bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb Polygon Bota',guild=GUILD_OBJ)
 async def status_command(i:discord.Interaction):
@@ -637,6 +619,8 @@ async def observatory_worker():
     if bot.installed:await OBSERVATORY.collect()
 
 CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
+
+NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled)
 
 @bot.tree.error
 async def error(i,error):
