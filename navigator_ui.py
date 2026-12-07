@@ -49,7 +49,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         elif key=='community':
             if visible&{'show','discussion','development','general'}:field('Starboard','**/oceneni prehled** — oceněné příspěvky.\n**/oceneni nominovat** — nominuj hodnotný příspěvek.\n**/oceneni moje** — souhlas autora.')
             if 'suggestions' in visible:field('Nápady','**/napady prehled** — návrhy a hlasování.\n**/napady pridat** — vlastní podnět.',link(objects,'suggestions'))
-            if 'events' in visible:field('Akce zdarma','**/akce prehled** — kalendář.\n**/akce moje** — registrace.\n**/akce upozorneni** — dobrovolné DM.',link(objects,'events'))
+            if 'events' in visible:field('Akce zdarma','**/akce prehled** · **/akce prilezitosti** — kalendář.\n**/akce moje** — registrace.\n**/akce upozorneni** — dobrovolné DM.',link(objects,'events'))
             if 'opportunities' in visible:field('Příležitosti','Školy, spolupráce a komunitní příležitosti.',link(objects,'opportunities'))
             field('Dynamic Voice','**/voice panel** — ovládání místnosti.' if active else 'Zatím neaktivováno vlastníkem serveru.')
         elif key=='support':

@@ -31,7 +31,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 | ED-02 | E | Enable approved feed, verify real source response or clear disabled/unavailable state, dedup and reviewed draft; malformed response and timeout covered with controlled fixture. Use /observatory tyden and digest for a source-bound weekly selection, stale source denial, cross-feed denial, independent approval and no duplicate per feed/week. |
 | KN-01 | U/E | Submit resource with attribution and explicit consent; independent review, accent-insensitive search, duplicate link handling, removal and private pending items. |
 | CO-01 | U/V/M | Suggest, review, vote once, decide, withdraw; no private data leaked. Test limits and denied unauthorized review. |
-| CO-02 | U/E/O | Prepare and review event, register/waitlist/leave, promotion and cancellation, optional private reminder, disabled DM handling; actual event discovery and external opportunity coverage recorded separately. |
+| CO-02 | U/E/O | Prepare and review event, register/waitlist/leave, promotion and cancellation, optional private reminder, disabled DM handling; Verify external free opportunity draft, independent confirmation, official link, expiry and withdrawal; no Polygon registration. Native event discovery recorded separately. |
 | CO-03 | U/V/M | Starboard nomination threshold, author consent, independent review, edited-message revalidation, withdrawal; private achievement/scoreboard opt-in and no access escalation. |
 | VO-01 | U/V/O | Activate dedicated voice category, join/create, rename, limit, transfer and empty-room cleanup; preserve unmanaged rooms, test reconnect and owner departure. |
 | CH-01 | L/U/V | Curated authorized lab challenge, independent review, private rubric, submission and grading; rejected duplicate or excessive attempts; opt-in scoreboard. Verify no real production access and document lab provisioning availability. |
@@ -45,9 +45,9 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 ## Unresolved functional work (not just live QA)
 
 - Desk: explicit owner-controlled archive frees active capacity but is finite and not live verified; opt-in specialist routing implemented but not live verified; approved retention, consent withdrawal workflow and moderation-case linkage remain incomplete.
-- Editorial/Observatory: source-bound public weekly digest draft workflow implemented but not live verified; complete revision/reconciliation lifecycle remains incomplete.
+- Editorial/Observatory: source-bound public weekly digest draft workflow implemented but not live verified; author revision and stale approval protection implemented; delivery reconciliation remains incomplete.
 - Knowledge: explicit licence and forum integration acceptance still outstanding.
-- Events/opportunities: external opportunity workflow and native discovery incomplete.
+- Events/opportunities: reviewed external opportunity catalogue implemented but not live verified; native discovery incomplete.
 - Challenges: actual authorized lab provisioning and curated content not verified.
 - Integrations: CYLAB/CloudStack and CzechCybertron coverage incomplete; actual optional endpoints not verified.
 - Guard: full native AutoMod replacement, raid lockdown, reputation coverage and invite attribution incomplete.
