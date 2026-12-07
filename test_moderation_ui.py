@@ -1,0 +1,124 @@
+"""Actual discord.py callbacks with simulated REST state; never contact Discord."""
+import tempfile,unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+import discord
+from discord import app_commands
+from moderation import Moderation
+from moderation_ui import register
+
+class ModerationUITests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.store=Moderation(Path(self.tmp.name)/'moderation.sqlite3')
+        self.client=discord.Client(intents=discord.Intents.none())
+        self.tree=app_commands.CommandTree(self.client)
+        self.bot=SimpleNamespace(tree=self.tree,user=SimpleNamespace(id=900))
+        self.gobj=discord.Object(id=123)
+        self.default=self.role(123,0)
+        self.mod=self.role(111,5,moderate_members=True)
+        self.admin=self.role(112,6,administrator=True)
+        self.botrole=self.role(901,9,moderate_members=True)
+        self.ordinary=self.role(101,1)
+        self.actor=self.make_member(10,[self.default,self.mod])
+        self.target=self.make_member(20,[self.default,self.ordinary])
+        self.reviewer=self.make_member(30,[self.default,self.mod])
+        self.manager=self.make_member(40,[self.default,self.admin])
+        self.me=self.make_member(900,[self.default,self.botrole],True)
+        self.all_roles=[self.default,self.mod,self.admin,self.botrole,self.ordinary]
+        self.members={m.id:m for m in [self.actor,self.target,self.reviewer,self.manager,self.me]}
+        self.guild=SimpleNamespace(id=123,owner_id=99,roles=self.all_roles,
+            fetch_roles=AsyncMock(return_value=self.all_roles),
+            fetch_member=AsyncMock(side_effect=lambda uid:self.members[uid]))
+        async def timeout(until,**kwargs):self.target.timed_out_until=until
+        self.target.timeout.side_effect=timeout
+        async def respond(i,text):await i.response.send_message(text,ephemeral=True)
+        self.group=register(self.bot,self.gobj,{'Moderator':111,'Administrator':112},self.store,
+            lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,
+            lambda i:i.guild.id==123)
+    async def asyncTearDown(self):
+        self.store.db.close();await self.client.close();self.tmp.cleanup()
+    def role(self,id,position,**perms):
+        return SimpleNamespace(id=id,position=position,permissions=discord.Permissions(**perms))
+    def make_member(self,id,roles,bot=False):
+        bits=0
+        for r in roles:bits|=r.permissions.value
+        p=discord.Permissions(bits)
+        if p.administrator:p=discord.Permissions.all()
+        return SimpleNamespace(id=id,roles=roles,bot=bot,pending=False,guild_permissions=p,
+            is_timed_out=lambda:False,timeout=AsyncMock(),timed_out_until=None)
+    def interaction(self,user):
+        return SimpleNamespace(guild=self.guild,user=user,response=SimpleNamespace(send_message=AsyncMock(),
+            defer=AsyncMock(),edit_message=AsyncMock()),followup=SimpleNamespace(send=AsyncMock()))
+    async def cmd(self,name,i,*args):await self.group.get_command(name).callback(i,*args)
+    async def prepared(self,i,kind='timeout',minutes=10,target=None):
+        await self.cmd('zasah',i,target or self.target,app_commands.Choice(name=kind,value=kind),'Porušení pravidla',minutes)
+        return i.response.send_message.call_args.kwargs['view']
+    async def test_timeout_confirmed_not_before_confirmation(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+        await v.children[0].callback(i)
+        self.target.timeout.assert_awaited_once()
+        self.assertEqual(self.store.get(1)['status'],'applied')
+        await v.children[0].callback(i)
+        self.target.timeout.assert_awaited_once()
+    async def test_warning_only_database(self):
+        i=self.interaction(self.actor);v=await self.prepared(i,'warning',0)
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited()
+        self.assertEqual(self.store.get(1)['kind'],'warning')
+    async def test_lost_staff_role(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.actor.roles=[self.default]
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_target_protected_after_preview(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.target.roles.append(self.admin)
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_ambiguous_rest_not_retried(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.target.timeout.side_effect=RuntimeError('simulated transport error')
+        await v.children[0].callback(i)
+        self.assertEqual(self.store.get(1)['status'],'uncertain')
+        j=self.interaction(self.actor);v=await self.prepared(j);await v.children[0].callback(j)
+        self.target.timeout.assert_awaited_once()
+    async def test_readback_mismatch_is_uncertain(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.target.timeout.side_effect=None
+        await v.children[0].callback(i)
+        self.assertEqual(self.store.get(1)['status'],'uncertain')
+    async def test_other_member_cannot_read_case(self):
+        r=self.store.create(20,10,'warning',0,'Test')
+        i=self.interaction(self.make_member(25,[self.default]))
+        await self.cmd('detail',i,r['id'])
+        i.response.send_message.assert_awaited_once_with('Případ není dostupný.',ephemeral=True)
+    async def test_subject_can_read_without_internal_ids(self):
+        self.store.create(20,10,'warning',0,'Test')
+        i=self.interaction(self.target);await self.cmd('detail',i,1)
+        e=i.response.send_message.call_args.kwargs['embed'].to_dict()
+        self.assertNotIn('Interní identifikátory',str(e));self.assertIn('Nesouhlasíš',str(e))
+    async def test_appeal_independent_review(self):
+        self.store.create(20,10,'warning',0,'Test')
+        i=self.interaction(self.target);await self.cmd('odvolani',i,1,'Nesouhlasím')
+        v=i.response.send_message.call_args.kwargs['view'];await v.children[0].callback(i)
+        self.assertEqual(self.store.get_appeal(1)['status'],'pending')
+        j=self.interaction(self.actor);await self.cmd('posoudit',j,1,True,'Oprava')
+        self.assertNotIn('view',j.response.send_message.call_args.kwargs)
+        k=self.interaction(self.reviewer);await self.cmd('posoudit',k,1,True,'Oprava')
+        v=k.response.send_message.call_args.kwargs['view'];await v.children[0].callback(k)
+        self.assertEqual(self.store.get_appeal(1)['status'],'accepted')
+        self.target.timeout.assert_not_awaited()
+    async def test_role_drift_denies_staff_listing(self):
+        self.store.create(20,10,'warning',0,'Test')
+        self.mod.permissions=discord.Permissions.none()
+        i=self.interaction(self.actor)
+        await self.cmd('fronta',i,app_commands.Choice(name='All',value='all'))
+        i.response.send_message.assert_awaited_once_with('Přehled není dostupný.',ephemeral=True)
+    async def test_admin_reconciliation_no_repeat_timeout(self):
+        self.store.create(20,10,'timeout',5,'Test');self.store.finish(1,False)
+        i=self.interaction(self.manager);await self.cmd('overit',i,1,False,'Audit zkontrolován')
+        v=i.response.send_message.call_args.kwargs['view'];await v.children[0].callback(i)
+        self.assertEqual(self.store.get(1)['status'],'not_applied');self.target.timeout.assert_not_awaited()
