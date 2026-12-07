@@ -1,0 +1,191 @@
+"""Read-only closure, reopen and case workflow on existing private channels."""
+import logging
+import discord
+from discord import app_commands
+from core import parse_ticket
+from desk import PRIORITIES,PHASES,ROUTING,reason
+
+LOG=logging.getLogger('polygon.desk')
+def closed_ow():
+    return discord.PermissionOverwrite(view_channel=True,read_message_history=True,
+        send_messages=False,send_messages_in_threads=False,create_public_threads=False,
+        create_private_threads=False,add_reactions=False,use_application_commands=True)
+
+def active_ow():
+    return discord.PermissionOverwrite(view_channel=True,read_message_history=True,
+        send_messages=True,embed_links=True,attach_files=True)
+
+def ticket_acl(g,requester,staff,closed):
+    out={g.default_role:discord.PermissionOverwrite(view_channel=False),g.me:active_ow()}
+    for r in [*staff,requester]:out[r]=closed_ow() if closed else active_ow()
+    return out
+
+def acl_shape(mapping):
+    return {subject.id:tuple(p.value for p in ow.pair()) for subject,ow in mapping.items()}
+
+def detect_acl(actual,opened,closed):
+    actual=acl_shape(actual)
+    if actual==acl_shape(opened):return False
+    if actual==acl_shape(closed):return True
+    raise ValueError('Kanál má neočekávaná oprávnění. Bot je nepřepíše; kontaktuj správce.')
+
+def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,refresh):
+    group=app_commands.Group(name='desk',description='Správa a historie soukromých komunitních případů')
+    none=discord.AllowedMentions.none()
+    staff_ids={roles[k] for k in ('Administrator','Moderator')}
+    def safe(s,limit=900):
+        return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
+    def staff(m,g):return m.id==g.owner_id or bool(staff_ids & {r.id for r in m.roles})
+    def admin(m,g):return m.id==g.owner_id or roles['Administrator'] in {r.id for r in m.roles}
+    def local(i):
+        return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
+    async def ack(i):
+        if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
+    async def context(i):
+        if not local(i):raise ValueError('Případ není dostupný.')
+        g=i.guild
+        actor=await g.fetch_member(i.user.id)
+        if actor.bot or actor.pending:raise ValueError('Případ není dostupný.')
+        c=await bot.fetch_channel(i.channel_id)
+        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=state.get('cases'):
+            raise ValueError('Použij uvnitř svého ticketu.')
+        data=parse_ticket(c.topic)
+        if not data or not (actor.id==data[0] or staff(actor,g)):
+            raise ValueError('Případ není dostupný.')
+        if not c.permissions_for(actor).view_channel:raise ValueError('Případ není dostupný.')
+        requester=actor if actor.id==data[0] else await g.fetch_member(data[0])
+        opened=ticket_acl(g,requester,staff_roles(g),False)
+        closed=ticket_acl(g,requester,staff_roles(g),True)
+        actual_closed=detect_acl(c.overwrites,opened,closed)
+        m=store.track(c.id,*data)
+        if m['phase'] in ('open','closed') and actual_closed!=(m['phase']=='closed'):
+            raise ValueError('Evidence neodpovídá oprávněním kanálu. Správce musí prověřit nastavení.')
+        return g,c,actor,requester,m,opened,closed,actual_closed
+    async def change_phase(i,action,note):
+        async with bot.lock:
+            g,c,actor,requester,m,opened,closed,actual=await context(i)
+            if actor.id!=requester.id and not staff(actor,g):raise ValueError('Případ není dostupný.')
+            if action=='reopen':
+                # One active case per requester; include unfinished operations and legacy rooms.
+                for other in await g.fetch_channels():
+                    if not isinstance(other,discord.TextChannel) or other.category_id!=state.get('cases') or other.id==c.id:continue
+                    data=parse_ticket(other.topic)
+                    if data and data[0]==requester.id and store.phase(other.id)!='closed':
+                        raise ValueError('Žadatel už má jiný otevřený případ.')
+            store.begin(c.id,actor.id,action,note)
+            desired=action=='close'
+            try:
+                await c.edit(overwrites=closed if desired else opened,reason='POLYGON case lifecycle')
+                checked=await bot.fetch_channel(c.id)
+                observed=detect_acl(checked.overwrites,opened,closed)
+                result=store.finish(c.id,observed)
+            except Exception:
+                LOG.warning('Case %s needs manual ACL reconciliation',c.id)
+                return 'Změnu se nepodařilo ověřit. Evidence čeká na ruční kontrolu správce přes /desk overit. Bot ji nebude opakovat naslepo.'
+            await refresh(checked,m['kind'])
+            return 'Ticket je uzavřený a pouze pro čtení. Kontext zůstává; /desk otevrit jej znovu otevře a /desk hodnoceni umožní zpětnou vazbu.' if result['phase']=='closed' else 'Ticket je znovu otevřený. Čeká na převzetí.'
+    class Confirm(discord.ui.View):
+        def __init__(self,uid,operation):
+            super().__init__(timeout=180);self.uid=uid;self.op=operation;self.used=False
+        @discord.ui.button(label='Potvrdit',style=discord.ButtonStyle.primary)
+        async def confirm(self,i,button):
+            if self.used or i.user.id!=self.uid or not local(i):return await respond(i,'Neplatné potvrzení.')
+            self.used=True;self.stop();await ack(i)
+            try:msg=await self.op(i)
+            except ValueError as exc:msg=str(exc)
+            except discord.HTTPException:msg='Discord nedovolil operaci ověřit. Zkontroluj stav případu.'
+            await respond(i,msg)
+        @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
+        async def cancel(self,i,button):
+            if self.used or i.user.id!=self.uid:return await respond(i,'Neplatné potvrzení.')
+            self.used=True;self.stop();await i.response.edit_message(content='Změna zrušena.',embed=None,view=None)
+    async def preview(i,action,note):
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        try:
+            note=reason(note);g,c,actor,requester,m,*_=await context(i)
+            expected='open' if action=='close' else 'closed'
+            if m['phase']!=expected:raise ValueError('Případ není v požadovaném stavu.')
+        except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
+        e=embed('Uzavřít ticket?' if action=='close' else 'Znovu otevřít ticket?',
+          'Uzavření zachová kanál a nastaví jej pouze pro čtení. Správci s Administrator omezení mohou obejít.' if action=='close' else 'Případ bude znovu dostupný pro komunikaci a čeká na převzetí.',0x83B9AA,'CASE / LIFECYCLE')
+        e.add_field(name='Důvod viditelný účastníkům',value=safe(note),inline=False)
+        e.add_field(name='Soukromí',value='Důvod se ukládá do historie případu. Nepiš hesla, osobní údaje ani neveřejné podklady. Bot nevytváří přepis konverzace.',inline=False)
+        await i.followup.send(embed=e,view=Confirm(i.user.id,lambda j:change_phase(j,action,note)),ephemeral=True,allowed_mentions=none)
+    @group.command(name='uzavrit',description='Uzavřít případ s důvodem a zachovat kontext')
+    async def close(i:discord.Interaction,duvod:str):await preview(i,'close',duvod)
+    @group.command(name='otevrit',description='Znovu otevřít uzavřený případ')
+    async def reopen(i:discord.Interaction,duvod:str):await preview(i,'reopen',duvod)
+    @group.command(name='priorita',description='Nastavit prioritu již převzatého případu')
+    @app_commands.choices(priorita=[app_commands.Choice(name=v,value=k) for k,v in PRIORITIES.items()])
+    async def priority(i:discord.Interaction,priorita:app_commands.Choice[str],duvod:str):
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            try:
+                g,c,actor,*_=await context(i)
+                if not staff(actor,g):raise ValueError('Tato akce je pouze pro moderaci.')
+                store.triage(c.id,actor.id,priorita.value,duvod,admin(actor,g))
+                await refresh(c,store.meta(c.id)['kind'])
+            except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
+        await respond(i,'Priorita byla aktualizována. Nejde o garantovanou dobu reakce.')
+    @group.command(name='predat',description='Předat převzatý případ jinému oprávněnému moderátorovi')
+    async def transfer(i:discord.Interaction,komu:discord.Member,duvod:str):
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            try:
+                g,c,actor,requester,*_=await context(i)
+                target=await g.fetch_member(komu.id)
+                if not staff(actor,g) or not staff(target,g) or target.bot or target.pending or target.id==requester.id or not c.permissions_for(target).view_channel:
+                    raise ValueError('Předat lze pouze již oprávněnému moderátorovi.')
+                store.transfer(c.id,actor.id,target.id,duvod,admin(actor,g))
+                await refresh(c,store.meta(c.id)['kind'])
+            except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
+        await respond(i,'Případ byl předán. Přístupová práva kanálu zůstala beze změny.')
+    @group.command(name='historie',description='Neveřejný přehled životního cyklu tohoto případu')
+    async def history(i:discord.Interaction):
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        try:g,c,actor,requester,m,*_=await context(i)
+        except (ValueError,discord.HTTPException):return await respond(i,'Případ není dostupný.')
+        e=embed('Historie případu',PHASES[m['phase']]+' · '+ROUTING[m['kind']]+' · '+PRIORITIES[m['priority']],0x83B9AA,'CASE / HISTORY')
+        labels={'registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
+        for row in store.history(c.id)[:8]:
+            action=row['action']
+            label=labels.get(action,'Změna řešitele' if action.startswith('transfer:') else 'Změna priority' if action.startswith('priority:') else 'Změna stavu')
+            e.add_field(name=label,value=f"<t:{row['created']}:F>"+('\n'+safe(row['note'],450) if row['note'] else ''),inline=False)
+        if m['resolution']:e.add_field(name='Důvod uzavření',value=safe(m['resolution']),inline=False)
+        await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+    @group.command(name='hodnoceni',description='Ohodnotit vyřízení vlastního uzavřeného případu')
+    async def rate(i:discord.Interaction,hvezdy:app_commands.Range[int,1,5]):
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            try:g,c,actor,*_=await context(i);store.rate(c.id,actor.id,hvezdy)
+            except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
+        await respond(i,'Děkujeme za zpětnou vazbu. Hodnocení slouží ke zlepšení služby, není veřejné.')
+    @group.command(name='overit',description='Správce ověří skutečná ACL rozpracovaného uzavření')
+    async def reconcile(i:discord.Interaction):
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            try:
+                g,c,actor,requester,m,opened,closed,actual=await context(i)
+                if not admin(actor,g):raise ValueError('Pouze správce může ověřit tento případ.')
+                store.reconcile(c.id,actor.id,actual);await refresh(c,m['kind'])
+            except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
+        await respond(i,'Evidence byla srovnána se skutečným ACL. Žádné oprávnění se nezměnilo.')
+    @group.command(name='prehled',description='Provozní přehled evidence Community Desk')
+    async def metrics(i:discord.Interaction):
+        if not local(i):return await respond(i,'Přehled není dostupný.')
+        await ack(i)
+        actor=await i.guild.fetch_member(i.user.id)
+        if not staff(actor,i.guild) or actor.pending:return await respond(i,'Přehled není dostupný.')
+        counts,n,avg=store.metrics()
+        e=embed('Community Desk | Provoz','Souhrn evidovaných případů. Starší dosud neevidované tickety nejsou zahrnuty. Nejde o garantovanou dostupnost služby.',0x83B9AA,'OPERATIONS / DESK')
+        for k,v in PHASES.items():e.add_field(name=v,value=str(counts.get(k,0)))
+        e.add_field(name='Zpětná vazba',value=f'{avg:.1f}/5 · {n} hodnocení' if n else 'Zatím bez hodnocení',inline=False)
+        await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+    bot.tree.add_command(group,guild=guild)
+    return group
