@@ -1,5 +1,6 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from editorial_delivery import receipt_footer,matches as matches_delivery
 from publication_access import PublicationAccess
 from design import embed, GOLD as ACCENT, command_index
 from audit_stream import AuditStream
@@ -712,6 +713,28 @@ async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
     except (discord.HTTPException,TypeError,KeyError,AttributeError):return await respond(i,'Aktuální oprávnění nelze ověřit.')
     await respond(i,f'Koncept #{cislo} byl stažen. Bot jej nezveřejní.')
 
+@bot.tree.command(name='redakcni-overit',description='Vlastník: ověřit konkrétní již doručenou zprávu blokovaného článku',guild=GUILD_OBJ)
+async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str,potvrdit:bool=False):
+    if not check_guild(i) or not bot.installed or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        mid=snowflake(zprava)
+        r=ARTICLES.get(cislo)
+        if r['status']!='blocked' or not r['reviewer'] or r['reviewer']==r['author']:raise ValueError('Článek nečeká na ověření.')
+        access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+        snapshot=await access.snapshot(i.guild,[i.user.id])
+        if i.user.id!=snapshot[0]:raise ValueError('Oprávnění již není dostupné.')
+        c=await access.target(i.guild,r['service'],[i.user.id],snapshot)
+        m=await asyncio.wait_for(c.fetch_message(mid),timeout=15)
+        if not matches_delivery(m,r,article_embed(r['service'],r['title'],r['body'],r['source']),bot.user.id,GUILD_ID,c.id,mid):
+            raise ValueError('Zpráva neodpovídá evidovanému článku a revizi.')
+        if not potvrdit:return await respond(i,'Přesná zpráva ověřena. Opakuj s potvrdit:true pro zaevidování doručení. Bot nic neodešle.')
+        if i.guild.owner_id!=i.user.id:raise ValueError('Oprávnění již není dostupné.')
+        ARTICLES.reconcile_delivered(cislo,r['revision'],i.user.id,c.id,mid)
+    except ValueError as exc:return await respond(i,str(exc))
+    except (discord.HTTPException,asyncio.TimeoutError,TypeError,KeyError,AttributeError):return await respond(i,'Zprávu nelze spolehlivě ověřit.')
+    await respond(i,'Existující doručená zpráva zaevidována. Nic nebylo znovu odesláno.')
+
 @tasks.loop(seconds=60)
 async def editorial_worker():
     if bot.installed and bot.is_ready():await HEALTH.run('editorial',publish_due_articles)
@@ -726,7 +749,7 @@ async def publish_due_articles():
             if r['author']==r['reviewer']:raise ValueError('Chybí nezávislé schválení.')
             c=await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(g,r['service'],[int(r['author']),int(r['reviewer'])])
             e=article_embed(r['service'],r['title'],r['body'],r['source'])
-            e.set_footer(text=f'POLYGON / {EDITORIAL[r["service"]][0]} / článek #{r["id"]}')
+            e.set_footer(text=receipt_footer(r))
             m=await c.send(embed=e,allowed_mentions=NO_MENTIONS)
             ARTICLES.finish(r['id'],c.id,m.id)
         except asyncio.CancelledError:

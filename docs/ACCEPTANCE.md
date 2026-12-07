@@ -27,7 +27,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 | MO-04 | O/U/M | Configure flood, mass mention and join burst in synthetic channels. Check threshold, cooldown, exemptions, incident review, default no sanctions and explicit warning mode. No live raids or real spam campaigns. |
 | MO-05 | O/U | Enable content intent only if approved; synthetic reserved .example domain denylist and benign links; test exact/subdomain match, no URL visit, no private text capture. Restore default policy. |
 | MO-06 | O | Preview retention; use synthetic aged receipts only. Verify exact owned webhook deletion, pinned/held/untracked/uncertain rows preserved. Do not delete real member data. |
-| ED-01 | E/M | Draft sourced article, independent approval, scheduled publication in staging. Remove reviewer role before send; block. Check no duplicate send after ambiguous failure or restart. |
+| ED-01 | E/M | Draft sourced article, independent approval, scheduled publication in staging. Remove reviewer role before send; block. Check no duplicate send after ambiguous failure or restart. Owner positively reconciles exact delivered message; reject mismatched message or revision. |
 | ED-02 | E | Enable approved feed, verify real source response or clear disabled/unavailable state, dedup and reviewed draft; malformed response and timeout covered with controlled fixture. Use /observatory tyden and digest for a source-bound weekly selection, stale source denial, cross-feed denial, independent approval and no duplicate per feed/week. |
 | KN-01 | U/E | Submit resource with attribution and explicit consent; independent review, accent-insensitive search, duplicate link handling, removal and private pending items. |
 | CO-01 | U/V/M | Suggest, review, vote once, decide, withdraw; no private data leaked. Test limits and denied unauthorized review. |
@@ -45,7 +45,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 ## Unresolved functional work (not just live QA)
 
 - Desk: explicit owner-controlled archive frees active capacity but is finite and not live verified; opt-in specialist routing implemented but not live verified; approved retention, consent withdrawal workflow and moderation-case linkage remain incomplete.
-- Editorial/Observatory: source-bound public weekly digest draft workflow implemented but not live verified; author revision and stale approval protection implemented; delivery reconciliation remains incomplete.
+- Editorial/Observatory: source-bound public weekly digest draft workflow implemented but not live verified; author revision and stale approval protection implemented; positive delivery reconciliation implemented; missing or ambiguous delivery stays blocked.
 - Knowledge: explicit licence and forum integration acceptance still outstanding.
 - Events/opportunities: reviewed external opportunity catalogue implemented but not live verified; native discovery incomplete.
 - Challenges: actual authorized lab provisioning and curated content not verified.

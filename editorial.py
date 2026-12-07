@@ -22,6 +22,9 @@ class Editorial:
         self.db.execute('''CREATE TABLE IF NOT EXISTS article_revisions(
             article_id INTEGER NOT NULL, revision INTEGER NOT NULL, snapshot TEXT NOT NULL,
             changed INTEGER NOT NULL, PRIMARY KEY(article_id,revision))''')
+        self.db.execute('''CREATE TABLE IF NOT EXISTS article_reconciliation(
+            article_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, actor TEXT NOT NULL,
+            channel_id TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE, verified INTEGER NOT NULL)''')
         self.db.commit()
 
     def get(self, aid):
@@ -140,6 +143,20 @@ class Editorial:
             cur = self.db.execute("UPDATE articles SET status='published',channel_id=?,message_id=? WHERE id=? AND status='sending'",(str(snowflake(channel_id)),str(snowflake(message_id)),aid))
             if cur.rowcount != 1: raise ValueError('Článek není ve stavu odesílání.')
 
+    def reconcile_delivered(self,aid,revision,actor,channel_id,message_id,now=None):
+        """Persist a positively verified receipt. Caller must validate remote identity/content."""
+        actor,channel_id,message_id=map(lambda x:str(snowflake(x)),(actor,channel_id,message_id))
+        r=self.get(aid)
+        if r['status']!='blocked' or r['revision']!=revision or not r['reviewer'] or r['reviewer']==r['author']:
+            raise ValueError('Článek nečeká na ověření doručení.')
+        with self.db:
+            if self.db.execute('SELECT 1 FROM articles WHERE message_id=?',(message_id,)).fetchone():
+                raise ValueError('Zpráva už je evidovaná.')
+            cur=self.db.execute("UPDATE articles SET status='published',channel_id=?,message_id=? WHERE id=? AND revision=? AND status='blocked'",
+                (channel_id,message_id,aid,revision))
+            if cur.rowcount!=1:raise ValueError('Stav článku se změnil.')
+            self.db.execute('INSERT INTO article_reconciliation VALUES(?,?,?,?,?,?)',(aid,revision,actor,channel_id,message_id,int(time.time() if now is None else now)))
+        return self.get(aid)
     def fail(self, aid, reason):
         # Never retry automatically after an uncertain network send.
         with self.db:

@@ -85,3 +85,16 @@ class EditorialTests(unittest.TestCase):
     def test_revision_requires_source(self):
         aid=self.article();self.store.withdraw(aid,AUTHOR,'Změna')
         with self.assertRaises(ValueError):self.store.revise(aid,AUTHOR,'New',source='',expected_revision=1)
+
+    def test_positive_delivery_reconciliation(self):
+        aid=self.article();self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100);self.store.fail(aid,'Neověřeno')
+        r=self.store.reconcile_delivered(aid,1,REVIEWER,CHANNEL,MESSAGE,now=200)
+        self.assertEqual((r['status'],r['message_id']),('published',str(MESSAGE)))
+        self.assertEqual(self.store.due(200),[])
+        with self.assertRaises(ValueError):self.store.reconcile_delivered(aid,1,REVIEWER,CHANNEL,MESSAGE)
+    def test_reconcile_requires_blocked_exact_revision(self):
+        aid=self.article()
+        with self.assertRaises(ValueError):self.store.reconcile_delivered(aid,1,REVIEWER,CHANNEL,MESSAGE)
+        self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100);self.store.fail(aid,'Neověřeno')
+        with self.assertRaises(ValueError):self.store.reconcile_delivered(aid,2,REVIEWER,CHANNEL,MESSAGE)
+        self.assertEqual(self.store.get(aid)['status'],'blocked')
