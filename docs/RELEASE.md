@@ -18,3 +18,7 @@ Required evidence before stable release:
 Current baseline: 2.0 source imported; 1.0 live connection previously confirmed by owner. 2.0 has not been live-verified. Current repository preparation is not a request to install any update.
 
 Development change: `run.py` now acquires a state-directory process lock before loading the bot; local and container entry points use it. The lock prevents two processes sharing the same local state, not two hosts with different state directories. Subprocess contention and recovery tested locally; live restart remains a release gate.
+
+## Consolidation quality review
+
+See [QUALITY.md](QUALITY.md) for cross-module defects, required evidence and review order. It supplements, never replaces, the original release gates.

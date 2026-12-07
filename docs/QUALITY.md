@@ -1,0 +1,34 @@
+# POLYGON 3.0 — Consolidation quality review
+
+Scope: integrated head 3e586e76, cumulative feature stack. Source review, not live staging evidence. All original release gates remain in force.
+
+## Product standard
+
+One application, one coherent service experience. A module is not complete because it imports or has green unit tests. Every exposed workflow needs discoverable entry points, comprehensible Czech guidance, empty/error states, recovery, authorization at execution time, preserved existing IDs, predictable retention and desktop/mobile evidence. No placeholders presented as actual data. No standalone module release.
+
+## Concrete integration findings
+
+| Severity | Finding and source | Required resolution/evidence |
+|---|---|---|
+| P0 | bot.py setup accepts standing Administrator; its required-permissions list predates self-role, timeout and voice operations. | Capability matrix for each enabled service, least-privilege staging run without Administrator, separate preflight and operational health. Do not remove live privileges blindly. |
+| P0 | run.py holds one local state lock but has no consistent all-database backup/restore manifest or rollback validation. | Offline backup and restore with checksums, verified legacy migration fixture and recovery drill. Never commit state or tokens. |
+| P0 | docs/DESK.md and bot.py: retained closed rooms count toward the 40-channel limit, and existing thread/webhook access is not live verified. | Approved retention/archival strategy and live ACL matrix including closed channels and existing threads. |
+| P0 | No staged ordinary-member, moderator, editorial, education and owner end-to-end evidence yet. | Use isolated guild and actual Discord desktop/mobile clients; record redacted results. |
+| P1 | bot.py help_command has accumulated 13+ sections; Observatory help is limited by is_staff although Research and Media & Design can use it. | Unified capability-aware navigation and contextual help, using actual service authorization; avoid duplicated menus. |
+| P1 | bot.py status_command reports gateway and basic desk only; no actual CYLAB/CYRIS/intranet telemetry. | Truthful per-service readiness and last-success timestamps; disabled integrations explicitly unavailable. |
+| P1 | bot.py setup rewrites the existing ticket panel after author check alone; other seed panels preserve unknown components. | Reconcile existing ticket panel safely; refuse custom component drift and preserve IDs. |
+| P1 | Community, moderation, events, knowledge and challenges have separate access checks and different freshness guarantees. | Shared authorization test matrix and explicit role-drift, member-screening and cross-guild denial tests. |
+| P1 | Events reminders, Observatory digests, specialized desk routing, actual lab challenge provisioning, external opportunities, recognition and integrations remain incomplete. | Close these scopes against PRODUCT.md, not against number of merged PRs. |
+| P1 | Review/publish operations persist sensitive metadata; no final retention and erasure policy. | Owner-approved retention, deletion and backup handling, minimal evidence fields. |
+| P2 | start.py previously accepted any discord.py 2.x despite requirements >=2.6. | Fixed in this review: version check now requires 2.6+ and <3. Runtime smoke and old venv upgrade verification still needed. |
+| P2 | Shared embed function sets footer/color but does not constitute a complete design system. | Approved assets, common copy/layout conventions and screenshot review, including long labels, empty states and overflow. |
+
+## Next integration sequence
+
+1. Remaining product modules: real adapters and community recognition; no simulated infrastructure metrics.
+2. Platform operations: consistent state backup/restore, migration verification, explicit service configuration, safe reconciliation.
+3. Shared UX and capability model: primary navigation, native discovery, accessible Czech copy, message identity and component preservation.
+4. Integration and live staging: all roles, failed REST operations, reconnect, scoped bot privileges, real source feeds, load and retention.
+5. Owner review of screenshots, scope and rollback evidence; only then stable 3.0.
+
+This document does not mark any existing release gate as satisfied.
