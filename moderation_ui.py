@@ -40,8 +40,14 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         if m.pending or m.is_timed_out() or (m.id!=i.guild.owner_id and (not a.moderate or not (ids & staff) or (admin and roles.get('Administrator') not in ids))):
             raise ValueError('Oprávnění už není dostupné.')
     async def verified(i,admin=False):
+        if not (administrator(i) if admin else permitted(i)):return False
+        if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
         try:await fresh_staff(i,admin);return True
         except (ValueError,discord.HTTPException):return False
+    async def send_private(i,*args,**kwargs):
+        kwargs.update(ephemeral=True,allowed_mentions=none)
+        if i.response.is_done():await i.followup.send(*args,**kwargs)
+        else:await i.response.send_message(*args,**kwargs)
     def case_card(r,private=False):
         e=embed(f"Moderátorský případ #{r['id']}",'Záznam rozhodnutí Polygonu. Nejde o veřejné označení člena.',0xE18484,'OPERATIONS / MODERATION')
         e.add_field(name='Opatření',value=ACTIONS[r['kind']]+(f" · {r['minutes']} min" if r['minutes'] else ''))
@@ -112,7 +118,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         for r in rows:
             e.add_field(name=f"#{r['id']} · {ACTIONS[r['kind']]}",value=STATUS[r['status']]+(f" · člen {r['target']}" if private else ''),inline=False)
         if not rows:e.add_field(name='Žádné položky',value='Na této straně není žádný záznam.',inline=False)
-        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
+        await send_private(i,embed=e)
     @group.command(name='moje',description='Soukromý přehled vlastních evidovaných opatření')
     async def mine(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):
         if not member(i):return await respond(i,'Přehled není dostupný.')
@@ -133,7 +139,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         if staff_view:
             e.add_field(name='Audit (poslední události)',value='\n'.join(f"<t:{x['created']}:R> · {x['event']} · {x['actor']}" for x in store.history(cislo)[:10])[:1024] or 'Bez záznamů',inline=False)
         else:e.add_field(name='Nesouhlasíš?',value='Použij /moderace odvolani. Vysvětli, co má tým znovu posoudit. Při omezení přístupu můžeš kontaktovat vedení nebo využít ticket po skončení timeoutu.',inline=False)
-        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
+        await send_private(i,embed=e)
     @group.command(name='odvolani',description='Podat odvolání proti vlastnímu evidovanému opatření')
     async def appeal(i:discord.Interaction,cislo:int,duvod:str):
         if not member(i):return await respond(i,'Případ není dostupný.')
@@ -160,7 +166,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             return 'Rozhodnutí uloženo. Uznané odvolání vyžaduje samostatnou nápravu v Discordu; bot timeout automaticky neruší.' if uznat else 'Rozhodnutí uloženo; člen jej uvidí v detailu případu.'
         e=case_card(r,True)
         e.add_field(name='Připravované rozhodnutí',value=('Uznat' if uznat else 'Potvrdit opatření')+'\n'+safe(note),inline=False)
-        await i.response.send_message('Potvrzením uložíš odůvodnění viditelné členovi. Nezměníš tím automaticky Discord sankci.',embed=e,view=Confirm(i.user.id,operation),ephemeral=True,allowed_mentions=none)
+        await send_private(i,'Potvrzením uložíš odůvodnění viditelné členovi. Nezměníš tím automaticky Discord sankci.',embed=e,view=Confirm(i.user.id,operation))
     @group.command(name='overit',description='Správce ručně uzavře nejistý zásah po kontrole Discord auditu')
     async def reconcile(i:discord.Interaction,cislo:int,provedeno:bool,duvod:str):
         if not await verified(i,True):return await respond(i,'Tato operace je dostupná správci.')
@@ -171,6 +177,6 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         async def operation(j):
             await fresh_staff(j,True);store.reconcile(cislo,j.user.id,provedeno,note)
             return 'Ruční ověření uloženo. Bot neposlal nový zásah.'
-        await i.response.send_message('Ověř audit Discordu a skutečný stav člena. Potvrzení pouze změní evidenci, neprovede nový timeout.',embed=case_card(r,True),view=Confirm(i.user.id,operation),ephemeral=True,allowed_mentions=none)
+        await send_private(i,'Ověř audit Discordu a skutečný stav člena. Potvrzení pouze změní evidenci, neprovede nový timeout.',embed=case_card(r,True),view=Confirm(i.user.id,operation))
     bot.tree.add_command(group,guild=guild)
     return group

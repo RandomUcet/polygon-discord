@@ -33,7 +33,9 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
             fetch_member=AsyncMock(side_effect=lambda uid:self.members[uid]))
         async def timeout(until,**kwargs):self.target.timed_out_until=until
         self.target.timeout.side_effect=timeout
-        async def respond(i,text):await i.response.send_message(text,ephemeral=True)
+        async def respond(i,text):
+            if i.response.is_done():await i.followup.send(text,ephemeral=True)
+            else:await i.response.send_message(text,ephemeral=True)
         self.group=register(self.bot,self.gobj,{'Moderator':111,'Administrator':112},self.store,
             lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,
             lambda i:i.guild.id==123)
@@ -49,8 +51,9 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(id=id,roles=roles,bot=bot,pending=False,guild_permissions=p,
             is_timed_out=lambda:False,timeout=AsyncMock(),timed_out_until=None)
     def interaction(self,user):
-        return SimpleNamespace(guild=self.guild,user=user,response=SimpleNamespace(send_message=AsyncMock(),
-            defer=AsyncMock(),edit_message=AsyncMock()),followup=SimpleNamespace(send=AsyncMock()))
+        response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock())
+        response.is_done=lambda:bool(response.defer.await_count or response.send_message.await_count)
+        return SimpleNamespace(guild=self.guild,user=user,response=response,followup=SimpleNamespace(send=AsyncMock()))
     async def cmd(self,name,i,*args):await self.group.get_command(name).callback(i,*args)
     async def prepared(self,i,kind='timeout',minutes=10,target=None):
         await self.cmd('zasah',i,target or self.target,app_commands.Choice(name=kind,value=kind),'Porušení pravidla',minutes)
@@ -106,9 +109,9 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         v=i.response.send_message.call_args.kwargs['view'];await v.children[0].callback(i)
         self.assertEqual(self.store.get_appeal(1)['status'],'pending')
         j=self.interaction(self.actor);await self.cmd('posoudit',j,1,True,'Oprava')
-        self.assertNotIn('view',j.response.send_message.call_args.kwargs)
+        self.assertNotIn('view',j.followup.send.call_args.kwargs)
         k=self.interaction(self.reviewer);await self.cmd('posoudit',k,1,True,'Oprava')
-        v=k.response.send_message.call_args.kwargs['view'];await v.children[0].callback(k)
+        v=k.followup.send.call_args.kwargs['view'];await v.children[0].callback(k)
         self.assertEqual(self.store.get_appeal(1)['status'],'accepted')
         self.target.timeout.assert_not_awaited()
     async def test_role_drift_denies_staff_listing(self):
@@ -116,9 +119,21 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         self.mod.permissions=discord.Permissions.none()
         i=self.interaction(self.actor)
         await self.cmd('fronta',i,app_commands.Choice(name='All',value='all'))
-        i.response.send_message.assert_awaited_once_with('Přehled není dostupný.',ephemeral=True)
+        i.followup.send.assert_awaited_once_with('Přehled není dostupný.',ephemeral=True)
     async def test_admin_reconciliation_no_repeat_timeout(self):
         self.store.create(20,10,'timeout',5,'Test');self.store.finish(1,False)
         i=self.interaction(self.manager);await self.cmd('overit',i,1,False,'Audit zkontrolován')
-        v=i.response.send_message.call_args.kwargs['view'];await v.children[0].callback(i)
+        v=i.followup.send.call_args.kwargs['view'];await v.children[0].callback(i)
         self.assertEqual(self.store.get(1)['status'],'not_applied');self.target.timeout.assert_not_awaited()
+
+    async def test_staff_reads_defer_before_rest(self):
+        self.store.create(20,10,'warning',0,'Test')
+        i=self.interaction(self.actor)
+        async def fetch():
+            i.response.defer.assert_awaited_once_with(ephemeral=True,thinking=True)
+            return self.all_roles
+        self.guild.fetch_roles.side_effect=fetch
+        await self.cmd('fronta',i,app_commands.Choice(name='All',value='all'))
+        i.followup.send.assert_awaited_once()
+        self.assertTrue(i.followup.send.call_args.kwargs['ephemeral'])
+        self.assertIn('Moderátorské centrum',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
