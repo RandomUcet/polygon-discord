@@ -19,3 +19,5 @@ Anti-Scam increment: optional local configured domain detection, signal-only and
 Audit-copy retention: explicit owner policy, preview, protected records, exact webhook receipt deletion and bounded retry implemented (RETENTION.md). Not yet live-verified; full retention for sanctions, tickets, incidents, backups and legacy untracked Discord messages remains open. No automatic deletion enabled by default.
 
 Automatic digest increment: weekly operations and monthly aggregate snapshot, explicit owner opt-in and DM only, durable at-most-one attempt, no public fallback or historical backfill. See DIGESTS.md. Live delivery and full retention remain open.
+
+Visual/UX increment: shared runtime design tokens and exact historical footer, native mentions from real guild command sync, owner Control Centre separated from team tools, explicit Navigator refresh and offline bounds checks. See DESIGN.md. Official assets and actual desktop/mobile verification still outstanding; no new branding claim.

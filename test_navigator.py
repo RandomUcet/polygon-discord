@@ -25,6 +25,12 @@ class NavigatorPolicyTests(unittest.TestCase):
         self.assertEqual(self.cap([1],owner=True,installed=False)[1],set())
     def test_owner_control(self):
         self.assertIn('control',self.cap(owner=True)[1])
+    def test_owner_control_separate_from_team(self):
+        sections,team=self.cap(owner=True)
+        self.assertIn('control',sections)
+        self.assertNotIn('control',self.cap([1])[0])
+    def test_discovery_only_showcase(self):
+        self.assertIn('community',self.cap(visible=['show'])[0])
     def test_permission_flags(self):
         p=discord.Permissions.none()
         self.assertEqual(missing_permissions(p)['Základní provoz'],BASE_PERMISSIONS)
@@ -94,6 +100,43 @@ class NavigatorUITests(unittest.IsolatedAsyncioTestCase):
         e=str(i.followup.send.call_args.kwargs['embed'].to_dict())
         self.assertIn('Administrator',e);self.assertIn('Vypnuto konfigurací',e)
         self.assertTrue(i.followup.send.call_args.kwargs['ephemeral'])
+
+    async def test_native_command_mentions(self):
+        self.bot.command_ids={'zacni':100000000000000001}
+        i=self.interaction();await self.open(i)
+        e=str(i.response.send_message.call_args.kwargs['embed'].to_dict())
+        self.assertIn('</zacni:100000000000000001>',e)
+        self.assertIn('**/role**',e)
+    async def test_admin_no_owner_only_links(self):
+        i=self.interaction(self.user(roles=[1]));await self.open(i)
+        v=i.response.send_message.call_args.kwargs['view']
+        self.assertNotIn('control',[o.value for o in v.children[0].options])
+        v.children[0]._values=['team']
+        j=self.interaction(i.user);await v.children[0].callback(j)
+        e=str(j.response.edit_message.call_args.kwargs['embed'].to_dict())
+        self.assertIn('/system kontrola',e);self.assertNotIn('/system retence',e)
+    async def test_owner_control_compact(self):
+        i=self.interaction(self.user(99));await self.open(i)
+        v=i.response.send_message.call_args.kwargs['view']
+        self.assertIn('control',[o.value for o in v.children[0].options])
+        v.children[0]._values=['control']
+        j=self.interaction(i.user);await v.children[0].callback(j)
+        e=j.response.edit_message.call_args.kwargs['embed']
+        self.assertIn('Control Centre',e.title);self.assertLessEqual(len(e.fields),7)
+        self.assertIn('/system retence',str(e.to_dict()))
+    async def test_refresh_rechecks_access(self):
+        i=self.interaction(self.user(99));await self.open(i)
+        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['control']
+        j=self.interaction(i.user);await v.children[0].callback(j)
+        v=j.response.edit_message.call_args.kwargs['view']
+        self.g.owner_id=88
+        k=self.interaction(i.user);await v.children[1].callback(k)
+        self.assertIn('Můj Polygon',k.response.edit_message.call_args.kwargs['embed'].title)
+    async def test_other_user_refresh_denied(self):
+        i=self.interaction();await self.open(i)
+        v=i.response.send_message.call_args.kwargs['view']
+        j=self.interaction(self.user(20));await v.children[1].callback(j)
+        j.response.edit_message.assert_not_awaited()
 
 class TicketPanelTests(unittest.TestCase):
     def message(self):

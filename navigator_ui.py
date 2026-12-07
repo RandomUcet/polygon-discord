@@ -84,7 +84,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 self.stop()
                 await i.response.edit_message(embed=e,view=Navigation(self.uid,current,available),allowed_mentions=none)
             select.callback=chosen;self.add_item(select)
-            refresh=discord.ui.Button(label='Obnovit',emoji='↻',style=discord.ButtonStyle.secondary,row=1)
+            refresh=discord.ui.Button(label='Obnovit',emoji='🔄',style=discord.ButtonStyle.secondary,row=1)
             async def reload(i):
                 if i.user.id!=self.uid or not eligible(i):return await respond(i,'Tento rozcestník není dostupný.')
                 e,current,available=render(i,key)
