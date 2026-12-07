@@ -6,6 +6,8 @@ from core import parse_ticket
 from desk import PRIORITIES,PHASES,ROUTING,reason
 
 LOG=logging.getLogger('polygon.desk')
+ARCHIVE_NAME='━━・🔒 CASE ARCHIVE・━━'
+ARCHIVE_LIMIT=40
 def closed_ow():
     return discord.PermissionOverwrite(view_channel=True,read_message_history=True,
         send_messages=False,send_messages_in_threads=False,create_public_threads=False,
@@ -17,7 +19,7 @@ def active_ow():
 
 def ticket_acl(g,requester,staff,closed):
     out={g.default_role:discord.PermissionOverwrite(view_channel=False),g.me:active_ow()}
-    for r in [*staff,requester]:out[r]=closed_ow() if closed else active_ow()
+    for r in [*staff,*([requester] if requester is not None else [])]:out[r]=closed_ow() if closed else active_ow()
     return out
 
 def acl_shape(mapping):
@@ -59,13 +61,14 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
     async def ack(i):
         if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
-    async def context(i):
+    async def context(i,allow_move=False):
         if not local(i):raise ValueError('Případ není dostupný.')
         g=i.guild
         fresh_roles=await role_snapshot(g)
         actor=await current_member(g,i.user.id,fresh_roles)
         c=await bot.fetch_channel(i.channel_id)
-        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=state.get('cases'):
+        parents={state.get('cases'),state.get('cases_archive')}-{None}
+        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id not in parents:
             raise ValueError('Použij uvnitř svého ticketu.')
         data=parse_ticket(c.topic)
         if not data or not (actor.id==data[0] or staff(actor,g)):
@@ -76,6 +79,13 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         closed=ticket_acl(g,requester,staff_roles(g),True)
         actual_closed=detect_acl(c.overwrites,opened,closed)
         m=store.track(c.id,*data)
+        placement=store.archive_state(c.id)
+        observed='archive' if c.category_id==state.get('cases_archive') else 'active'
+        if placement['pending']:
+            if not allow_move or observed not in (placement['location'],placement['pending']) or m['phase']!='closed' or not actual_closed:
+                raise ValueError('Přesun případu čeká na ověření vlastníkem.')
+        elif observed!=placement['location'] or (observed=='archive' and (m['phase']!='closed' or not actual_closed)):
+            raise ValueError('Umístění případu neodpovídá evidenci.')
         if m['phase'] in ('open','closed') and actual_closed!=(m['phase']=='closed'):
             raise ValueError('Evidence neodpovídá oprávněním kanálu. Správce musí prověřit nastavení.')
         return g,c,actor,requester,m,opened,closed,actual_closed
@@ -125,6 +135,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         try:
             note=reason(note);g,c,actor,requester,m,*_=await context(i)
             if actor.is_timed_out():raise ValueError('Změna případu nyní není dostupná.')
+            if store.archive_state(c.id)['location']=='archive':raise ValueError('Archivovaný případ musí vlastník nejprve vrátit přes /desk vratit.')
             expected='open' if action=='close' else 'closed'
             if m['phase']!=expected:raise ValueError('Případ není v požadovaném stavu.')
         except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
@@ -171,7 +182,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         try:g,c,actor,requester,m,*_=await context(i)
         except (ValueError,discord.HTTPException):return await respond(i,'Případ není dostupný.')
         e=embed('Historie případu',PHASES[m['phase']]+' · '+ROUTING[m['kind']]+' · '+PRIORITIES[m['priority']],0x83B9AA,'CASE / HISTORY')
-        labels={'registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
+        labels={'archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
         for row in store.history(c.id)[:8]:
             action=row['action']
             label=labels.get(action,'Změna řešitele' if action.startswith('transfer:') else 'Změna priority' if action.startswith('priority:') else 'Změna stavu')
@@ -197,6 +208,75 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 store.reconcile(c.id,actor.id,actual);await refresh(c,m['kind'])
             except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
         await respond(i,'Evidence byla srovnána se skutečným ACL. Žádné oprávnění se nezměnilo.')
+    async def owner(i):
+        if not local(i) or i.user.id!=i.guild.owner_id or i.user.is_timed_out():return False
+        await ack(i)
+        try:
+            m=await current_member(i.guild,i.user.id,await role_snapshot(i.guild))
+            fresh=await bot.fetch_guild(i.guild.id)
+            return m.id==i.guild.owner_id==fresh.owner_id and fresh.id==i.guild.id and eligible_staff(m)
+        except (discord.HTTPException,ValueError):return False
+    async def archive_category(g,create=False):
+        expected=ticket_acl(g,None,staff_roles(g),True)
+        cid=state.get('cases_archive')
+        if not cid:
+            if not create:raise ValueError('Archiv zatím není aktivován.')
+            if any(c.name==ARCHIVE_NAME for c in await g.fetch_channels()):raise ValueError('Existující stejnojmenný archiv vyžaduje ruční kontrolu.')
+            c=await g.create_category(ARCHIVE_NAME,overwrites=expected,reason='POLYGON closed case archive')
+            state.put('cases_archive',c.id)
+            cid=c.id
+        c=await bot.fetch_channel(cid)
+        if not isinstance(c,discord.CategoryChannel) or c.id!=cid or c.guild.id!=g.id or cid==state.get('cases') or acl_shape(c.overwrites)!=acl_shape(expected):
+            raise ValueError('Soukromí archivu nelze ověřit.')
+        return c
+    @group.command(name='archiv-aktivovat',description='Vlastník: vytvořit soukromou kategorii uzavřených ticketů')
+    async def activate_archive(i:discord.Interaction,potvrdit:bool=False):
+        if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
+        if not potvrdit:return await respond(i,'Vytvoří samostatný soukromý archiv. Nic nemaže ani automaticky nepřesouvá. Potvrď potvrdit:true.')
+        async with bot.lock:
+            try:await archive_category(i.guild,True)
+            except (ValueError,discord.HTTPException):return await respond(i,'Archiv nelze bezpečně připravit; zkontroluj oprávnění a evidované ID.')
+        await respond(i,'Archiv ověřen. Uzavřený případ přesuneš příkazem /desk archivovat uvnitř ticketu.')
+    async def move(i,destination,confirmed):
+        if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
+        if not confirmed:return await respond(i,'Přesun zachová ID, zprávy a uzavřená oprávnění případu. Potvrď potvrdit:true.')
+        async with bot.lock:
+            try:
+                g,c,actor,requester,m,opened,closed,actual=await context(i)
+                if m['phase']!='closed' or not actual:raise ValueError('Přesouvat lze pouze uzavřený případ.')
+                archived=await archive_category(g)
+                target=archived if destination=='archive' else await bot.fetch_channel(state.get('cases'))
+                if not isinstance(target,discord.CategoryChannel) or target.guild.id!=g.id or target.id==c.category_id:raise ValueError('Cílová kategorie není dostupná.')
+                if destination=='active' and (target.id!=state.get('cases') or acl_shape(target.overwrites)!=acl_shape(ticket_acl(g,None,staff_roles(g),False))):raise ValueError('Aktivní kategorie nemá očekávaná ACL.')
+                if sum(x.category_id==target.id for x in await g.fetch_channels() if hasattr(x,'category_id'))>=ARCHIVE_LIMIT:raise ValueError('Cílová kategorie je naplněna.')
+                if await c.webhooks():raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
+                store.archive_begin(c.id,actor.id,destination)
+                try:
+                    await c.edit(category=target,sync_permissions=False,overwrites=closed,reason='POLYGON closed case move')
+                    checked=await bot.fetch_channel(c.id)
+                    if not isinstance(checked,discord.TextChannel) or checked.guild.id!=g.id or checked.id!=c.id or checked.category_id!=target.id or parse_ticket(checked.topic)!=(requester.id,m['kind']) or not detect_acl(checked.overwrites,opened,closed):
+                        raise ValueError('Přesun nebyl ověřen.')
+                    store.archive_finish(c.id,destination)
+                except Exception:
+                    LOG.warning('Case %s archive move requires reconciliation',c.id)
+                    return await respond(i,'Přesun nebyl ověřen. Použij /desk presun-overit; bot jej nebude opakovat naslepo.')
+            except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Přesun nelze ověřit.')
+        await respond(i,'Případ přesunut beze změny ID a historie. Zůstává pouze pro čtení.')
+    @group.command(name='archivovat',description='Vlastník: přesunout uzavřený ticket do soukromého archivu')
+    async def archive(i:discord.Interaction,potvrdit:bool=False):await move(i,'archive',potvrdit)
+    @group.command(name='vratit',description='Vlastník: vrátit uzavřený ticket do aktivní kategorie')
+    async def restore(i:discord.Interaction,potvrdit:bool=False):await move(i,'active',potvrdit)
+    @group.command(name='presun-overit',description='Vlastník: ověřit nedokončený přesun bez změny Discordu')
+    async def verify_move(i:discord.Interaction):
+        if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
+        async with bot.lock:
+            try:
+                g,c,actor,requester,m,opened,closed,actual=await context(i,True)
+                await archive_category(g)
+                if not actual:raise ValueError('Případ není uzavřený.')
+                store.archive_finish(c.id,'archive' if c.category_id==state.get('cases_archive') else 'active',actor.id)
+            except (ValueError,discord.HTTPException):return await respond(i,'Přesun nelze ověřit; žádná oprávnění nebyla změněna.')
+        await respond(i,'Evidence přesunu ověřena. Discord nebyl změněn.')
     @group.command(name='prehled',description='Provozní přehled evidence Community Desk')
     async def metrics(i:discord.Interaction):
         if not local(i):return await respond(i,'Přehled není dostupný.')

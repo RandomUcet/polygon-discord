@@ -29,6 +29,11 @@ class Desk(Cases):
           id TEXT NOT NULL REFERENCES desk_cases(id) ON DELETE CASCADE,
           actor TEXT NOT NULL, action TEXT NOT NULL, note TEXT, created INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS desk_archive(
+          id TEXT PRIMARY KEY REFERENCES desk_cases(id) ON DELETE CASCADE,
+          location TEXT NOT NULL CHECK(location IN ('active','archive')),
+          pending TEXT CHECK(pending IN ('active','archive')), actor TEXT
+        );
         CREATE INDEX IF NOT EXISTS desk_event_case ON desk_events(id,seq);
         """)
         self.db.commit()
@@ -83,6 +88,8 @@ class Desk(Cases):
         note=reason(note)
         before,pending={'close':('open','closing'),'reopen':('closed','reopening')}[action]
         self.require(cid,before)
+        placement=self.archive_state(cid)
+        if placement['pending'] or placement['location']!='active':raise ValueError('Nejprve ověř nebo vrať archivovaný případ.')
         with self.db:
             cur=self.db.execute('UPDATE desk_cases SET phase=?,pending_actor=?,pending_reason=?,updated=? WHERE id=? AND phase=?',(pending,str(actor),note,int(time.time()),str(cid),before))
             if cur.rowcount!=1:raise ValueError('Stav případu se mezitím změnil.')
@@ -115,6 +122,28 @@ class Desk(Cases):
             result=self.meta(cid)
         with self.db:self.event(cid,actor,'manual_acl_verified')
         return result
+    def archive_state(self,cid):
+        r=self.db.execute('SELECT location,pending FROM desk_archive WHERE id=?',(str(cid),)).fetchone()
+        return dict(r) if r else {'location':'active','pending':None}
+    def archive_begin(self,cid,actor,destination):
+        self.require(cid,'closed')
+        r=self.archive_state(cid)
+        if destination not in ('active','archive') or r['pending'] or r['location']==destination:
+            raise ValueError('Přesun není dostupný.')
+        with self.db:
+            self.db.execute('INSERT INTO desk_archive(id,location,pending,actor) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET pending=excluded.pending,actor=excluded.actor',
+                (str(cid),r['location'],destination,str(actor)))
+            self.event(cid,actor,'archive_move_requested')
+    def archive_finish(self,cid,observed,reviewer=None):
+        self.require(cid,'closed')
+        r=self.db.execute('SELECT * FROM desk_archive WHERE id=?',(str(cid),)).fetchone()
+        if not r or not r['pending'] or observed not in ('active','archive'):
+            raise ValueError('Přesun nečeká na ověření.')
+        if observed!=r['pending'] and (reviewer is None or observed!=r['location']):
+            raise ValueError('Přesun nebyl potvrzen.')
+        with self.db:
+            self.db.execute('UPDATE desk_archive SET location=?,pending=NULL,actor=NULL WHERE id=?',(observed,str(cid)))
+            self.event(cid,reviewer or r['actor'],'archived' if observed=='archive' and observed==r['pending'] else 'archive_returned' if observed==r['pending'] else 'archive_move_not_applied')
     def rate(self,cid,actor,rating):
         r=self.require(cid,'closed')
         if r['owner']!=str(actor) or type(rating) is not int or not 1<=rating<=5:raise ValueError('Hodnocení je dostupné žadateli uzavřeného ticketu (1–5).')
