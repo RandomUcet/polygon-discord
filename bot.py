@@ -1,7 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
 from events import Events
-from events_ui import register as register_events
+from events_ui import register as register_events, sync_events_panel
 from voice import VoiceRooms
 from voice_ui import DynamicVoice
 from culture import Culture
@@ -48,7 +48,7 @@ class Polygon(discord.Client):
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=False),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
-        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel())
+        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel())
         # Never sync global commands or touch another guild.
         await self.tree.sync(guild=GUILD_OBJ)
     async def on_ready(self):
@@ -60,6 +60,7 @@ class Polygon(discord.Client):
                     await setup(g)
                     LOG.info('Welcome panel: %s',await sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView))
                     LOG.info('Ideas panel: %s',await sync_ideas_panel(self,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel))
+                    LOG.info('Calendar panel: %s',await sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel))
                     self.installed=True
             if not stats.is_running():stats.start()
             if not voice_worker.is_running():voice_worker.start()
@@ -617,7 +618,7 @@ async def voice_worker():
     g=bot.get_guild(GUILD_ID)
     if g is not None:await VOICE.sweep(g)
 
-register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
+EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):

@@ -1,5 +1,6 @@
 """Event catalogue and registration within the existing calendar access boundary."""
-import discord,time
+import discord,time,json,logging
+from pathlib import Path
 from discord import app_commands
 from events import TYPES,STATES,parse_time
 
@@ -19,14 +20,14 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def card(r,uid):
         e=embed(f"#{r['id']} · "+safe(r['title'],200),safe(r['body']),0xC2AFE8,'COMMUNITY / EVENTS')
         e.add_field(name='Typ',value=TYPES[r['kind']])
-        e.add_field(name='Stav',value=STATES[r['status']])
+        e.add_field(name='Stav',value=('Registrace uzavřena · akce probíhá / skončila' if r['status']=='open' and r['starts']<=time.time() else STATES[r['status']]))
         e.add_field(name='Termín',value=f"<t:{r['starts']}:F> – <t:{r['ends']}:F>",inline=False)
         e.add_field(name='Místo / forma',value=safe(r['place'],300),inline=False)
         c=store.counts(r['id'])
         e.add_field(name='Kapacita',value=f"{c['confirmed']}/{r['capacity']} · čeká {c['waiting']}")
         e.add_field(name='Cena',value='Zdarma')
         own=store.registration(r['id'],uid)
-        e.add_field(name='Tvoje registrace',value={'confirmed':'Máš místo','waiting':'Čekací listina',None:'Nepřihlášen/a'}[own],inline=False)
+        e.add_field(name='Tvoje registrace',value=('Akce byla zrušena; registrace již neplatí' if r['status']=='cancelled' else {'confirmed':'Rezervované místo','waiting':'Čekací listina',None:'Nepřihlášen/a'}[own]),inline=False)
         if r['note']:e.add_field(name='Informace pořadatele',value=safe(r['note'],1000),inline=False)
         return e
     class RSVP(discord.ui.View):
@@ -39,7 +40,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                     status=store.join(self.eid,i.user.id)
                     msg='Máš rezervované místo.' if status=='confirmed' else 'Jsi na čekací listině. Při uvolnění místa postupuje nejstarší čekající registrace. Stav sleduj přes /akce moje.'
                 else:
-                    store.leave(self.eid,i.user.id);msg='Registrace byla odebrána. Uvolněné místo nabídneme čekajícímu.'
+                    store.leave(self.eid,i.user.id);msg='Registrace byla odebrána. Případné uvolněné místo se přidělí prvnímu čekajícímu.'
             except ValueError as exc:return await respond(i,str(exc))
             await i.response.edit_message(content=msg,embed=card(store.get(self.eid),i.user.id),view=self,allowed_mentions=none)
         @discord.ui.button(label='Přihlásit se',style=discord.ButtonStyle.success)
@@ -138,5 +139,37 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         def op(j):
             r=store.close(cislo,j.user.id,stav.value,duvod,admin(j));return 'Stav akce: '+STATES[r['status']]+'. Registrace zůstávají v neveřejné evidenci.'
         await i.response.send_message('Potvrzením změníš stav akce. Automatické upozornění účastníkům se neodešle; pořadatel musí změnu oznámit.',embed=card(r,i.user.id),view=Confirm(i.user.id,op),ephemeral=True,allowed_mentions=none)
+    class EventsPanel(discord.ui.View):
+        def __init__(self):super().__init__(timeout=None)
+        @discord.ui.button(label='Nadcházející akce',style=discord.ButtonStyle.primary,custom_id='polygon:events:upcoming:v1')
+        async def upcoming(self,i,button):await listing(i,'public',1)
+        @discord.ui.button(label='Moje registrace',style=discord.ButtonStyle.secondary,custom_id='polygon:events:mine:v1')
+        async def mine(self,i,button):await listing(i,'mine',1)
     bot.tree.add_command(group,guild=guild)
-    return group
+    return group,EventsPanel
+
+PANEL_IDS={'polygon:events:upcoming:v1','polygon:events:mine:v1'}
+FOOTERS={'POLYGON / FOUNDATION / EVENTS','POLYGON / EVENTS'}
+async def sync_events_panel(g,installer,channel_id,view_factory):
+    """Only update components on the exact existing managed calendar message."""
+    try:
+        if not channel_id:return 'not-configured'
+        state=json.loads((Path(installer)/'state'/f'{g.id}-server.json').read_text())
+        mid=state.get('messages',{}).get('events')
+        if not mid:return 'not-configured'
+        if str(state.get('channels',{}).get('events'))!=str(channel_id):return 'state-mismatch'
+        ch=g.get_channel(channel_id)
+        if not isinstance(ch,discord.TextChannel) or ch.guild.id!=g.id:return 'channel-unavailable'
+        m=await ch.fetch_message(int(mid))
+        if m.author.id!=g.me.id or m.webhook_id is not None or not any(e.footer.text in FOOTERS for e in m.embeds):return 'unmanaged-message'
+        if any(not getattr(row,'children',None) for row in m.components):return 'custom-components-preserved'
+        children=[child for row in m.components for child in row.children]
+        ids={getattr(child,'custom_id',None) for child in children}
+        if ids-PANEL_IDS or len(ids)!=len(children):return 'custom-components-preserved'
+        if ids==PANEL_IDS:return 'already-current'
+        await m.edit(view=view_factory(),allowed_mentions=discord.AllowedMentions.none())
+        return 'updated'
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,discord.HTTPException):
+        logging.getLogger('polygon.events').warning('Calendar panel unavailable; original message preserved')
+        return 'unavailable'
+
