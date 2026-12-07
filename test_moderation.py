@@ -1,0 +1,71 @@
+import tempfile,unittest
+from pathlib import Path
+from moderation import Actor,Moderation,validate
+class ModerationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'m.sqlite3';self.m=Moderation(self.path)
+        self.actor=Actor(1,(5,-1),True,False,False,True)
+        self.target=Actor(2,(2,-2))
+        self.bot=Actor(3,(9,-3),False,False,True,True)
+    def tearDown(self):
+        self.m.db.close();self.tmp.cleanup()
+    def check(self,actor=None,target=None,bot=None,kind='timeout',minutes=10,active=False):
+        validate(actor or self.actor,target or self.target,bot or self.bot,99,kind,minutes,active)
+    def test_allowed(self):self.check();self.check(kind='warning',minutes=0)
+    def test_actor_permission(self):
+        for a in [Actor(1,(5,-1)),Actor(1,(5,-1),True),Actor(1,(5,-1),True,False,True,True)]:
+            with self.assertRaises(ValueError):self.check(actor=a)
+    def test_protected_targets(self):
+        for t in [Actor(99,(1,-99)),Actor(1,(1,-1)),Actor(3,(1,-3)),Actor(2,(1,-2),True),Actor(2,(1,-2),False,True),Actor(2,(1,-2),False,False,True)]:
+            with self.assertRaises(ValueError):self.check(target=t)
+    def test_hierarchy(self):
+        with self.assertRaises(ValueError):self.check(target=Actor(2,(6,-2)))
+        with self.assertRaises(ValueError):self.check(bot=Actor(3,(1,-3),False,False,True,True))
+    def test_timeout_rules(self):
+        for mins in [0,1441]:
+            with self.assertRaises(ValueError):self.check(minutes=mins)
+        with self.assertRaises(ValueError):self.check(active=True)
+        with self.assertRaises(ValueError):self.check(bot=Actor(3,(9,-3),bot=True))
+    def test_warning(self):
+        r=self.m.create(2,1,'warning',0,'Pravidlo 1')
+        self.assertEqual(r['status'],'applied')
+        self.assertEqual(self.m.listing(target=2)[0]['id'],r['id'])
+        self.assertEqual(self.m.listing(target=3),[])
+    def test_pending_timeout_recovery(self):
+        r=self.m.create(2,1,'timeout',10,'Pravidlo')
+        self.assertEqual(self.m.listing(target=2),[])
+        self.m.db.close();self.m=Moderation(self.path)
+        self.assertEqual(self.m.recover(),1)
+        self.assertEqual(self.m.get(r['id'])['status'],'uncertain')
+        self.assertEqual(self.m.recover(),0)
+    def test_duplicate_blocked(self):
+        r=self.m.create(2,1,'timeout',10,'Pravidlo')
+        self.m.finish(r['id'],False)
+        with self.assertRaises(ValueError):self.m.create(2,4,'timeout',10,'Pravidlo')
+        self.m.reconcile(r['id'],99,False,'Audit ověřen')
+        self.assertEqual(self.m.create(2,4,'timeout',10,'Pravidlo')['status'],'executing')
+    def test_confirmed_timeout(self):
+        r=self.m.create(2,1,'timeout',10,'Pravidlo')
+        self.assertEqual(self.m.finish(r['id'],True)['status'],'applied')
+        with self.assertRaises(ValueError):self.m.finish(r['id'],True)
+    def test_appeal_owner_and_review(self):
+        r=self.m.create(2,1,'warning',0,'Pravidlo');cid=r['id']
+        with self.assertRaises(ValueError):self.m.appeal(cid,3,'Nesouhlas')
+        self.m.appeal(cid,2,'Nesouhlas')
+        with self.assertRaises(ValueError):self.m.appeal(cid,2,'Znovu')
+        for reviewer in [1,2]:
+            with self.assertRaises(ValueError):self.m.decide(cid,reviewer,True,'Důvod')
+        self.m.decide(cid,4,True,'Oprava')
+        self.assertEqual(self.m.get_appeal(cid)['status'],'accepted')
+        self.assertEqual(self.m.get(cid)['status'],'applied')
+        self.assertEqual(self.m.listing(queue='appeals'),[])
+    def test_no_appeal_on_uncertain(self):
+        r=self.m.create(2,1,'timeout',1,'Pravidlo');self.m.finish(r['id'],False)
+        with self.assertRaises(ValueError):self.m.appeal(r['id'],2,'Nesouhlas')
+    def test_reason_required(self):
+        with self.assertRaises(ValueError):self.m.create(2,1,'warning',0,'')
+    def test_audit_and_reconcile(self):
+        r=self.m.create(2,1,'timeout',5,'Pravidlo');cid=r['id'];self.m.finish(cid,False)
+        self.m.reconcile(cid,99,True,'Audit zkontrolován')
+        self.assertEqual([x['event'] for x in self.m.history(cid)],['manual_verified','timeout_uncertain','timeout_requested'])
+        with self.assertRaises(ValueError):self.m.reconcile(cid,99,False,'znovu')
