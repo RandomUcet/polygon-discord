@@ -12,6 +12,8 @@ from voice import VoiceRooms
 from voice_ui import DynamicVoice
 from culture import Culture
 from recognition import Recognition
+from intelligence import Intelligence
+from intelligence_ui import register as register_intelligence
 from recognition_ui import register as register_recognition
 from culture_ui import register as register_culture, sync_ideas_panel
 from desk import Desk, PHASES, PRIORITIES, ROUTING
@@ -628,6 +630,8 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
 register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,Recognition(CULTURE),embed,respond,check_guild)
+
+register_intelligence(bot,GUILD_OBJ,Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS),embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
