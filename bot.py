@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from audit_stream import AuditStream
+from audit_stream_ui import AuditService
 from worker_health import WorkerHealth, stop_workers
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel
@@ -51,6 +53,8 @@ VOICE_ROOMS=VoiceRooms(Path(os.environ.get('POLYGON_DATA','data'))/'voice.sqlite
 EVENTS=Events(Path(os.environ.get('POLYGON_DATA','data'))/'events.sqlite3')
 CHALLENGES=Challenges(Path(os.environ.get('POLYGON_DATA','data'))/'challenges.sqlite3')
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
+AUDIT_MEMBERS=os.environ.get('POLYGON_AUDIT_MEMBERS','0')=='1'
+MOD_GUARD=os.environ.get('POLYGON_MOD_GUARD','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
 
@@ -61,7 +65,7 @@ def embed(title, description, color=ACCENT, section='COMMUNITY'):
 
 class Polygon(discord.Client):
     def __init__(self):
-        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME;intents.voice_states=True
+        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=False),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
@@ -81,6 +85,7 @@ class Polygon(discord.Client):
                     LOG.info('Challenge panel: %s',await sync_challenge_panel(self,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel))
                     self.installed=True
             if not stats.is_running():stats.start()
+            if not audit_worker.is_running():audit_worker.start()
             if any(e.url for e in GATEWAY.endpoints.values()) and not gateway_worker.is_running():gateway_worker.start()
             if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
             if not voice_worker.is_running():voice_worker.start()
@@ -97,8 +102,17 @@ class Polygon(discord.Client):
     async def on_disconnect(self):
         VOICE_ROOMS.reset_observations()
     async def on_voice_state_update(self,member,before,after):
+        AUDIT.voice_change(member,before,after)
         await VOICE.joined(member,before,after)
+    async def on_message(self,message):AUDIT.message(message)
+    async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
+    async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
+    async def on_member_remove(self,member):
+        if AUDIT_MEMBERS:AUDIT.member_event(member,'member_leave')
+    async def on_member_update(self,before,after):
+        if AUDIT_MEMBERS:AUDIT.roles_changed(before,after)
     async def on_member_join(self, member):
+        if AUDIT_MEMBERS:AUDIT.member_event(member,'member_join')
         if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed:return
         try:
             ch=member.guild.get_channel(CHANNELS['general'])
@@ -671,10 +685,20 @@ async def notification_worker():
     g=bot.get_guild(GUILD_ID)
     if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('notifications',lambda:NOTIFICATIONS.collect(g))
 
+AUDIT_STORE=AuditStream(MODERATION,CASES)
+AUDIT_STORE.recover()
+AUDIT=AuditService(bot,GUILD_OBJ,STATE,ROLES,CHANNELS,AUDIT_STORE,MOD_GUARD)
+AUDIT.register(embed,respond,check_guild)
+
+@tasks.loop(seconds=30)
+async def audit_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('audit',lambda:AUDIT.collect(g,embed))
+
 HEALTH=WorkerHealth()
-WORKERS={'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
+WORKERS={'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
 for name,interval,enabled in (
-    ('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
+    ('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
     ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)

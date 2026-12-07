@@ -1,0 +1,90 @@
+"""Minimal metadata audit outbox; shared moderation DB, no content or webhook tokens."""
+import time
+from collections import OrderedDict,deque
+
+STREAMS={
+ 'warnings':('「⚠️」warnings','Varování'),
+ 'reports':('「🛡️」reports','Bezpečnostní signály'),
+ 'messages':('「📝」messages','Úpravy a odstranění zpráv'),
+ 'voice':('「🔊」voice','Změny hlasových místností'),
+ 'entrance':('「🚪」entrance','Vstupy a odchody'),
+ 'modlogs':('「📋」modlogs','Moderátorská rozhodnutí'),
+ 'roles':('「🔴」roles','Změny rolí členů'),
+ 'tickets':('「🎫」tickets','Životní cyklus případů'),
+}
+MAX_PENDING=3000
+class AuditStream:
+    def __init__(self,moderation,desk,clock=time.time):
+        self.db=moderation.db;self.desk=desk.db;self.clock=clock
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS audit_outbox(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, stream TEXT NOT NULL, event TEXT NOT NULL,
+          subject TEXT, object_id TEXT, actor TEXT, created INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'pending', finished INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS audit_cursor(source TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS audit_metrics(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS audit_pending ON audit_outbox(state,id);
+        """)
+        self.db.commit()
+    def now(self):return int(self.clock())
+    def start(self):
+        # Only new source events after explicit enablement, never replay historical records.
+        with self.db:
+            for name,db,table,key in [('mod',self.db,'moderation_events','id'),('desk',self.desk,'desk_events','seq')]:
+                n=db.execute(f'SELECT COALESCE(MAX({key}),0) FROM {table}').fetchone()[0]
+                self.db.execute('INSERT OR IGNORE INTO audit_cursor VALUES(?,?)',(name,n))
+    def ready(self):
+        return self.db.execute('SELECT COUNT(*) FROM audit_cursor').fetchone()[0]==2
+    def _record(self,stream,event,subject=None,object_id=None,actor=None,created=None):
+        if stream not in STREAMS:raise ValueError('Unknown audit stream')
+        if self.db.execute("SELECT COUNT(*) FROM audit_outbox WHERE state='pending'").fetchone()[0]>=MAX_PENDING:
+            self.db.execute("INSERT INTO audit_metrics VALUES('dropped',1) ON CONFLICT(key) DO UPDATE SET value=value+1")
+            return False
+        self.db.execute('INSERT INTO audit_outbox(stream,event,subject,object_id,actor,created) VALUES(?,?,?,?,?,?)',
+            (stream,event,str(subject) if subject is not None else None,str(object_id) if object_id is not None else None,str(actor) if actor is not None else None,self.now() if created is None else created))
+        return True
+    def record(self,*args,**kwargs):
+        if not self.ready():return False
+        with self.db:return self._record(*args,**kwargs)
+    def project(self):
+        if not self.ready():return
+        for source,db,sql in [
+            ('mod',self.db,'SELECT e.id seq,e.case_id object_id,e.actor,e.event action,e.created,s.target subject FROM moderation_events e JOIN sanctions s ON s.id=e.case_id WHERE e.id>? ORDER BY e.id LIMIT 100'),
+            ('desk',self.desk,'SELECT seq,id object_id,actor,action,created,NULL subject FROM desk_events WHERE seq>? ORDER BY seq LIMIT 100')]:
+            cursor=self.db.execute('SELECT seq FROM audit_cursor WHERE source=?',(source,)).fetchone()[0]
+            rows=db.execute(sql,(cursor,)).fetchall()
+            with self.db:
+                for r in rows:
+                    stream='tickets' if source=='desk' else 'warnings' if r['action']=='warning_recorded' else 'modlogs'
+                    self._record(stream,r['action'],r['subject'],r['object_id'],r['actor'],r['created'])
+                    self.db.execute('UPDATE audit_cursor SET seq=? WHERE source=?',(r['seq'],source))
+    def recover(self):
+        with self.db:self.db.execute("UPDATE audit_outbox SET state='uncertain',finished=? WHERE state='sending'",(self.now(),))
+    def due(self,limit=20):
+        with self.db:self.db.execute("UPDATE audit_outbox SET state='expired',finished=? WHERE state='pending' AND created<?",(self.now(),self.now()-86400))
+        return [dict(r) for r in self.db.execute("SELECT * FROM audit_outbox WHERE state='pending' ORDER BY id LIMIT ?",(limit,))]
+    def claim(self,r):
+        with self.db:return self.db.execute("UPDATE audit_outbox SET state='sending' WHERE id=? AND state='pending'",(r['id'],)).rowcount==1
+    def finish(self,r,state):
+        if state not in ('sent','uncertain'):raise ValueError('Unknown outcome')
+        with self.db:self.db.execute("UPDATE audit_outbox SET state=?,finished=? WHERE id=? AND state='sending'",(state,self.now(),r['id']))
+    def counts(self):
+        result={r['state']:r['n'] for r in self.db.execute('SELECT state,COUNT(*) n FROM audit_outbox GROUP BY state')}
+        row=self.db.execute("SELECT value FROM audit_metrics WHERE key='dropped'").fetchone()
+        result['dropped']=row[0] if row else 0
+        return result
+
+class FloodGuard:
+    """Bounded in-memory rate signal, never a punishment; no message text."""
+    def __init__(self,clock=time.monotonic,threshold=8,window=8,cooldown=60,capacity=5000):
+        self.clock=clock;self.threshold=threshold;self.window=window;self.cooldown=cooldown;self.capacity=capacity;self.members=OrderedDict()
+    def observe(self,uid):
+        now=self.clock()
+        q,last=self.members.pop(uid,(deque(maxlen=self.threshold),None))
+        while q and now-q[0]>self.window:q.popleft()
+        q.append(now)
+        hit=len(q)>=self.threshold and (last is None or now-last>=self.cooldown)
+        self.members[uid]=(q,now if hit else last)
+        if len(self.members)>self.capacity:self.members.popitem(last=False)
+        return hit
