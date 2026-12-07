@@ -24,7 +24,7 @@ class AuditService:
         self.bot,self.guild,self.state,self.roles,self.channels,self.store=bot,guild,state,roles,channels,store
         self.guard_enabled=guard;self.guard=FloodGuard();self.lock=asyncio.Lock()
         self.public={channels[k] for k in PUBLIC if k in channels}
-        self.voice={channels[k] for k in ('voice-lobby','voice-after','lobby','after') if k in channels}
+        self.voice={channels[k] for k in ('lobby','after','talks','workroom') if k in channels}
     def active(self):return self.store.ready() and bool(self.state.get('audit_category'))
     def wanted(self,g):
         staff=[g.get_role(self.roles[k]) for k in ('Administrator','Moderator')]
@@ -43,7 +43,7 @@ class AuditService:
         hooks=await ch.webhooks()
         wid=self.state.get('audit_hook_'+stream)
         w=next((x for x in hooks if x.id==wid),None)
-        if not w or w.type!=discord.WebhookType.incoming or w.channel_id!=ch.id or w.guild_id!=g.id or not w.user or w.user.id!=self.bot.user.id or not w.token:
+        if len(hooks)!=1 or not w or w.type!=discord.WebhookType.incoming or w.channel_id!=ch.id or w.guild_id!=g.id or not w.user or w.user.id!=self.bot.user.id or not w.token:
             raise ValueError('Spravovaný webhook nelze ověřit.')
         return ch,w
     async def provision(self,g):
@@ -84,7 +84,11 @@ class AuditService:
         if not self.active() or not self.bot.installed or p.guild_id!=self.guild.id or p.channel_id not in self.public:return
         ch=self.bot.get_channel(p.channel_id)
         if not self.visible_public(ch):return
-        self.store.record('messages',event,object_id=p.message_id,actor=None)
+        self.store.record('messages',event,subject=p.channel_id,object_id=p.message_id,actor=None)
+    def bulk_message(self,p):
+        if not self.active() or not self.bot.installed or p.guild_id!=self.guild.id or p.channel_id not in self.public:return
+        if self.visible_public(self.bot.get_channel(p.channel_id)):
+            self.store.record('messages','bulk_delete',subject=p.channel_id,object_id=len(p.message_ids))
     def voice_change(self,m,before,after):
         if not self.active() or not self.bot.installed or m.guild.id!=self.guild.id or m.bot or before.channel==after.channel:return
         # Public preconfigured rooms only. No private, temporary or internal room tracking.
@@ -103,16 +107,17 @@ class AuditService:
             self.store.project()
             rows=self.store.due();blocked=set()
             for r in rows:
-                if not self.bot.is_ready() or g.unavailable:break
+                if not self.active() or not self.bot.is_ready() or g.unavailable:break
                 key=r['stream']
                 if key in blocked:continue
                 try:ch,w=await self.objects(g,key)
                 except (ValueError,TypeError,discord.HTTPException):
                     blocked.add(key);continue
+                if not self.active() or not self.bot.is_ready() or g.unavailable:break
                 if not self.store.claim(r):continue
                 e=embed('Polygon | '+STREAMS[key][1],'Auditní událost · '+r['event'],0xE6C57C,'AUDIT / '+key.upper())
                 e.add_field(name='Záznam',value=f"#{r['id']} · <t:{r['created']}:F>",inline=False)
-                for k,label in [('subject','Dotčené ID'),('object_id','Objekt / případ'),('actor','Známý původce')]:
+                for k,label in [('subject','Člen / zdrojový kanál'),('object_id','Objekt / případ / počet'),('actor','Známý původce')]:
                     if r[k] is not None:e.add_field(name=label,value=r[k])
                 if r['actor'] is None:e.add_field(name='Původce',value='Neověřen; z gateway události nelze určit odpovědnou osobu.',inline=False)
                 try:await w.send(embed=e,wait=True,allowed_mentions=NONE)
@@ -143,4 +148,14 @@ class AuditService:
                 LOG.warning('Audit setup paused: %s',type(exc).__name__)
                 return await respond(i,'Aktivace nedokončena. Existující ID jsou zachována; ověř práva, kolize a soukromí. Nic nemažeme.')
             await respond(i,'Auditní kategorie a webhooky ověřeny. Nové události budou evidovány; staré případy se zpětně neexportují.')
+        @group.command(name='audit-pauza',description='Vlastník: zastavit sběr a doručování auditních logů')
+        async def pause(i:discord.Interaction,potvrdit:bool=False):
+            if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
+            if not potvrdit:return await respond(i,'Pozastaví nové logy, zahodí čekající doručení a ponechá existující kanály i záznamy. Potvrď potvrdit:true.')
+            await i.response.defer(ephemeral=True,thinking=True)
+            try:m=await i.guild.fetch_member(i.user.id)
+            except discord.HTTPException:return await respond(i,'Oprávnění nelze ověřit.')
+            if m.id!=i.guild.owner_id or m.bot or m.pending or m.is_timed_out():return await respond(i,'Oprávnění již není dostupné.')
+            async with self.lock:self.store.pause()
+            await respond(i,'Audit pozastaven. Existující logy nebyly smazány.')
         return group

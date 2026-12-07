@@ -33,9 +33,18 @@ class AuditStream:
         with self.db:
             for name,db,table,key in [('mod',self.db,'moderation_events','id'),('desk',self.desk,'desk_events','seq')]:
                 n=db.execute(f'SELECT COALESCE(MAX({key}),0) FROM {table}').fetchone()[0]
-                self.db.execute('INSERT OR IGNORE INTO audit_cursor VALUES(?,?)',(name,n))
+                if self.paused():self.db.execute('INSERT INTO audit_cursor VALUES(?,?) ON CONFLICT(source) DO UPDATE SET seq=excluded.seq',(name,n))
+                else:self.db.execute('INSERT OR IGNORE INTO audit_cursor VALUES(?,?)',(name,n))
+            self.db.execute("INSERT INTO audit_metrics VALUES('paused',0) ON CONFLICT(key) DO UPDATE SET value=0")
     def ready(self):
-        return self.db.execute('SELECT COUNT(*) FROM audit_cursor').fetchone()[0]==2
+        return self.db.execute('SELECT COUNT(*) FROM audit_cursor').fetchone()[0]==2 and not self.paused()
+    def paused(self):
+        r=self.db.execute("SELECT value FROM audit_metrics WHERE key='paused'").fetchone()
+        return bool(r and r[0])
+    def pause(self):
+        with self.db:
+            self.db.execute("INSERT INTO audit_metrics VALUES('paused',1) ON CONFLICT(key) DO UPDATE SET value=1")
+            self.db.execute("UPDATE audit_outbox SET state='expired',finished=? WHERE state='pending'",(self.now(),))
     def _record(self,stream,event,subject=None,object_id=None,actor=None,created=None):
         if stream not in STREAMS:raise ValueError('Unknown audit stream')
         if self.db.execute("SELECT COUNT(*) FROM audit_outbox WHERE state='pending'").fetchone()[0]>=MAX_PENDING:
@@ -63,7 +72,7 @@ class AuditStream:
         with self.db:self.db.execute("UPDATE audit_outbox SET state='uncertain',finished=? WHERE state='sending'",(self.now(),))
     def due(self,limit=20):
         with self.db:self.db.execute("UPDATE audit_outbox SET state='expired',finished=? WHERE state='pending' AND created<?",(self.now(),self.now()-86400))
-        return [dict(r) for r in self.db.execute("SELECT * FROM audit_outbox WHERE state='pending' ORDER BY id LIMIT ?",(limit,))]
+        return [dict(r) for r in self.db.execute("SELECT * FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY stream ORDER BY id) stream_rank FROM audit_outbox WHERE state='pending') ORDER BY stream_rank,id LIMIT ?",(limit,))]
     def claim(self,r):
         with self.db:return self.db.execute("UPDATE audit_outbox SET state='sending' WHERE id=? AND state='pending'",(r['id'],)).rowcount==1
     def finish(self,r,state):

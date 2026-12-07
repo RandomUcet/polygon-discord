@@ -41,7 +41,7 @@ def save(path,obj):
     write_json(path,obj); os.chmod(path,0o600)
 def image_data(path): return 'data:image/png;base64,'+base64.b64encode(path.read_bytes()).decode()
 
-def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False):
+def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False,native_automod=False):
     rows,everyone=load_manifest(2); rs,cs=check_config(rows); base='/guilds/'+gid
     guild=call('GET',base+'?with_counts=true'); me=call('GET','/users/@me'); member=call('GET',base+'/members/'+me['id']); existing_roles=call('GET',base+'/roles'); existing=call('GET',base+'/channels')
     assigned=[r for r in existing_roles if r['id'] in member['roles'] or r['id']==gid]
@@ -64,7 +64,7 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False):
     if set(s['channels'].values())-set(existing_ids): raise RuntimeError('A previously managed channel is missing. Restore or review local state before proceeding.')
     print(f"TARGET: {guild['name']} ({gid}) | {len(rows)} roles | {len(CATEGORIES)} categories | {len(cs)} channels | {len(WEBHOOKS)} webhooks")
     print('Stock channels archived:',len(extras),'; no deletions. Existing custom roles/channels rejected.')
-    print('Community, onboarding, AutoMod, read-only feeds, private ACL, starter posts; no invite published.')
+    print('Community, onboarding, optional native AutoMod, read-only feeds, private ACL, starter posts; no invite published.')
     if not apply: return
     if not yes and input('Type target server ID to install everything: ').strip()!=gid: raise RuntimeError('Confirmation mismatch; no changes.')
     statepath.parent.mkdir(parents=True,exist_ok=True); os.chmod(statepath.parent,0o700)
@@ -128,7 +128,8 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False):
     print('CHANNEL STAGE COMPLETE',flush=True)
     # AutoMod: no sweeping content bans; official presets are used for hateful slurs and sexual content, not ordinary profanity.
     rulespec=[('POLYGON / Mention protection',5,{'mention_total_limit':6,'mention_raid_protection_enabled':True}),('POLYGON / Spam protection',3,{}),('POLYGON / Safety filter',4,{'presets':[2,3],'allow_list':[]})]
-    existing_auto=call('GET',base+'/auto-moderation/rules')
+    if not native_automod:rulespec=[]
+    existing_auto=call('GET',base+'/auto-moderation/rules') if native_automod else []
     for name,t,meta in rulespec:
         matches=[x for x in existing_auto if x['name']==name]; conflicts=[x for x in existing_auto if x['trigger_type']==t and x['name']!=name]
         if conflicts or len(matches)>1:raise RuntimeError('Conflicting AutoMod rule: '+name)
@@ -155,7 +156,7 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False):
         payload.append({'id':oldq.get('id') or tmpid(),'type':0,'title':title,'options':options,'single_select':False,'required':False,'in_onboarding':pre})
     target_onboard={'enabled':True,'mode':0,'default_channel_ids':[ids[k] for k in DEFAULTS],'prompts':payload}
     call('PUT',base+'/onboarding',target_onboard)
-    print('COMMUNITY / ONBOARDING / AUTOMOD COMPLETE',flush=True)
+    print('COMMUNITY / ONBOARDING / OPTIONAL AUTOMOD COMPLETE',flush=True)
     # Webhooks: store IDs only; never export tokens to state or logs. Bot API retrieves token locally for a post if needed.
     for k,name in WEBHOOKS.items():
         existing_hooks=call('GET','/channels/'+ids[k]+'/webhooks'); found=[h for h in existing_hooks if h['name']==name and h['type']==1]
@@ -195,7 +196,7 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False):
             if x.get('name')!=c['name'] or x.get('type')!=c['type'] or norm_ow(x.get('permission_overwrites',[]))!=norm_ow(target): errors.append('channel/ACL '+c['key'])
             if c['type']!=4 and x.get('parent_id')!=ids[k]:errors.append('parent '+c['key'])
             if c['type']==15 and {t['name'] for t in x.get('available_tags',[])}!=set(c['tags']):errors.append('tags '+c['key'])
-    g=call('GET',base); on=call('GET',base+'/onboarding'); auto=call('GET',base+'/auto-moderation/rules')
+    g=call('GET',base); on=call('GET',base+'/onboarding'); auto=call('GET',base+'/auto-moderation/rules') if native_automod else []
     if 'COMMUNITY' not in g.get('features',[]) or g.get('rules_channel_id')!=ids['rules'] or g.get('explicit_content_filter')!=2 or g.get('verification_level')!=2:errors.append('guild settings')
     if not on.get('enabled') or set(on.get('default_channel_ids',[]))!=set(target_onboard['default_channel_ids']):errors.append('onboarding')
     def norm_prompts(ps):return {p['title']:{o['title']:(sorted(o['role_ids']),sorted(o['channel_ids'])) for o in p['options']} for p in ps}
@@ -205,10 +206,10 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False):
         if not any(h['id']==hid for h in call('GET','/channels/'+ids[k]+'/webhooks')):errors.append('webhook '+k)
     if errors:raise RuntimeError('Verification failed: '+', '.join(errors))
     save(storage/'state'/f'{gid}-verified.json',{'roles':len(rows),'categories':len(CATEGORIES),'channels':len(cs),'webhooks':len(WEBHOOKS),'automod':len(rulespec),'onboarding':True,'starter_messages':len(SEEDS),'forum_posts':len(FORUM_SEEDS),'manual':['Enable Rules Screening in Discord UI','Assign staff/ACL roles deliberately','Remove installer bot or revoke Administrator','Review with non-staff test account before publishing invite']})
-    print('VERIFIED: server structure, ACL, onboarding, AutoMod and webhooks. Finish manual checklist before publishing.',flush=True)
+    print('VERIFIED: server structure, ACL, onboarding, selected AutoMod policy and webhooks. Finish manual checklist before publishing.',flush=True)
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--guild',default=os.getenv('DISCORD_GUILD_ID'));p.add_argument('--invite',metavar='APPLICATION_ID');p.add_argument('--check',action='store_true');p.add_argument('--yes',action='store_true');p.add_argument('--allow-existing-members',action='store_true',help='Allow initial installation on a private setup server with more than two members; custom roles/channels still rejected.');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--guild',default=os.getenv('DISCORD_GUILD_ID'));p.add_argument('--invite',metavar='APPLICATION_ID');p.add_argument('--check',action='store_true');p.add_argument('--yes',action='store_true');p.add_argument('--allow-existing-members',action='store_true',help='Allow initial installation on a private setup server with more than two members; custom roles/channels still rejected.');p.add_argument('--native-automod',action='store_true',help='Explicitly configure native Discord AutoMod rules. Default: preserve existing rules.');a=p.parse_args()
     if a.invite:
         if not re.fullmatch(r'\d{17,22}',a.invite):raise RuntimeError('Invalid application ID')
         print('https://discord.com/oauth2/authorize?client_id='+a.invite+'&scope=bot&permissions=8');return
@@ -216,7 +217,7 @@ def main():
     if not re.fullmatch(r'\d{17,22}',gid):raise RuntimeError('Invalid server ID')
     token=os.getenv('DISCORD_BOT_TOKEN','').strip() or getpass.getpass('Bot token (hidden): ').strip()
     if not token:raise RuntimeError('Missing token')
-    build(lambda m,p,b=None:api(token,m,p,b),gid,not a.check,a.yes,allow_existing_members=a.allow_existing_members)
+    build(lambda m,p,b=None:api(token,m,p,b),gid,not a.check,a.yes,allow_existing_members=a.allow_existing_members,native_automod=a.native_automod)
 if __name__=='__main__':
     try:main()
     except (RuntimeError,OSError,ValueError,KeyError,AssertionError) as e:print('INSTALL FAILED:',e,file=sys.stderr);sys.exit(1)

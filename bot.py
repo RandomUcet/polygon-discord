@@ -66,7 +66,7 @@ def embed(title, description, color=ACCENT, section='COMMUNITY'):
 class Polygon(discord.Client):
     def __init__(self):
         intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True
-        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=False),chunk_guilds_at_startup=False)
+        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel())
@@ -107,6 +107,7 @@ class Polygon(discord.Client):
     async def on_message(self,message):AUDIT.message(message)
     async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
     async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
+    async def on_raw_bulk_message_delete(self,payload):AUDIT.bulk_message(payload)
     async def on_member_remove(self,member):
         if AUDIT_MEMBERS:AUDIT.member_event(member,'member_leave')
     async def on_member_update(self,before,after):
