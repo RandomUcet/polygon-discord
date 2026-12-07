@@ -22,7 +22,7 @@ class RecognitionUITests(unittest.IsolatedAsyncioTestCase):
         self.g=SimpleNamespace(id=G,owner_id=G+10,default_role=discord.Object(id=G),me=discord.Object(id=G+11))
         self.ch=MagicMock(spec=discord.TextChannel);self.ch.guild=self.g
         self.ch.permissions_for.return_value=SimpleNamespace(view_channel=True,read_message_history=True)
-        self.msg=SimpleNamespace(author=SimpleNamespace(id=A,bot=False),webhook_id=None,type=discord.MessageType.default,content='DO NOT COPY THIS')
+        self.msg=SimpleNamespace(author=SimpleNamespace(id=A,bot=False),webhook_id=None,type=discord.MessageType.default,edited_at=None,content='DO NOT COPY THIS')
         self.ch.fetch_message=AsyncMock(return_value=self.msg)
         self.bot=SimpleNamespace(tree=self.tree,installed=True,fetch_channel=AsyncMock(return_value=self.ch))
         self.mod=self.member(R,[111]);self.g.fetch_member=AsyncMock(return_value=self.mod)
@@ -82,3 +82,15 @@ class RecognitionUITests(unittest.IsolatedAsyncioTestCase):
         cid=self.ready();self.s.approve(cid,R)
         await self.cmd('skryt',self.interaction(self.member(B)),cid,True)
         self.assertEqual(self.s.get(cid)['status'],'published')
+
+    async def test_changed_source_requires_review(self):
+        from datetime import datetime,timezone
+        cid=self.ready();self.s.approve(cid,R)
+        self.msg.edited_at=datetime(2026,12,7,10,tzinfo=timezone.utc)
+        i=self.interaction(self.member(B));await self.cmd('prehled',i)
+        self.assertNotIn(self.url(),str(i.followup.send.call_args.kwargs['embed'].to_dict()))
+        j=self.interaction(self.mod);await self.cmd('fronta',j)
+        self.assertIn('nutná nová kontrola',str(j.followup.send.call_args.kwargs['embed'].to_dict()))
+        await self.cmd('schvalit',self.interaction(self.mod),cid,True)
+        k=self.interaction(self.member(B));await self.cmd('prehled',k)
+        self.assertIn(self.url(),str(k.followup.send.call_args.kwargs['embed'].to_dict()))

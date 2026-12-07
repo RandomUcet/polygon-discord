@@ -30,6 +30,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         return m
     async def checked(i,r):
         return await source(i,int(r['channel']),int(r['message']),r['author'])
+    def revision(m):return m.edited_at.isoformat() if m.edited_at else 'original'
     def link(r):return f"https://discord.com/channels/{guild.id}/{r['channel']}/{r['message']}"
     async def list_rows(i,mode,page):
         if not eligible(i) or (mode=='queue' and not staff(i)):return await respond(i,'Přehled není dostupný.')
@@ -38,9 +39,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             'Ocenění za přínos, nikoli za počet zpráv. Zobrazuje se pouze odkaz na originál; žádné kopie textu, příloh nebo obrázků.',0xE6C57C,'COMMUNITY / RECOGNITION')
         for r in store.listing(mode,i.user.id,page):
             if mode=='public' and r['n']<THRESHOLD:continue
-            try:await checked(i,r)
+            try:m=await checked(i,r)
             except (ValueError,discord.HTTPException):continue
-            state={'pending':'Čeká','published':'Zveřejněno','hidden':'Skryto'}[r['status']]
+            changed=r['status']=='published' and r['reviewed_revision']!=revision(m)
+            if mode=='public' and changed:continue
+            state='Změněný originál · nutná nová kontrola' if changed else {'pending':'Čeká','published':'Zveřejněno','hidden':'Skryto'}[r['status']]
             consent={-1:'Odmítnuto',0:'Čeká na autora',1:'Souhlas udělen'}[r['consent']]
             e.add_field(name=f"#{r['id']} · {r['n']} nominací",value=f"[Původní příspěvek]({link(r)})"+(f"\n{state} · {consent}" if mode!='public' else ''),inline=False)
         if not e.fields:e.add_field(name='Žádné dostupné položky',value='Na této straně nejsou dostupné příspěvky. Smazaný nebo omezený zdroj se nezobrazí.')
@@ -76,17 +79,17 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             store.consent(cislo,i.user.id,povolit)
         except (ValueError,discord.HTTPException):return await respond(i,'Volbu nelze ověřit.')
         await respond(i,'Souhlas uložen. Odkaz ještě posoudí tým.' if povolit else 'Souhlas odmítnut nebo odvolán. Odkaz není ve Starboardu.')
-    @group.command(name='fronta',description='Nominace se souhlasem autora k posouzení')
+    @group.command(name='fronta',description='Nominace k posouzení včetně kontroly zveřejněných')
     async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):await list_rows(i,'queue',strana)
     @group.command(name='schvalit',description='Nezávisle schválit odkaz po kontrole původního příspěvku')
     async def approve(i:discord.Interaction,cislo:int,potvrdit:bool=False):
         if not staff(i):return await respond(i,'Nominace není dostupná.')
-        if not potvrdit:return await respond(i,'Nejprve otevři originál přes /oceneni fronta. Ověř přínos, soukromí a pravidla. Pak použij potvrdit:true.')
+        if not potvrdit:return await respond(i,'Nejprve otevři originál přes /oceneni fronta. Zveřejněné změněné příspěvky vyžadují nové schválení. Ověř přínos, soukromí a pravidla. Pak použij potvrdit:true.')
         await ack(i)
         try:
-            r=store.get(cislo);await checked(i,r)
+            r=store.get(cislo);m=await checked(i,r)
             if not await current_staff(i):raise ValueError('Oprávnění již není dostupné.')
-            store.approve(cislo,i.user.id)
+            store.approve(cislo,i.user.id,revision(m))
         except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Zdroj nelze ověřit.')
         await respond(i,'Odkaz byl zveřejněn v /oceneni prehled.')
     @group.command(name='skryt',description='Skrýt nevhodnou nominaci nebo zveřejněný odkaz')

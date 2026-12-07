@@ -23,6 +23,8 @@ class Recognition:
           active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, PRIMARY KEY(highlight,voter)
         );
         """)
+        if 'reviewed_revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(highlights)')}:
+            self.db.execute('ALTER TABLE highlights ADD COLUMN reviewed_revision TEXT')
         self.db.commit()
     def get(self,cid):
         r=self.db.execute('SELECT * FROM highlights WHERE id=?',(cid,)).fetchone()
@@ -63,14 +65,14 @@ class Recognition:
             desired=1 if yes else -1
             if r['consent']==desired:return
             self.db.execute("UPDATE highlights SET consent=?,status='pending',reviewer=NULL WHERE id=?",(desired,cid))
-    def approve(self,cid,reviewer):
+    def approve(self,cid,reviewer,revision='original'):
         with self.db:
             r=self.get(cid)
-            if r['author']==str(reviewer) or r['status']!='pending' or r['consent']!=1 or self.count(cid)<THRESHOLD:
+            if r['author']==str(reviewer) or r['status'] not in ('pending','published') or r['consent']!=1 or self.count(cid)<THRESHOLD:
                 raise ValueError('Chybí souhlas, nezávislé posouzení nebo tři nominace.')
             if self.db.execute('SELECT 1 FROM highlight_votes WHERE highlight=? AND voter=? AND active=1',(cid,str(reviewer))).fetchone():
                 raise ValueError('Vlastní nominaci musí posoudit jiný člen týmu.')
-            self.db.execute("UPDATE highlights SET status='published',reviewer=? WHERE id=?",(str(reviewer),cid))
+            self.db.execute("UPDATE highlights SET status='published',reviewer=?,reviewed_revision=? WHERE id=?",(str(reviewer),revision,cid))
     def hide(self,cid):
         with self.db:
             self.get(cid)
@@ -79,7 +81,7 @@ class Recognition:
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
         if mode=='public':where,params="h.status='published' AND h.consent=1",[]
         elif mode=='mine':where,params='h.author=?',[str(uid)]
-        elif mode=='queue':where,params="h.status='pending' AND h.consent=1",[]
+        elif mode=='queue':where,params="h.status IN ('pending','published') AND h.consent=1",[]
         elif mode=='votes':where,params='EXISTS(SELECT 1 FROM highlight_votes v WHERE v.highlight=h.id AND v.voter=? AND v.active=1)',[str(uid)]
         else:raise ValueError('Neplatný přehled.')
         return [dict(r) for r in self.db.execute('SELECT h.*,(SELECT COUNT(*) FROM highlight_votes v WHERE v.highlight=h.id AND v.active=1) n FROM highlights h WHERE '+where+' ORDER BY h.id DESC LIMIT 10 OFFSET ?',params+[(page-1)*10])]
