@@ -45,11 +45,12 @@ with tempfile.TemporaryDirectory() as tmp:
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
-        assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz'}
+        assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz','digest'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
         assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','uzavrit'}
         assert not any(r['enabled'] for r in bot.GUARD_STORE.rules().values())
         assert not bot.GUARD_LINKS
+        assert not any(p['enabled'] for p in bot.DIGESTS.policies().values())
         assert not bot.RETENTION.policy()['enabled']
         assert not bot.AUDIT.active() and not bot.MOD_GUARD
         assert not bot.NOTIFICATIONS.enabled

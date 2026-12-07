@@ -24,6 +24,8 @@ from voice_ui import DynamicVoice
 from culture import Culture
 from recognition import Recognition
 from intelligence import Intelligence
+from digests import Digests
+from digest_ui import DigestService
 from gateway import Gateway,config as gateway_config
 from gateway_ui import register as register_gateway
 from intelligence_ui import register as register_intelligence
@@ -93,6 +95,7 @@ class Polygon(discord.Client):
             if not stats.is_running():stats.start()
             if not audit_worker.is_running():audit_worker.start()
             if not retention_worker.is_running():retention_worker.start()
+            if not digest_worker.is_running():digest_worker.start()
             if any(e.url for e in GATEWAY.endpoints.values()) and not gateway_worker.is_running():gateway_worker.start()
             if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
             if not voice_worker.is_running():voice_worker.start()
@@ -684,7 +687,12 @@ register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond
 RECOGNITION=Recognition(CULTURE)
 register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_guild)
 
-register_intelligence(bot,GUILD_OBJ,Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS),embed,respond,check_guild)
+INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS)
+register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_guild)
+DIGESTS=Digests(CULTURE)
+DIGESTS.recover()
+DIGEST_SERVICE=DigestService(bot,GUILD_OBJ,DIGESTS,INTELLIGENCE,embed,respond,check_guild)
+DIGEST_SERVICE.register()
 
 GATEWAY=Gateway(gateway_config(os.environ))
 register_gateway(bot,GUILD_OBJ,GATEWAY,embed,respond,check_guild)
@@ -733,10 +741,15 @@ async def retention_worker():
     g=bot.get_guild(GUILD_ID)
     if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('retention',lambda:RETENTION_SERVICE.sweep(g))
 
+@tasks.loop(minutes=5)
+async def digest_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('digest',lambda:DIGEST_SERVICE.collect(g))
+
 HEALTH=WorkerHealth()
-WORKERS={'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
+WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
 for name,interval,enabled in (
-    ('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
+    ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
     ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
