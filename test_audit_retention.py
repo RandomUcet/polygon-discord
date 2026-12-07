@@ -68,6 +68,31 @@ class RetentionTests(unittest.TestCase):
         r=Retention(AuditStream(self.m,self.d,lambda:self.now))
         self.assertEqual(r.db.execute('SELECT id FROM audit_outbox').fetchone()[0],cid)
         self.assertIsNone(r.db.execute('SELECT delivery_message FROM audit_outbox').fetchone()[0])
+    def test_migrate_actual_legacy_outbox(self):
+        # A separate pre-receipt DB with original table and existing sent row.
+        import sqlite3
+        path=Path(self.tmp.name)/'legacy.db'
+        db=sqlite3.connect(path);db.row_factory=sqlite3.Row
+        db.execute("""CREATE TABLE audit_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, stream TEXT NOT NULL,
+           event TEXT NOT NULL,subject TEXT,object_id TEXT,actor TEXT,created INTEGER NOT NULL,
+           state TEXT NOT NULL DEFAULT 'pending',finished INTEGER)""")
+        db.execute("INSERT INTO audit_outbox(stream,event,created,state,finished) VALUES('messages','test',1,'sent',2)")
+        db.commit()
+        try:
+            a=AuditStream(SimpleNamespace(db=db),self.d,lambda:self.now)
+            ret=Retention(a)
+            self.assertEqual(ret.preview(30,90)['untracked'],1)
+            ret.configure(True,30,90);self.assertEqual(ret.eligible(),[])
+        finally:db.close()
+    def test_remove_rechecks_policy_and_protects_pending(self):
+        cid=self.row()
+        row=dict(self.a.db.execute('SELECT * FROM audit_outbox WHERE id=?',(cid,)).fetchone())
+        self.assertFalse(self.r.remove(row))
+        self.r.configure(True,30,90);self.assertFalse(self.r.remove(row))
+        self.a.record('messages','pending');pending=self.a.due()[0]
+        self.now+=100*DAY
+        self.assertFalse(self.r.remove(pending))
+        self.assertTrue(self.r.remove(row))
     def test_receipt_identity_persisted(self):
         cid=self.row()
         row=self.a.db.execute('SELECT * FROM audit_outbox WHERE id=?',(cid,)).fetchone()

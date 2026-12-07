@@ -53,10 +53,15 @@ class Retention:
     def defer(self,r):
         with self.db:self.db.execute('UPDATE audit_outbox SET retention_retry=? WHERE id=?',(self.audit.now()+3600,r['id']))
     def remove(self,r):
-        # Called only for never-delivered expired rows or exact verified webhook receipts.
+        # Recheck persisted policy and eligibility; even an incorrect caller cannot
+        # remove pending, uncertain, held, untracked or not-yet-expired records.
+        p=self.policy()
+        if not p['enabled'] or r['state'] not in ('expired','sent'):return False
+        if r['state']=='sent' and not all(r[k] for k in ('delivery_channel','delivery_hook','delivery_message')):return False
+        where,args=self._where(p['routine'],p['security'])
         with self.db:
-            self.db.execute('DELETE FROM audit_outbox WHERE id=? AND state=? AND retention_hold=0 AND delivery_channel IS ? AND delivery_hook IS ? AND delivery_message IS ?',
-                (r['id'],r['state'],r['delivery_channel'],r['delivery_hook'],r['delivery_message']))
+            return self.db.execute("DELETE FROM audit_outbox WHERE id=? AND state=? AND retention_hold=0 AND delivery_channel IS ? AND delivery_hook IS ? AND delivery_message IS ? AND "+where,
+                (r['id'],r['state'],r['delivery_channel'],r['delivery_hook'],r['delivery_message'],*args)).rowcount==1
 
 class RetentionService:
     def __init__(self,bot,guild,audit,store):
