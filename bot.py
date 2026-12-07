@@ -2,7 +2,7 @@ import asyncio, logging, os, sys, math
 from editorial import Editorial
 from knowledge import Knowledge
 from knowledge_ui import register as register_knowledge
-from community_ui import register as register_community
+from community_ui import register as register_community, sync_welcome_panel
 from pathlib import Path
 import discord
 from discord import app_commands
@@ -42,7 +42,9 @@ class Polygon(discord.Client):
                 if not self.installed:
                     g=self.get_guild(GUILD_ID)
                     if not g: raise RuntimeError('Bot není na cílovém serveru')
-                    await setup(g); self.installed=True
+                    await setup(g)
+                    LOG.info('Welcome panel: %s',await sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView))
+                    self.installed=True
             if not stats.is_running():stats.start()
             if not editorial_worker.is_running():
                 ARTICLES.recover();editorial_worker.start()

@@ -1,12 +1,16 @@
 """Personal onboarding and self-role controls. No extra privileged intents."""
 import asyncio
 import logging
+import json
+from pathlib import Path
 import discord
 from discord import app_commands
 from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_change
 
 LOG=logging.getLogger('polygon.community')
 COLOR=0x83B9AA
+WELCOME_IDS=frozenset({'polygon:community:start:v1','polygon:community:roles:v1'})
+WELCOME_FOOTERS=frozenset({'POLYGON / FOUNDATION / WELCOME','POLYGON / START'})
 
 def register(bot,guild,roles,channels,embed,respond,check_guild):
     none=discord.AllowedMentions.none()
@@ -163,3 +167,29 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
         await i.response.send_message(embed=profile(i.user),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
 
     return WelcomeView
+
+
+async def sync_welcome_panel(g,installer,channel_id,view_factory):
+    """Attach controls to the exact installer message, without altering its content."""
+    try:
+        if channel_id is None:return 'not-configured'
+        state=json.loads((Path(installer)/'state'/f'{g.id}-server.json').read_text())
+        mid=state.get('messages',{}).get('welcome')
+        if not mid:return 'not-configured'
+        if str(state.get('channels',{}).get('welcome'))!=str(channel_id):
+            return 'state-mismatch'
+        ch=g.get_channel(channel_id)
+        if not isinstance(ch,discord.TextChannel) or ch.guild.id!=g.id:return 'channel-unavailable'
+        m=await ch.fetch_message(int(mid))
+        if m.author.id!=g.me.id or m.webhook_id is not None or not any(e.footer.text in WELCOME_FOOTERS for e in m.embeds):
+            return 'unmanaged-message'
+        components=[child for row in m.components for child in getattr(row,'children',())]
+        ids={getattr(child,'custom_id',None) for child in components}
+        if (m.components and not components) or ids-WELCOME_IDS or len(ids)!=len(components):
+            return 'custom-components-preserved'
+        if ids==WELCOME_IDS:return 'already-current'
+        await m.edit(view=view_factory(),allowed_mentions=discord.AllowedMentions.none())
+        return 'updated'
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,discord.HTTPException):
+        LOG.warning('Welcome panel could not be reconciled; existing message preserved')
+        return 'unavailable'
