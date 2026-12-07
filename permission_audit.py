@@ -12,6 +12,9 @@ TEXT=('view_channel','send_messages','read_message_history','embed_links','attac
 MANAGE=('view_channel','manage_channels')
 VOICE=('view_channel','connect','manage_channels','move_members','manage_roles')
 CASE=TEXT+('manage_channels','manage_roles')
+AUDIT_TEXT=('view_channel','send_messages','read_message_history','embed_links','manage_webhooks')
+AUDIT_READ=dict(view_channel=True,read_message_history=True,send_messages=False,manage_webhooks=False,create_public_threads=False,create_private_threads=False,send_messages_in_threads=False)
+AUDIT_WRITE=dict(view_channel=True,read_message_history=True,send_messages=True,embed_links=True,manage_webhooks=True)
 @dataclass(frozen=True)
 class Role:
     id:int
@@ -62,7 +65,7 @@ def missing(bits,required):
     for name in required:
         # Treat access and implicit send/connect dependencies conservatively.
         ok=getattr(p,name,False)
-        if name in ('send_messages','read_message_history','embed_links','attach_files','manage_channels','manage_roles','connect','move_members'):ok=ok and p.view_channel
+        if name in ('send_messages','read_message_history','embed_links','attach_files','manage_channels','manage_roles','manage_webhooks','connect','move_members'):ok=ok and p.view_channel
         if name in ('embed_links','attach_files'):ok=ok and p.send_messages
         if name=='move_members':ok=ok and p.connect
         if not ok:result.append(name)
@@ -102,6 +105,19 @@ def private_issues(overwrites,default,bot_id,staff_ids,requester=None,closed=Fal
             if o.deny&block!=block:return ('uzavřený případ nemá zákaz zápisu do vláken',)
     return ()
 
+def audit_private_issues(overwrites,default,bot_id,staff_ids):
+    """Match the exact runtime audit policy, including read-only staff."""
+    def pair(values):
+        a,d=discord.PermissionOverwrite(**values).pair()
+        return a.value,d.value
+    expected={('role',default):pair({'view_channel':False}),('member',bot_id):pair(AUDIT_WRITE)}
+    expected.update({('role',rid):pair(AUDIT_READ) for rid in staff_ids})
+    actual={(o.kind,o.id):(o.allow,o.deny) for o in overwrites}
+    if len(actual)!=len(overwrites) or set(actual)!=set(expected):
+        return ('neočekávané nebo chybějící cíle auditního ACL',)
+    if actual!=expected:return ('auditní ACL neodpovídá soukromé politice pouze pro čtení',)
+    return ()
+
 def channel_plan(mapped,state):
     out=[]
     for k in PUBLISH:out.append((k,mapped.get(k),'text',TEXT))
@@ -112,5 +128,5 @@ def channel_plan(mapped,state):
     if state.get('audit_category'):
         from audit_stream import STREAMS
         out.append(('audit_category',state.get('audit_category'),'category',MANAGE+('manage_roles','manage_webhooks')))
-        for stream in STREAMS:out.append(('audit_'+stream,state.get('audit_'+stream),'text',TEXT+('manage_webhooks',)))
+        for stream in STREAMS:out.append(('audit_'+stream,state.get('audit_'+stream),'text',AUDIT_TEXT))
     return out

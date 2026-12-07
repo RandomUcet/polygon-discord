@@ -21,3 +21,5 @@ Audit-copy retention: explicit owner policy, preview, protected records, exact w
 Automatic digest increment: weekly operations and monthly aggregate snapshot, explicit owner opt-in and DM only, durable at-most-one attempt, no public fallback or historical backfill. See DIGESTS.md. Live delivery and full retention remain open.
 
 Visual/UX increment: shared runtime design tokens and exact historical footer, native mentions from real guild command sync, owner Control Centre separated from team tools, explicit Navigator refresh and offline bounds checks. See DESIGN.md. Official assets and actual desktop/mobile verification still outstanding; no new branding claim.
+
+Permission hardening: audit projection now checks the same exact read-only staff ACL as runtime delivery, parent identity, and bot ownership of the one registered webhook per audit destination. No mutations or token disclosure. Actual delivery and Administrator-free staging remain required.

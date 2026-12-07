@@ -1,8 +1,8 @@
 """Fetch current roles/channels and project bot access with Administrator stripped."""
-import io,json,logging
+import io,json,logging,asyncio
 import discord
 from discord import app_commands
-from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,CASE,VOICE
+from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,CASE,VOICE,audit_private_issues
 from core import STAFF,parse_ticket
 from community_roles import ALLOWED
 
@@ -77,8 +77,35 @@ async def audit(g,bot_id,mapped,channels,state,desk):
                 finding('soukromí',c.id,('neověřená změna životního cyklu',));continue
             finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,staff_ids,data[0],phase=='closed'))
             finding('kanály',c.id,missing(effective(roles,g.id,assigned,bot_id,acls[c.id]),CASE))
+    # Audit destinations are private, read-only for staff and use exactly one
+    # bot-owned webhook. Never disclose webhook tokens or URLs.
+    hook_checks=0
+    if state.get('audit_category'):
+        from audit_stream import STREAMS
+        audit_keys=['audit_category',*('audit_'+k for k in STREAMS)]
+        for key in audit_keys:
+            cid=state.get(key);c=by_id.get(cid)
+            if cid not in acls:continue
+            if len(staff_ids)==len(STAFF) and staff_ids<=roles.keys():
+                finding('audit / soukromí',key,audit_private_issues(acls[cid],g.id,bot_id,staff_ids))
+            if key=='audit_category':continue
+            if not isinstance(c,discord.TextChannel):continue
+            if c.category_id!=state.get('audit_category'):
+                finding('audit / kanály',key,('nesprávná rodičovská kategorie',))
+                continue
+            wid=state.get('audit_hook_'+key.removeprefix('audit_'))
+            if not wid:
+                finding('audit / webhooky',key,('chybí evidované ID webhooku',));continue
+            try:
+                hooks=await asyncio.wait_for(c.webhooks(),timeout=5)
+                hook_checks+=1
+                w=next((x for x in hooks if x.id==wid),None)
+                if len(hooks)!=1 or w is None or w.type!=discord.WebhookType.incoming or w.guild_id!=g.id or w.channel_id!=cid or not w.user or w.user.id!=bot_id or not w.token:
+                    finding('audit / webhooky',key,('identitu a vlastnictví webhooku nelze potvrdit',))
+            except (discord.HTTPException,asyncio.TimeoutError,OSError):
+                finding('audit / webhooky',key,('seznam webhooků nelze ověřit',))
     external=[str(r.id) for r in roles.values() if r.bits&discord.Permissions(administrator=True).value ]
-    return {'administrator':discord.Permissions(current).administrator,'checked_channels':len(plan),'profile_roles_checked':len(ALLOWED),'administrator_role_ids':external,'findings':results}
+    return {'administrator':discord.Permissions(current).administrator,'checked_channels':len(plan),'audit_webhook_lists_checked':hook_checks,'profile_roles_checked':len(ALLOWED),'administrator_role_ids':external,'findings':results}
 
 def register(bot,guild,mapped,channels,state,desk,embed,respond,check_guild):
     group=bot.tree.get_command('system',guild=guild)
@@ -99,13 +126,14 @@ def register(bot,guild,mapped,channels,state,desk,embed,respond,check_guild):
         e=embed('Polygon | Permission Audit','Projekce stávajících rolí a ACL po odebrání bitu Administrator ze všech rolí bota. Nejde o změnu serveru ani garanci funkčnosti.',0xE6C57C,'SYSTEM / PERMISSIONS')
         e.add_field(name='Administrator nyní',value='Ano' if report['administrator'] else 'Ne')
         e.add_field(name='Kontrolované spravované objekty',value=str(report['checked_channels']))
+        e.add_field(name='Ověřené seznamy auditních webhooků',value=str(report['audit_webhook_lists_checked']))
         e.add_field(name='Profilové role',value=str(report['profile_roles_checked']))
         e.add_field(name='Nálezy',value=str(len(report['findings'])))
         e.add_field(name='Role s Administrator',value=str(len(report['administrator_role_ids']))+' (mohou obcházet soukromí; přiřazení členům neověřeno)')
         for x in report['findings'][:8]:
             name=(x['area']+' / '+x['object'])[:256]
             e.add_field(name=name,value=', '.join(x['issues'])[:1000],inline=False)
-        e.add_field(name='Další postup',value='Příloha obsahuje všechny nálezy. I při nule zbývá živé ověření operací, vláken, webhooků a hierarchie cílových členů. Administrator neodebírej pouze na základě tohoto přehledu.',inline=False)
+        e.add_field(name='Další postup',value='Příloha obsahuje všechny nálezy. I při nule zbývá živé ověření operací, vláken, doručování webhooků a hierarchie cílových členů. Administrator neodebírej pouze na základě tohoto přehledu.',inline=False)
         blob=io.BytesIO(json.dumps(report,ensure_ascii=False,indent=2).encode())
         await i.followup.send(embed=e,file=discord.File(blob,filename='polygon-permission-audit.json'),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
     return group
