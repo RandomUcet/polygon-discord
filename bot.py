@@ -1,5 +1,6 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from publication_access import PublicationAccess
 from design import embed, GOLD as ACCENT, command_index
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
@@ -235,8 +236,12 @@ async def open_ticket(i,kind,subject,details):
     if i.user.bot or getattr(i.user,'pending',False):return await respond(i,'Nejdřív dokonči vstup na server.')
     await i.response.defer(ephemeral=True,thinking=True)
     async with bot.lock:
-        g=i.guild;cat=await bot.fetch_channel(STATE.get('cases'))
-        if not isinstance(cat,discord.CategoryChannel):return await respond(i,'Ticket systém není připraven.')
+        g=i.guild
+        try:requester=await g.fetch_member(i.user.id)
+        except discord.HTTPException:return await respond(i,'Členství nelze ověřit.')
+        if requester.bot or requester.pending:return await respond(i,'Nejdřív dokonči vstup na server.')
+        cat=await bot.fetch_channel(STATE.get('cases'))
+        if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Ticket systém není připraven.')
         verify_private(g,cat)
         tickets=[c for c in await g.fetch_channels() if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
         for c in tickets:
@@ -245,14 +250,19 @@ async def open_ticket(i,kind,subject,details):
                     m=CASES.meta(c.id)
                     if m['owner']!=str(i.user.id) or m['kind']!=parse_ticket(c.topic)[1]:return await respond(i,'Evidence případu neodpovídá kanálu. Kontaktuj správce.')
                     try:
-                        if not detect_acl(c.overwrites,ticket_acl(g,i.user,staff_roles(g),False),ticket_acl(g,i.user,staff_roles(g),True)):raise ValueError('ACL')
+                        if not detect_acl(c.overwrites,ticket_acl(g,requester,staff_roles(g),False),ticket_acl(g,requester,staff_roles(g),True)):raise ValueError('ACL')
                     except ValueError:return await respond(i,'Uzavřený případ nemá očekávaná oprávnění. Kontaktuj správce.')
                     continue
                 if CASES.phase(c.id)!='open':return await respond(i,'Předchozí ticket čeká na ověření správce.')
-                verify_private(g,c,i.user.id);return await respond(i,f'Již máš otevřený ticket: {c.mention}')
+                try:
+                    if detect_acl(c.overwrites,ticket_acl(g,requester,staff_roles(g),False),ticket_acl(g,requester,staff_roles(g),True)):raise ValueError('ACL')
+                except ValueError:return await respond(i,'Otevřený případ nemá očekávaná oprávnění. Kontaktuj správce.')
+                return await respond(i,f'Již máš otevřený ticket: {c.mention}')
         if len(tickets)>=40:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
-        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=private_ows(g,i.user),reason='POLYGON private support request')
-        verify_private(g,c,i.user.id)
+        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=private_ows(g,requester),reason='POLYGON private support request')
+        c=await bot.fetch_channel(c.id)
+        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
+        if detect_acl(c.overwrites,ticket_acl(g,requester,staff_roles(g),False),ticket_acl(g,requester,staff_roles(g),True)):raise RuntimeError('Nový ticket není otevřený.')
         CASES.save(c.id,'open');CASES.track(c.id,i.user.id,kind)
         m=await c.send(embeds=[case_embed(c.id,kind),intake_embed(subject,details)],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
         CASES.save(c.id,'open',intro=m.id)
@@ -427,13 +437,8 @@ async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:st
 
 async def publication_target(i,key):
     if not check_guild(i) or not bot.installed or key not in PUBLISH:return None
-    # Refresh the member before confirmation: permission changes invalidate a draft.
-    try:member=await i.guild.fetch_member(i.user.id)
-    except discord.HTTPException:return None
-    if not authorized(member.id,i.guild.owner_id,[r.id for r in member.roles],ROLES,PUBLISH[key][2]):return None
-    c=i.guild.get_channel(CHANNELS[key])
-    if not isinstance(c,discord.TextChannel) or not c.permissions_for(member).send_messages or not c.permissions_for(i.guild.me).send_messages:return None
-    return c
+    try:return await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(i.guild,key,[i.user.id])
+    except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
 
 def article_embed(key,title,text,source):
     label,color,_=PUBLISH[key]
@@ -538,7 +543,7 @@ async def queue(i:discord.Interaction):
 
 # Editorial workflow: all bot publication paths pass independent review.
 def editorial_services(i):
-    if not check_guild(i) or not bot.installed or getattr(i.user,'pending',False):return []
+    if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out():return []
     return [k for k,p in PUBLISH.items() if authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2])]
 
 ARTICLE_STATUS={'pending':'Čeká na posouzení','approved':'Schváleno / naplánováno','rejected':'Vráceno','sending':'Odesílá se','published':'Publikováno','blocked':'Pozastaveno — nutná kontrola','withdrawn':'Staženo'}
@@ -546,12 +551,23 @@ ARTICLE_STATUS={'pending':'Čeká na posouzení','approved':'Schváleno / naplá
 async def article_listing(i,own):
     services=editorial_services(i)
     if not services:return await respond(i,'Redakce je dostupná jen oprávněným týmům.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+    try:snapshot=await access.snapshot(i.guild,[i.user.id])
+    except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return await respond(i,'Aktuální oprávnění nelze ověřit.')
+    verified=[]
+    for key in services:
+        try:await access.target(i.guild,key,[i.user.id],snapshot)
+        except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):continue
+        verified.append(key)
+    if not verified:return await respond(i,'Redakce není dostupná.')
+    services=verified
     rows=ARTICLES.list(services,author=i.user.id if own else None,pending_only=not own)
     e=embed('Redakce | Moje články' if own else 'Redakce | Fronta ke schválení','Pouze soukromý přehled. Detail zobrazíš pomocí `/redakcni-detail`. Nezávislé posouzení: `/redakcni-rozhodnuti`.',ACCENT,'EDITORIAL / QUEUE')
     for r in rows:
         e.add_field(name=f'#{r["id"]} · {r["title"][:100]}',value=f'{EDITORIAL[r["service"]][0]} · {ARTICLE_STATUS[r["status"]]}',inline=False)
     if not rows:e.add_field(name='Žádné položky',value='V této frontě nyní nic není.',inline=False)
-    await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=NO_MENTIONS)
+    await i.followup.send(embed=e,ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 @bot.tree.command(name='redakcni-fronta',description='Zobrazit koncepty čekající na nezávislé schválení',guild=GUILD_OBJ)
 async def review_queue(i:discord.Interaction):await article_listing(i,False)
@@ -614,10 +630,13 @@ async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
     await i.response.defer(ephemeral=True,thinking=True)
     try:
         r=ARTICLES.get(cislo)
-        if await publication_target(i,r['service']) is None:return await respond(i,'Článek není dostupný.')
-        override=i.user.id==i.guild.owner_id or ROLES['Administrator'] in [role.id for role in i.user.roles]
+        access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+        snapshot=await access.snapshot(i.guild,[i.user.id])
+        await access.target(i.guild,r['service'],[i.user.id],snapshot)
+        override=i.user.id==snapshot[0] or ROLES['Administrator'] in snapshot[2][i.user.id]
         ARTICLES.withdraw(cislo,i.user.id,duvod,override)
     except ValueError as exc:return await respond(i,str(exc))
+    except (discord.HTTPException,TypeError,KeyError,AttributeError):return await respond(i,'Aktuální oprávnění nelze ověřit.')
     await respond(i,f'Koncept #{cislo} byl stažen. Bot jej nezveřejní.')
 
 @tasks.loop(seconds=60)
@@ -631,13 +650,8 @@ async def publish_due_articles():
         if not bot.is_ready() or g.unavailable:break
         if not ARTICLES.claim(r['id']):continue
         try:
-            c=await bot.fetch_channel(CHANNELS[r['service']])
-            if not isinstance(c,discord.TextChannel) or c.guild.id!=GUILD_ID or not c.permissions_for(g.me).send_messages:
-                raise ValueError('Cílový kanál nebo práva bota nejsou dostupné.')
-            for uid in (r['author'],r['reviewer']):
-                member=await g.fetch_member(int(uid))
-                if getattr(member,'pending',False) or not authorized(member.id,g.owner_id,[x.id for x in member.roles],ROLES,PUBLISH[r['service']][2]) or not c.permissions_for(member).send_messages:
-                    raise ValueError('Autor nebo recenzent již nemá potřebný přístup.')
+            if r['author']==r['reviewer']:raise ValueError('Chybí nezávislé schválení.')
+            c=await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(g,r['service'],[int(r['author']),int(r['reviewer'])])
             e=article_embed(r['service'],r['title'],r['body'],r['source'])
             e.set_footer(text=f'POLYGON / {EDITORIAL[r["service"]][0]} / článek #{r["id"]}')
             m=await c.send(embed=e,allowed_mentions=NO_MENTIONS)
