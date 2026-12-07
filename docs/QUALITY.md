@@ -32,3 +32,7 @@ One application, one coherent service experience. A module is not complete becau
 5. Owner review of screenshots, scope and rollback evidence; only then stable 3.0.
 
 This document does not mark any existing release gate as satisfied.
+
+## Editorial and ticket authorization increment
+
+Editorial preview, confirmation, detail, withdrawal, queue and scheduled send now use a shared fresh REST snapshot of guild ownership, member role IDs and current channel overwrites. Unknown roles, pending/timed-out actors, wrong target and missing bot send/embed/read permissions fail closed. Independent author/reviewer check at dispatch. No automatic resend. Discord cannot make read and mutation atomic; live role-drift evidence remains necessary. Ticket opening and existing-open ACL checks now use fresh requester and exact open ACL, read back new channel before intake content; case state changes check exact open ACL. Closed ACL detection already correctly distinguished open and closed before this increment. Timeout members retain access to private help intake intentionally; moderation state changes deny timed-out actors. Other shared authorization, retention and staging gates remain.

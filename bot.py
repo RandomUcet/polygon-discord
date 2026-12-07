@@ -351,11 +351,17 @@ async def case_action(i,action):
     if not closable(i) or not is_staff(i):return await respond(i,'Tato akce je pouze pro pověřené moderátory v ticketu.')
     await i.response.defer(ephemeral=True,thinking=True)
     async with bot.lock:
-        c=await bot.fetch_channel(i.channel_id);data=parse_ticket(c.topic)
+        c=await bot.fetch_channel(i.channel_id)
+        if not isinstance(c,discord.TextChannel) or c.guild.id!=GUILD_ID:return await respond(i,'Neplatný ticket.')
+        data=parse_ticket(c.topic)
         if not data or c.category_id!=STATE.get('cases'):return await respond(i,'Neplatný ticket.')
         actor=await i.guild.fetch_member(i.user.id)
-        if actor.pending or not authorized(actor.id,i.guild.owner_id,[r.id for r in actor.roles],ROLES,STAFF) or CASES.phase(c.id)!='open':return await respond(i,'Případ nebo oprávnění již není dostupné.')
-        verify_private(i.guild,c,data[0]);override=actor.id==i.guild.owner_id or ROLES['Administrator'] in [r.id for r in actor.roles]
+        if actor.bot or actor.pending or actor.is_timed_out() or not authorized(actor.id,i.guild.owner_id,[r.id for r in actor.roles],ROLES,STAFF) or CASES.phase(c.id)!='open':return await respond(i,'Případ nebo oprávnění již není dostupné.')
+        requester=actor if actor.id==data[0] else await i.guild.fetch_member(data[0])
+        try:
+            if detect_acl(c.overwrites,ticket_acl(i.guild,requester,staff_roles(i.guild),False),ticket_acl(i.guild,requester,staff_roles(i.guild),True)):raise ValueError('ACL')
+        except ValueError:return await respond(i,'Oprávnění případu vyžadují kontrolu správce.')
+        override=actor.id==i.guild.owner_id or ROLES['Administrator'] in [r.id for r in actor.roles]
         try:
             CASES.track(c.id,*data)
             case=CASES.change(c.id,action,actor.id,override)
