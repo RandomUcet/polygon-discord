@@ -55,7 +55,11 @@ class DynamicVoice:
             return await self.objects(g)
     async def joined(self,member,before,after):
         g=member.guild
-        if g.id!=self.guild.id or member.bot or member.pending or member.is_timed_out() or not self.bot.installed:return
+        if g.id!=self.guild.id or not self.bot.installed:return
+        if after.channel:
+            room=self.store.by_channel(after.channel.id)
+            if room:self.store.observe(room['key'],True)
+        if member.bot or member.pending or member.is_timed_out():return
         entry_id=self.state.get('voice_entry')
         if not entry_id or not after.channel or after.channel.id!=entry_id or (before.channel and before.channel.id==entry_id):return
         async with self.lock:
@@ -74,8 +78,10 @@ class DynamicVoice:
                     c=await g.create_voice_channel(r['name'],category=cat,overwrites=self.base_acl(g),user_limit=8,reason='POLYGON temporary voice room')
                     self.store.attach(r['key'],c.id)
                     c=await self.managed(g,self.store.get(r['key']))
-                if member.id in entry.voice_states:
-                    await member.move_to(c,reason='POLYGON temporary voice room')
+                fresh=await g.fetch_member(member.id)
+                if (fresh.id in entry.voice_states and not fresh.bot and not fresh.pending and not fresh.is_timed_out()
+                        and c.permissions_for(fresh).view_channel and c.permissions_for(fresh).connect):
+                    await fresh.move_to(c,reason='POLYGON temporary voice room')
             except (ValueError,discord.HTTPException,AttributeError):
                 LOG.warning('Dynamic Voice entry could not be completed; pending reservation preserved')
     async def managed(self,g,r):
@@ -87,7 +93,9 @@ class DynamicVoice:
         if c.name!=r['name']:raise ValueError('Název místnosti byl změněn mimo bota. Nutná ruční kontrola.')
         return c
     async def sweep(self,g):
-        if g.id!=self.guild.id or g.unavailable or not self.bot.is_ready():return
+        if g.id!=self.guild.id:return
+        if g.unavailable or not self.bot.is_ready():
+            self.store.reset_observations();return
         async with self.lock:
             try:await self.objects(g)
             except (ValueError,discord.HTTPException):return
@@ -99,7 +107,10 @@ class DynamicVoice:
                 except (ValueError,discord.HTTPException):continue
                 # Voice state cache is populated by the non-privileged voice_states intent.
                 if not self.store.observe(r['key'],bool(c.voice_states)):continue
-                if g.unavailable or not self.bot.is_ready() or c.voice_states:continue
+                if g.unavailable or not self.bot.is_ready():
+                    self.store.reset_observations();return
+                if c.voice_states:
+                    self.store.observe(r['key'],True);continue
                 try:
                     await c.delete(reason='POLYGON empty temporary voice room')
                     self.store.forget(r['key'])
@@ -112,20 +123,22 @@ class DynamicVoice:
             return svc.check_guild(i) and svc.bot.installed and not i.user.bot and not i.user.pending and not i.user.is_timed_out()
         async def ack(i):
             if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
-        async def owner_context(i):
+        async def owner_context(i,allow_remote_unlock=False):
             if not eligible(i):raise ValueError('Služba není dostupná.')
             g=i.guild;member=await g.fetch_member(i.user.id)
             if member.bot or member.pending or member.is_timed_out():raise ValueError('Služba není dostupná.')
             await svc.objects(g)
             r=svc.store.by_owner(member.id)
             c=await svc.managed(g,r)
-            if member.id not in c.voice_states:raise ValueError('Ovládání je dostupné vlastníkovi přímo v jeho hlasové místnosti.')
+            if not c.permissions_for(member).view_channel:raise ValueError('Místnost není dostupná.')
+            if member.id not in c.voice_states and not (allow_remote_unlock and svc.locked(g,c)):
+                raise ValueError('Ovládání je dostupné vlastníkovi přímo v jeho hlasové místnosti.')
             return g,c,r,member
         async def mutate(i,action,value):
             await ack(i)
             async with svc.lock:
                 try:
-                    g,c,r,m=await owner_context(i)
+                    g,c,r,m=await owner_context(i,allow_remote_unlock=action=='lock' and value is False)
                     if action=='name':
                         name=room_name(value)
                         # Record the observed new name only after a successful REST readback.
@@ -167,10 +180,10 @@ class DynamicVoice:
             e=svc.embed('Dynamic Voice | Tvoje místnost','Vstup do kanálu pro vytvoření místnosti. Bot založí vlastní dočasný prostor a přesune tě do něj, pokud má potřebná oprávnění.',0x83B9AA,'COMMUNITY / VOICE')
             entry=svc.state.get('voice_entry')
             e.add_field(name='Vstup',value=f'<#{entry}>' if entry else 'Služba čeká na aktivaci vlastníkem serveru.',inline=False)
-            e.add_field(name='Ovládání',value='**/voice nazev** · **/voice limit** · **/voice predat**. Zámek brání běžným novým připojením; přítomné členy neodpojí. Správci mohou omezení obejít.',inline=False)
+            e.add_field(name='Ovládání',value='**/voice nazev** · **/voice limit** · **/voice predat**. Zámek brání běžným novým připojením; přítomné členy neodpojí. Vlastník může zamčenou místnost odemknout i mimo ni přes tento panel. Správci mohou omezení obejít.',inline=False)
             e.add_field(name='Životnost a soukromí',value='Prázdná místnost se po nejméně dvou minutách smaže. Bot nezaznamenává zvuk ani historii účasti. Uzamčení není skrytí kanálu.',inline=False)
             try:
-                g,c,r,m=await owner_context(i)
+                g,c,r,m=await owner_context(i,allow_remote_unlock=True)
             except (ValueError,discord.HTTPException):
                 await i.followup.send(embed=e,ephemeral=True,allowed_mentions=svc.none);return
             e.add_field(name='Tvoje místnost',value=c.mention+'\n'+('Uzamčena' if svc.locked(g,c) else 'Otevřena')+f' · {len(c.voice_states)} připojených · limit {c.user_limit or "bez limitu"}',inline=False)
