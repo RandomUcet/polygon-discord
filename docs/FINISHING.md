@@ -17,3 +17,5 @@ Audit destination expansion: all 17 requested channels now have actual bounded s
 Anti-Scam increment: optional local configured domain detection, signal-only and no external URL fetch. Empty list by default; live intent and content boundaries need verification. External reputation and automatic link actions are not implemented. This is partial coverage, not a fully validated replacement for native AutoMod.
 
 Audit-copy retention: explicit owner policy, preview, protected records, exact webhook receipt deletion and bounded retry implemented (RETENTION.md). Not yet live-verified; full retention for sanctions, tickets, incidents, backups and legacy untracked Discord messages remains open. No automatic deletion enabled by default.
+
+Automatic digest increment: weekly operations and monthly aggregate snapshot, explicit owner opt-in and DM only, durable at-most-one attempt, no public fallback or historical backfill. See DIGESTS.md. Live delivery and full retention remain open.
