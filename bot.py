@@ -1,6 +1,6 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
-from navigator_ui import register as register_navigator
+from navigator_ui import register as register_navigator, safe_ticket_panel
 from challenges import Challenges
 from challenge_ui import register as register_challenges, sync_challenge_panel
 from observatory import Observatory
@@ -152,7 +152,9 @@ async def setup(g):
     else:
         m=await panel.fetch_message(STATE.get('panel_message'))
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
-        await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
+        if safe_ticket_panel(m,g.me.id):
+            await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
+        else:LOG.warning('Ticket panel contains custom content or components; preserved without changes.')
     LOG.info('Setup verified: statistics, ticket panel, private log and category')
 
 def verify_private(g,ch,requester=None):

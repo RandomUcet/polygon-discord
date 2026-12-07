@@ -106,3 +106,15 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
     bot.tree.add_command(group,guild=guild)
     return open_nav
+
+
+def safe_ticket_panel(message,bot_id):
+    """Only known bot-authored embed/select panels; preserve unknown custom additions."""
+    if message.author.id!=bot_id or message.webhook_id is not None or message.content or message.attachments:return False
+    if len(message.embeds)!=1:return False
+    e=message.embeds[0]
+    if e.title!='Community Desk | Jak ti můžeme pomoci?':return False
+    if not (e.footer.text or '').startswith('POLYGON'):return False
+    if any(not getattr(row,'children',None) for row in message.components):return False
+    children=[child for row in message.components for child in row.children]
+    return len(children)<=1 and all(getattr(c,'custom_id',None)=='polygon:ticket:open:v1' for c in children)
