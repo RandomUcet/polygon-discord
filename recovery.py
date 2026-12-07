@@ -40,13 +40,13 @@ def private_copy(src,dst):
 
 def check_db(p,table):
     regular(p)
-    with sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True) as db:
-        try:
-            if db.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]:raise ValueError('Poškozená databáze: '+p.name)
-            if db.execute('PRAGMA foreign_key_check').fetchone():raise ValueError('Porušené vazby: '+p.name)
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
-                raise ValueError('Chybí očekávaná tabulka: '+p.name)
-        finally:db.close()
+    db=sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True)
+    try:
+        if db.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]:raise ValueError('Poškozená databáze: '+p.name)
+        if db.execute('PRAGMA foreign_key_check').fetchone():raise ValueError('Porušené vazby: '+p.name)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+            raise ValueError('Chybí očekávaná tabulka: '+p.name)
+    finally:db.close()
 
 def validate_state(p,guild):
     state=read_json(p)
