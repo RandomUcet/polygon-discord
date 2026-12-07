@@ -166,3 +166,12 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         await view.children[0].callback(i)
         self.member.add_roles.assert_not_awaited()
         self.assertIn('už je nastavena',i.followup.send.call_args.args[0])
+
+    async def test_unavailable_category_rejected(self):
+        i=self.interaction()
+        await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view']
+        v.children[0]._values=['notifications']
+        await v.children[0].callback(i)
+        i.response.edit_message.assert_not_awaited()
+        self.guild.fetch_roles.assert_not_awaited()

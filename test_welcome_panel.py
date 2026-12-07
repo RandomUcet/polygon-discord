@@ -56,3 +56,8 @@ class WelcomePanelTests(unittest.IsolatedAsyncioTestCase):
         self.state.write_text(json.dumps({'channels':{'welcome':'201'},'messages':{'welcome':'300'}}))
         self.assertEqual(await self.sync(),'state-mismatch')
         self.channel.fetch_message.assert_not_awaited()
+
+    async def test_unrecognized_top_level_component_preserved(self):
+        self.message.components=[SimpleNamespace(children=[SimpleNamespace(custom_id=next(iter(WELCOME_IDS)))]),SimpleNamespace(type=17)]
+        self.assertEqual(await self.sync(),'custom-components-preserved')
+        self.message.edit.assert_not_awaited()

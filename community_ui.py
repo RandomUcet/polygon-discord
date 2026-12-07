@@ -134,7 +134,7 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
             super().__init__(placeholder='Vyber oblast',options=[discord.SelectOption(label=title,value=k,description=f'{sum(n in available for n in names)} dostupných rolí') for k,(title,names) in GROUPS.items() if any(n in available for n in names)])
         async def callback(self,i):
             category=self.values[0]
-            if i.user.id!=self.uid or not eligible(i) or category not in GROUPS:return await respond(i,'Tento výběr není dostupný.')
+            if i.user.id!=self.uid or not eligible(i) or category not in GROUPS or not any(k in available for k in GROUPS[category][1]):return await respond(i,'Tento výběr není dostupný.')
             e=embed(GROUPS[category][0],'Vyber jednu roli. Další změnu provedeš opět přes /role; můžeš mít více odborných i notifikačních rolí současně.',COLOR,'COMMUNITY / ROLES')
             v=discord.ui.View(timeout=180);v.add_item(RoleSelect(self.uid,category,current_ids(i.user)))
             await i.response.edit_message(embed=e,view=v)
@@ -183,6 +183,7 @@ async def sync_welcome_panel(g,installer,channel_id,view_factory):
         m=await ch.fetch_message(int(mid))
         if m.author.id!=g.me.id or m.webhook_id is not None or not any(e.footer.text in WELCOME_FOOTERS for e in m.embeds):
             return 'unmanaged-message'
+        if any(not getattr(row,'children',None) for row in m.components):return 'custom-components-preserved'
         components=[child for row in m.components for child in getattr(row,'children',())]
         ids={getattr(child,'custom_id',None) for child in components}
         if (m.components and not components) or ids-WELCOME_IDS or len(ids)!=len(components):
