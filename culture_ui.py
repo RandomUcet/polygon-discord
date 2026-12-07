@@ -1,4 +1,6 @@
 """Community proposals inside the existing forum access boundary."""
+import json,logging
+from pathlib import Path
 import discord
 from discord import app_commands
 from culture import TOPICS,STATES,TRANSITIONS,VOTES,clean
@@ -143,5 +145,46 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError as exc:return await respond(i,str(exc))
         def operation(j):store.withdraw(cislo,j.user.id);return 'Návrh byl stažen, text a hlasy odstraněny z aktivní evidence.'
         await i.response.send_message('Stažením odstraníš text a hlasy z aktivní evidence. Zůstane minimální záznam o stažení; již sdílené kopie a zálohy nezmizí automaticky.',embed=card(r,True),view=Decision(i.user.id,operation),ephemeral=True,allowed_mentions=none)
+    class IdeasPanel(discord.ui.View):
+        def __init__(self):super().__init__(timeout=None)
+        @discord.ui.button(label='Prohlédnout návrhy',style=discord.ButtonStyle.primary,custom_id='polygon:ideas:browse:v1')
+        async def browse(self,i,button):await listing(i,'public',1)
+        @discord.ui.button(label='Jak přidat nápad',style=discord.ButtonStyle.secondary,custom_id='polygon:ideas:guide:v1')
+        async def guide(self,i,button):
+            if not read(i):return await respond(i,'Nápady nejsou dostupné.')
+            e=embed('Tvůj nápad má prostor','Použij **/napady pridat** a vyber oblast. Ve formuláři popiš problém, řešení a přínos. Po kontrole týmem se návrh otevře hlasování.',0x83B9AA,'COMMUNITY / IDEAS')
+            e.add_field(name='Co dál?',value='Přes **/napady moje** sleduj stav. Přes **/napady detail** hlasuj nebo čti odůvodnění týmu. Hlasování je poradní.',inline=False)
+            e.add_field(name='Citlivá hlášení',value='Neveřejné problémy, bezpečnostní incidenty a osobní záležitosti řeš přes **/ticket**, ne veřejným návrhem.',inline=False)
+            await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
     bot.tree.add_command(group,guild=guild)
-    return group
+    return group,IdeasPanel
+
+
+IDEAS_IDS={'polygon:ideas:browse:v1','polygon:ideas:guide:v1'}
+SEED_TEXT='Popiš problém, koho ovlivňuje a jak by se dal řešit. Citlivá hlášení patří moderátorům.'
+
+async def sync_ideas_panel(bot,g,installer,parent_id,view_factory):
+    """Attach buttons only to the original unarchived installer forum starter."""
+    try:
+        if parent_id is None:return 'not-configured'
+        state=json.loads((Path(installer)/'state'/f'{g.id}-server.json').read_text())
+        tid=state.get('forums',{}).get('suggestions')
+        if not tid:return 'not-configured'
+        if str(state.get('channels',{}).get('suggestions'))!=str(parent_id):return 'state-mismatch'
+        thread=await bot.fetch_channel(int(tid))
+        if not isinstance(thread,discord.Thread) or thread.guild.id!=g.id or thread.parent_id!=parent_id or thread.owner_id!=bot.user.id:
+            return 'unmanaged-thread'
+        if thread.archived or thread.locked:return 'archived-or-locked'
+        m=await thread.fetch_message(thread.id)
+        if m.author.id!=bot.user.id or m.webhook_id is not None or m.content!=SEED_TEXT:
+            return 'unmanaged-message'
+        if any(not getattr(row,'children',None) for row in m.components):return 'custom-components-preserved'
+        children=[child for row in m.components for child in row.children]
+        ids={getattr(child,'custom_id',None) for child in children}
+        if ids-IDEAS_IDS or len(ids)!=len(children):return 'custom-components-preserved'
+        if ids==IDEAS_IDS:return 'already-current'
+        await m.edit(view=view_factory(),allowed_mentions=discord.AllowedMentions.none())
+        return 'updated'
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,discord.HTTPException):
+        logging.getLogger('polygon.culture').warning('Ideas panel unavailable; existing forum preserved')
+        return 'unavailable'
