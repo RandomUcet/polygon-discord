@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock,MagicMock
 import discord
 from discord import app_commands
-from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan
+from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,audit_private_issues,AUDIT_READ,AUDIT_WRITE
 from permission_audit_ui import audit,acl,register
 from community_roles import ALLOWED
 
@@ -69,6 +69,22 @@ class ProjectionTests(unittest.TestCase):
     def test_closed_thread_write_detected(self):
         ow=self.private(True);ow[-1]=Overwrite('member',101,bits(view_channel=True,read_message_history=True),bits(send_messages=True))
         self.assertIn('uzavřený případ nemá zákaz zápisu do vláken',private_issues(ow,1,100,{2},101,True))
+    def audit_acl(self):
+        def ow(kind,id,**flags):
+            a,d=discord.PermissionOverwrite(**flags).pair()
+            return Overwrite(kind,id,a.value,d.value)
+        return [ow('role',1,view_channel=False),ow('member',100,**AUDIT_WRITE),ow('role',2,**AUDIT_READ)]
+    def test_audit_exact_private_policy(self):
+        self.assertEqual(audit_private_issues(self.audit_acl(),1,100,{2}),())
+    def test_audit_staff_write_drift(self):
+        ow=self.audit_acl();r=ow[-1]
+        ow[-1]=Overwrite(r.kind,r.id,r.allow|bits(send_messages=True),r.deny&~bits(send_messages=True))
+        self.assertTrue(audit_private_issues(ow,1,100,{2}))
+    def test_audit_extra_member_denied(self):
+        ow=self.audit_acl()+[Overwrite('member',101,bits(view_channel=True),0)]
+        self.assertTrue(audit_private_issues(ow,1,100,{2}))
+    def test_audit_webhook_requires_view(self):
+        self.assertEqual(missing(bits(manage_webhooks=True),('manage_webhooks',)),('manage_webhooks',))
     def test_channel_plan_opt_in(self):
         self.assertNotIn('voice_entry',[x[0] for x in channel_plan({}, {})])
         self.assertIn('voice_entry',[x[0] for x in channel_plan({}, {'voice_category':5})])
@@ -133,3 +149,45 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         from permission_audit import CASE
         self.assertIn('manage_roles',CASE)
         self.assertIn('manage_roles',missing(bits(view_channel=True,send_messages=True),CASE))
+
+    def audit_fixture(self):
+        from audit_stream import STREAMS
+        self.state.update(audit_category=300,audit_reports=301,audit_hook_reports=302)
+        cat=MagicMock(spec=discord.CategoryChannel);cat.id=300
+        ch=MagicMock(spec=discord.TextChannel);ch.id=301;ch.category_id=300
+        for c in (cat,ch):
+            c.overwrites={
+                discord.Object(id=1,type=discord.Role):discord.PermissionOverwrite(view_channel=False),
+                discord.Object(id=100,type=discord.Member):discord.PermissionOverwrite(**AUDIT_WRITE),
+                discord.Object(id=2,type=discord.Role):discord.PermissionOverwrite(**AUDIT_READ),
+                discord.Object(id=3,type=discord.Role):discord.PermissionOverwrite(**AUDIT_READ)}
+        self.g.fetch_roles.return_value.append(SimpleNamespace(id=3,position=1,permissions=discord.Permissions.none(),managed=False))
+        self.g.fetch_channels.return_value=[cat,ch]
+        ch.webhooks=AsyncMock(return_value=[SimpleNamespace(id=302,type=discord.WebhookType.incoming,guild_id=1,channel_id=301,user=SimpleNamespace(id=100),token='SECRET_TEST_TOKEN')])
+        return cat,ch,{'Administrator':2,'Moderator':3}
+    async def test_audit_webhook_ownership_verified_no_secret(self):
+        cat,ch,mapped=self.audit_fixture()
+        r=await audit(self.g,100,mapped,{},self.state,self.desk)
+        self.assertEqual(r['audit_webhook_lists_checked'],1)
+        self.assertFalse(any(x['area'].startswith('audit /') for x in r['findings']))
+        self.assertNotIn('SECRET_TEST_TOKEN',str(r))
+    async def test_audit_webhook_foreign_owner_detected(self):
+        cat,ch,mapped=self.audit_fixture()
+        ch.webhooks.return_value[0].user.id=101
+        r=await audit(self.g,100,mapped,{},self.state,self.desk)
+        self.assertTrue(any(x['area']=='audit / webhooky' for x in r['findings']))
+    async def test_audit_public_acl_detected(self):
+        cat,ch,mapped=self.audit_fixture()
+        ch.overwrites[discord.Object(id=1,type=discord.Role)]=discord.PermissionOverwrite(view_channel=True)
+        r=await audit(self.g,100,mapped,{},self.state,self.desk)
+        self.assertTrue(any(x['area']=='audit / soukromí' and x['object']=='audit_reports' for x in r['findings']))
+    async def test_audit_moved_channel_not_queried(self):
+        cat,ch,mapped=self.audit_fixture();ch.category_id=999
+        r=await audit(self.g,100,mapped,{},self.state,self.desk)
+        ch.webhooks.assert_not_awaited()
+        self.assertTrue(any(x['area']=='audit / kanály' for x in r['findings']))
+    async def test_audit_extra_webhook_detected(self):
+        cat,ch,mapped=self.audit_fixture()
+        ch.webhooks.return_value.append(SimpleNamespace(id=999))
+        r=await audit(self.g,100,mapped,{},self.state,self.desk)
+        self.assertTrue(any(x['area']=='audit / webhooky' for x in r['findings']))
