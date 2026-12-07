@@ -11,6 +11,9 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def eligible(i):
         return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending and not i.user.is_timed_out()
     def staff(i):return eligible(i) and (i.user.id==i.guild.owner_id or bool(team & {r.id for r in i.user.roles}))
+    async def current_staff(i):
+        member=await i.guild.fetch_member(i.user.id)
+        return not member.bot and not member.pending and not member.is_timed_out() and (member.id==i.guild.owner_id or bool(team & {r.id for r in member.roles}))
     async def ack(i):
         if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
     async def source(i,cid,mid,author=None):
@@ -21,7 +24,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             p=c.permissions_for(who)
             if not p.view_channel or not p.read_message_history:raise ValueError('Zdroj není veřejně přístupný.')
         m=await c.fetch_message(mid)
-        if m.author.bot or m.webhook_id is not None or not m.type==discord.MessageType.default and not m.type==discord.MessageType.reply:
+        if m.author.bot or m.webhook_id is not None or m.type not in (discord.MessageType.default,discord.MessageType.reply):
             raise ValueError('Nominovat lze běžný příspěvek člena, nikoli zprávu bota.')
         if author is not None and m.author.id!=int(author):raise ValueError('Zdroj již neodpovídá evidenci.')
         return m
@@ -64,7 +67,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         store.unvote(cislo,i.user.id);await respond(i,'Případná vlastní nominace byla odebrána.')
     @group.command(name='souhlas',description='Autor povolí nebo odmítne zveřejnění odkazu')
     async def consent(i:discord.Interaction,cislo:int,povolit:bool):
-        if not eligible(i):return await respond(i,'Volba není dostupná.')
+        if not check_guild(i) or i.user.bot or (povolit and not eligible(i)):return await respond(i,'Volba není dostupná.')
         await ack(i)
         try:
             r=store.get(cislo)
@@ -82,14 +85,18 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         await ack(i)
         try:
             r=store.get(cislo);await checked(i,r)
+            if not await current_staff(i):raise ValueError('Oprávnění již není dostupné.')
             store.approve(cislo,i.user.id)
         except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Zdroj nelze ověřit.')
         await respond(i,'Odkaz byl zveřejněn v /oceneni prehled.')
     @group.command(name='skryt',description='Skrýt nevhodnou nominaci nebo zveřejněný odkaz')
     async def hide(i:discord.Interaction,cislo:int,potvrdit:bool=False):
         if not staff(i) or not potvrdit:return await respond(i,'Pouze pověřený tým s potvrdit:true.')
-        try:store.hide(cislo)
-        except ValueError:return await respond(i,'Nominace není dostupná.')
+        await ack(i)
+        try:
+            if not await current_staff(i):raise ValueError('Oprávnění již není dostupné.')
+            store.hide(cislo)
+        except (ValueError,discord.HTTPException):return await respond(i,'Nominace není dostupná.')
         await respond(i,'Odkaz skryt. Původní zpráva nebyla změněna.')
     bot.tree.add_command(group,guild=guild)
     return group

@@ -60,7 +60,9 @@ class Recognition:
         with self.db:
             r=self.get(cid)
             if r['author']!=str(author) or r['status']=='hidden':raise ValueError('Tato volba není dostupná.')
-            self.db.execute("UPDATE highlights SET consent=?,status='pending',reviewer=NULL WHERE id=?",(1 if yes else -1,cid))
+            desired=1 if yes else -1
+            if r['consent']==desired:return
+            self.db.execute("UPDATE highlights SET consent=?,status='pending',reviewer=NULL WHERE id=?",(desired,cid))
     def approve(self,cid,reviewer):
         with self.db:
             r=self.get(cid)
