@@ -85,4 +85,12 @@ class Tests(unittest.TestCase):
     f=Server();f.roles[1]['permissions']='0'
     with tempfile.TemporaryDirectory() as d,self.assertRaisesRegex(RuntimeError,'Administrator'):build(f,GID,True,True,Path(d))
     self.assertEqual(f.writes,0)
+ def test_native_automod_explicit_and_preserved(self):
+    f=Server()
+    with tempfile.TemporaryDirectory() as d,contextlib.redirect_stdout(io.StringIO()):
+        root=Path(d);build(f,GID,True,True,root,native_automod=True)
+        self.assertEqual(len(f.auto),3)
+        before=copy.deepcopy(f.auto)
+        build(f,GID,True,True,root)
+        self.assertEqual(f.auto,before)
 if __name__=='__main__':unittest.main()

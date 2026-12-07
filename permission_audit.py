@@ -109,4 +109,8 @@ def channel_plan(mapped,state):
         out.append((k,state.get(k),typ,perms))
     if state.get('voice_category') or state.get('voice_entry'):
         out.extend([('voice_category',state.get('voice_category'),'category',MANAGE+('manage_roles',)),('voice_entry',state.get('voice_entry'),'voice',VOICE)])
+    if state.get('audit_category'):
+        from audit_stream import STREAMS
+        out.append(('audit_category',state.get('audit_category'),'category',MANAGE+('manage_roles','manage_webhooks')))
+        for stream in STREAMS:out.append(('audit_'+stream,state.get('audit_'+stream),'text',TEXT+('manage_webhooks',)))
     return out

@@ -120,7 +120,7 @@ class AuditService:
                 for k,label in [('subject','Člen / zdrojový kanál'),('object_id','Objekt / případ / počet'),('actor','Známý původce')]:
                     if r[k] is not None:e.add_field(name=label,value=r[k])
                 if r['actor'] is None:e.add_field(name='Původce',value='Neověřen; z gateway události nelze určit odpovědnou osobu.',inline=False)
-                try:await w.send(embed=e,wait=True,allowed_mentions=NONE)
+                try:await asyncio.wait_for(w.send(embed=e,wait=True,allowed_mentions=NONE),timeout=20)
                 except asyncio.CancelledError:self.store.finish(r,'uncertain');raise
                 except (discord.HTTPException,ValueError,OSError,asyncio.TimeoutError):
                     self.store.finish(r,'uncertain')
@@ -138,6 +138,7 @@ class AuditService:
         @group.command(name='audit-aktivovat',description='Vlastník: vytvořit soukromé auditní kanály a webhooky')
         async def activate(i:discord.Interaction,potvrdit:bool=False):
             if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
+            if not self.bot.installed:return await respond(i,'Bot ještě není připraven.')
             if not potvrdit:return await respond(i,'Vytvoří osm soukromých kanálů a botem vlastněných webhooků. Nepřepisuje existující kanály. Po potvrzení začne sběr minimálních metadat. Administrator může soukromí obejít. Použij potvrdit:true až po schválení retence.')
             await i.response.defer(ephemeral=True,thinking=True)
             try:
