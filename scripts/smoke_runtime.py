@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (state/f'{guild}.json').write_text(json.dumps(roles))
     (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
     os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
-    for key in ('DISCORD_TOKEN','POLYGON_CYRIS_ORIGIN','POLYGON_INTRANET_ORIGIN','POLYGON_GITHUB_RELEASE','POLYGON_EVENT_DM'):os.environ.pop(key,None)
+    for key in ('DISCORD_TOKEN','POLYGON_CYRIS_ORIGIN','POLYGON_INTRANET_ORIGIN','POLYGON_GITHUB_RELEASE','POLYGON_EVENT_DM','POLYGON_OBSERVATORY'):os.environ.pop(key,None)
     import asyncio
     async def verify():
         import bot
@@ -41,18 +41,20 @@ with tempfile.TemporaryDirectory() as tmp:
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
         assert {c.name for c in challenges.commands}=={'pripravit','schvalit','prehled','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura','automatizace'}
+        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura','automatizace','sluzby'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
         assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
         assert not bot.NOTIFICATIONS.enabled
+        assert set(bot.WORKERS)==set(bot.HEALTH.cycles)
+        assert not bot.HEALTH.cycles['gateway'].enabled
+        await bot.bot.close()
         bot.CHALLENGES.db.close()
         bot.EVENTS.db.close()
         bot.VOICE_ROOMS.db.close()
         bot.CULTURE.db.close()
         bot.CASES.db.close();bot.ARTICLES.db.close();bot.KNOWLEDGE.db.close();bot.MODERATION.db.close()
-        await bot.bot.close()
         print(f'Runtime smoke: {len(commands)} guild commands, persistent views and desk embed')
     asyncio.run(verify())

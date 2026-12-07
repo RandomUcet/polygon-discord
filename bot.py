@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from worker_health import WorkerHealth, stop_workers
+from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
@@ -79,7 +81,7 @@ class Polygon(discord.Client):
                     LOG.info('Challenge panel: %s',await sync_challenge_panel(self,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel))
                     self.installed=True
             if not stats.is_running():stats.start()
-            if not gateway_worker.is_running():gateway_worker.start()
+            if any(e.url for e in GATEWAY.endpoints.values()) and not gateway_worker.is_running():gateway_worker.start()
             if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
             if not voice_worker.is_running():voice_worker.start()
             if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
@@ -89,6 +91,9 @@ class Polygon(discord.Client):
             LOG.exception('Inicializace selhala. Ukončuji; stav zůstává uložen.')
             await self.close();raise
         LOG.info('POLYGON ONLINE / version %s / guild %s',VERSION,GUILD_ID)
+    async def close(self):
+        await stop_workers(WORKERS.values())
+        await super().close()
     async def on_disconnect(self):
         VOICE_ROOMS.reset_observations()
     async def on_voice_state_update(self,member,before,after):
@@ -179,12 +184,16 @@ def verify_private(g,ch,requester=None):
 
 @tasks.loop(minutes=10)
 async def stats():
-    try:
-        g=bot.get_guild(GUILD_ID);fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
-        for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
-            c=g.get_channel(STATE.get(k))
-            if isinstance(c,discord.VoiceChannel) and c.category_id==STATE.get('live') and c.name!=name:await c.edit(name=name,reason='POLYGON statistics')
-    except (discord.HTTPException,AttributeError):LOG.warning('Aktualizace statistik selhala.')
+    if bot.installed and bot.is_ready():await HEALTH.run('stats',update_stats)
+
+async def update_stats():
+    g=bot.get_guild(GUILD_ID)
+    if g is None or g.unavailable:raise RuntimeError('Guild unavailable')
+    fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
+    for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
+        c=g.get_channel(STATE.get(k))
+        if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):raise RuntimeError('Statistics channel unavailable')
+        if c.name!=name:await c.edit(name=name,reason='POLYGON statistics')
 
 async def respond(i,text):
     if i.response.is_done():await i.followup.send(text,ephemeral=True)
@@ -583,10 +592,13 @@ async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
 
 @tasks.loop(seconds=60)
 async def editorial_worker():
-    if not bot.installed:return
+    if bot.installed and bot.is_ready():await HEALTH.run('editorial',publish_due_articles)
+
+async def publish_due_articles():
     g=bot.get_guild(GUILD_ID)
-    if g is None:return
+    if g is None or g.unavailable:raise RuntimeError('Guild unavailable')
     for r in ARTICLES.due():
+        if not bot.is_ready() or g.unavailable:break
         if not ARTICLES.claim(r['id']):continue
         try:
             c=await bot.fetch_channel(CHANNELS[r['service']])
@@ -600,6 +612,9 @@ async def editorial_worker():
             e.set_footer(text=f'POLYGON / {EDITORIAL[r["service"]][0]} / článek #{r["id"]}')
             m=await c.send(embed=e,allowed_mentions=NO_MENTIONS)
             ARTICLES.finish(r['id'],c.id,m.id)
+        except asyncio.CancelledError:
+            ARTICLES.fail(r['id'],'Odeslání přerušeno. Před novým pokusem ověř cílový kanál.')
+            raise
         except Exception as exc:
             LOG.warning('Editorial article %s paused: %s',r['id'],type(exc).__name__)
             ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
@@ -618,7 +633,7 @@ VOICE.register()
 @tasks.loop(seconds=30)
 async def voice_worker():
     g=bot.get_guild(GUILD_ID)
-    if g is not None:await VOICE.sweep(g)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('voice',lambda:VOICE.sweep(g))
 
 EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
 
@@ -627,7 +642,7 @@ OBSERVATORY.register()
 
 @tasks.loop(hours=1)
 async def observatory_worker():
-    if bot.installed:await OBSERVATORY.collect()
+    if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
 
 CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
 
@@ -644,7 +659,7 @@ register_gateway(bot,GUILD_OBJ,GATEWAY,embed,respond,check_guild)
 
 @tasks.loop(minutes=5)
 async def gateway_worker():
-    if bot.installed:await GATEWAY.collect()
+    if bot.installed:await HEALTH.run('gateway',GATEWAY.collect)
 
 NOTICES=Notices(EVENTS)
 NOTICES.recover()
@@ -654,7 +669,15 @@ NOTIFICATIONS.register(embed,respond,check_guild)
 @tasks.loop(seconds=30)
 async def notification_worker():
     g=bot.get_guild(GUILD_ID)
-    if g is not None:await NOTIFICATIONS.collect(g)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('notifications',lambda:NOTIFICATIONS.collect(g))
+
+HEALTH=WorkerHealth()
+WORKERS={'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
+for name,interval,enabled in (
+    ('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
+    ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
+    HEALTH.add(name,interval,enabled)
+register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
