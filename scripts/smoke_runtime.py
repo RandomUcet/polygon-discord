@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     async def verify():
         import bot
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
-        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk','napady','voice','akce'}
+        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk','napady','voice','akce','observatory'}
         assert expected <= commands, expected-commands
         for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel()):
             assert view.is_persistent(), type(view).__name__
@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert bot.bot._connection.member_cache_flags.voice and not bot.bot._connection.member_cache_flags.joined
         events=bot.bot.tree.get_command('akce',guild=bot.GUILD_OBJ)
         assert {c.name for c in events.commands}=={'pripravit','schvalit','prehled','moje','fronta','poradam','detail','ucastnici','ukoncit'}
+        obs=bot.bot.tree.get_command('observatory',guild=bot.GUILD_OBJ)
+        assert {c.name for c in obs.commands}=={'fronta','detail','odlozit','stav'}
         bot.EVENTS.db.close()
         bot.VOICE_ROOMS.db.close()
         bot.CULTURE.db.close()

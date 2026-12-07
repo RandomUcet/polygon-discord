@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from observatory import Observatory
+from observatory_ui import ObservatoryService
 from events import Events
 from events_ui import register as register_events, sync_events_panel
 from voice import VoiceRooms
@@ -64,6 +66,7 @@ class Polygon(discord.Client):
                     self.installed=True
             if not stats.is_running():stats.start()
             if not voice_worker.is_running():voice_worker.start()
+            if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
             if not editorial_worker.is_running():
                 ARTICLES.recover();editorial_worker.start()
         except Exception:
@@ -448,6 +451,7 @@ async def help_command(i:discord.Interaction):
     e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
     e.add_field(name='Nápady komunity',value='**/napady pridat** — navrhni zlepšení\n**/napady prehled** — prohlédni návrhy a rozhodnutí\n**/napady detail** — hlasuj o otevřeném návrhu',inline=False)
+    if is_staff(i):e.add_field(name='Observatory',value='**/observatory fronta** — zdrojové podněty · **/observatory stav** — stav sběru',inline=False)
     e.add_field(name='Akce Polygonu',value='**/akce prehled** — kalendář · **/akce detail** — program a registrace · **/akce moje** — stav tvé registrace',inline=False)
     e.add_field(name='Hlasové místnosti',value='**/voice panel** — průvodce a ovládání dočasné místnosti. Aktivuje vlastník serveru.',inline=False)
     e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)
@@ -619,6 +623,13 @@ async def voice_worker():
     if g is not None:await VOICE.sweep(g)
 
 EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
+
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,Observatory(ARTICLES),embed,respond,check_guild,publication_target,os.environ.get('POLYGON_OBSERVATORY','0')=='1')
+OBSERVATORY.register()
+
+@tasks.loop(hours=1)
+async def observatory_worker():
+    if bot.installed:await OBSERVATORY.collect()
 
 @bot.tree.error
 async def error(i,error):
