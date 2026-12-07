@@ -1,6 +1,7 @@
 """Shared discovery model. Navigation is advisory, never an authorization grant."""
 from dataclasses import dataclass
 from core import PUBLISH
+from design import GOLD,TEAL,BLUE,VIOLET
 
 @dataclass(frozen=True)
 class Section:
@@ -10,12 +11,13 @@ class Section:
     icon:str
 
 SECTIONS={
-    'start':Section('Můj Polygon','První kroky, profil a komunitní prostor.',0xE6C57C,'🧭'),
-    'learn':Section('Znalosti a výzvy','Uč se, sdílej zkušenosti a řeš praktické úlohy.',0x83B9AA,'📚'),
-    'lab':Section('Projekty a laboratoř','Spolupracuj, experimentuj a objevuj infrastrukturu.',0x92B6DA,'🧪'),
-    'community':Section('Komunita a akce','Návrhy, setkávání a dočasné hlasové místnosti.',0xC2AFE8,'🌐'),
-    'support':Section('Pomoc a bezpečnost','Soukromá pomoc, stav žádosti a vlastní moderátorské případy.',0x83B9AA,'🛟'),
-    'team':Section('Týmové služby','Pracovní nástroje dostupné podle tvých rolí.',0xE6C57C,'⚙️'),
+    'start':Section('Můj Polygon','První kroky, profil a komunitní prostor.',GOLD,'🧭'),
+    'learn':Section('Znalosti a výzvy','Uč se, sdílej zkušenosti a řeš praktické úlohy.',TEAL,'📚'),
+    'lab':Section('Projekty a laboratoř','Spolupracuj, experimentuj a objevuj infrastrukturu.',BLUE,'🧪'),
+    'community':Section('Komunita a akce','Návrhy, setkávání a dočasné hlasové místnosti.',VIOLET,'🌐'),
+    'support':Section('Pomoc a bezpečnost','Soukromá pomoc, stav žádosti a vlastní moderátorské případy.',TEAL,'🛟'),
+    'team':Section('Týmové služby','Pracovní nástroje dostupné podle tvých rolí.',GOLD,'⚙️'),
+    'control':Section('Control Centre','Konfigurace, audit a stav provozu pro vlastníka.',BLUE,'🔑'),
 }
 BASE_PERMISSIONS=('manage_channels','view_channel','send_messages','read_message_history','embed_links','attach_files','connect','create_public_threads','create_private_threads','send_messages_in_threads')
 CAPABILITIES={
@@ -32,7 +34,7 @@ def capabilities(user_roles,owner,role_ids,visible,writable,installed,mutations,
     result={'start','support'}
     if visible&{'help','archive','challenges'}:result.add('learn')
     if visible&{'projects','development','journal','labaccess','cyris','cylab'}:result.add('lab')
-    if visible&{'general','suggestions','events','opportunities'} or voice_active:result.add('community')
+    if visible&{'general','suggestions','events','opportunities','show','discussion','development'} or voice_active:result.add('community')
     team=set()
     if installed and mutations:
         if has('Administrator','Moderator'):team.add('moderation')
@@ -45,7 +47,8 @@ def capabilities(user_roles,owner,role_ids,visible,writable,installed,mutations,
         if editorial:team.add('editorial')
         if editorial&{'brief','security'}:team.add('observatory')
         if owner or has('Administrator'):team.add('control')
-    if team:result.add('team')
+    if team-{'control'} or 'control' in team and not owner:result.add('team')
+    if owner and 'control' in team:result.add('control')
     return result,team
 
 def missing_permissions(permissions):

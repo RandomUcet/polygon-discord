@@ -2,6 +2,7 @@
 import discord,math
 from discord import app_commands
 from navigator import SECTIONS,capabilities,missing_permissions
+from design import command_links,validate_embed,footer,GOLD
 
 def register(bot,guild,roles,channels,state,embed,respond,check_guild,observatory):
     none=discord.AllowedMentions.none()
@@ -28,7 +29,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         s=SECTIONS[key]
         e=embed('Polygon | '+s.label,s.description,s.color,'NAVIGATOR')
         def field(name,value,links=''):
-            e.add_field(name=name,value=value+('\n'+links if links else ''),inline=False)
+            e.add_field(name=name,value=command_links(value,getattr(bot,'command_ids',{}))+('\n'+links if links else ''),inline=False)
         if not bot.installed:field('Provozní stav','Bot zatím nedokončil inicializaci. Některé služby nebudou dostupné.')
         if i.user.is_timed_out():field('Omezení účtu','Některé interakce jsou při timeoutu nedostupné.')
         if key=='start':
@@ -64,10 +65,14 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'ideas' in team:field('Komunitní návrhy','**/napady fronta** · **/napady rozhodnout**')
             if 'editorial' in team:field('Redakce','**/redakce** · **/redakcni-fronta** · **/moje-clanky**')
             if 'observatory' in team:field('Observatory','**/observatory fronta** · **/observatory stav**')
-            if i.user.id==i.guild.owner_id:field('Community Intelligence','**/prehledy souhrn** — agregovaný report.\n**/prehledy provoz** — stav front.\n**/prehledy digest** — automatické souhrny do DM.')
-            if 'control' in team:field('Control Centre','**/system kontrola** — globální diagnostika.\n**/system opravneni** — projekce ACL (pouze vlastník serveru).\n**/system infrastruktura** — ověřené provozní informace (vlastník).\n**/system automatizace** — stav doručování (vlastník).\n**/system sluzby** — stav pracovních smyček (vlastník).\n**/system audit** — auditní evidence a aktivace (vlastník).\n**/system retence** — náhled a nastavení uchování auditních kopií (vlastník).')
+            if 'control' in team and i.user.id!=i.guild.owner_id:field('Diagnostika','**/system kontrola** — globální diagnostika dostupná správci.')
+        elif key=='control':
+            field('Provoz','**/system kontrola** · **/system sluzby**\n**/system infrastruktura** · **/system automatizace**')
+            field('Bezpečnost','**/system opravneni** · **/guard pravidla**\n**/guard nastavit** · **/guard reakce** · **/guard odkazy**')
+            field('Audit a soukromí','**/system audit** · **/system audit-aktivovat**\n**/system audit-pauza** · **/system retence**')
+            field('Community Intelligence','**/prehledy souhrn** · **/prehledy provoz**\n**/prehledy digest** — automatické souhrny do DM.')
         field('Orientace','Nabídka vychází z aktuálně dostupného stavu Discordu. Každá akce má vlastní kontrolu oprávnění.')
-        return e,key,sections
+        return validate_embed(e),key,sections
     class Navigation(discord.ui.View):
         def __init__(self,uid,key,sections):
             super().__init__(timeout=300);self.uid=uid
@@ -79,6 +84,13 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 self.stop()
                 await i.response.edit_message(embed=e,view=Navigation(self.uid,current,available),allowed_mentions=none)
             select.callback=chosen;self.add_item(select)
+            refresh=discord.ui.Button(label='Obnovit',emoji='↻',style=discord.ButtonStyle.secondary,row=1)
+            async def reload(i):
+                if i.user.id!=self.uid or not eligible(i):return await respond(i,'Tento rozcestník není dostupný.')
+                e,current,available=render(i,key)
+                self.stop()
+                await i.response.edit_message(embed=e,view=Navigation(self.uid,current,available),allowed_mentions=none)
+            refresh.callback=reload;self.add_item(refresh)
     async def open_nav(i):
         if not eligible(i):return await respond(i,'Rozcestník je dostupný členům Polygonu po dokončení vstupu.')
         e,key,sections=render(i,'start')
@@ -96,7 +108,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         except discord.HTTPException:return await respond(i,'Aktuální členství nelze ověřit.')
         if member.bot or member.pending or member.is_timed_out() or (member.id!=i.guild.owner_id and roles.get('Administrator') not in {r.id for r in member.roles}):
             return await respond(i,'Oprávnění již není dostupné.')
-        e=embed('Polygon | Control Centre','Diagnostika globálních práv, nikoliv kompletní audit oprávnění kanálů a hierarchie rolí.',0xE6C57C,'SYSTEM / PREFLIGHT')
+        e=embed('Polygon | Control Centre','Diagnostika globálních práv, nikoliv kompletní audit oprávnění kanálů a hierarchie rolí.',GOLD,'SYSTEM / PREFLIGHT')
         p=me.guild_permissions
         if p.administrator:e.add_field(name='Administrator',value='Bot má Administrator. Výsledky níže nejsou důkazem provozu s minimálními oprávněními.',inline=False)
         for label,missing in missing_permissions(p).items():
@@ -117,7 +129,7 @@ def safe_ticket_panel(message,bot_id):
     if len(message.embeds)!=1:return False
     e=message.embeds[0]
     if e.title!='Community Desk | Jak ti můžeme pomoci?':return False
-    if e.footer.text!='POLYGON  /  COMMUNITY SERVICES / 01  •  Technologie patří všem.':return False
+    if e.footer.text!=footer('COMMUNITY SERVICES / 01'):return False
     if any(not getattr(row,'children',None) for row in message.components):return False
     children=[child for row in message.components for child in row.children]
     return len(children)<=1 and all(getattr(c,'custom_id',None)=='polygon:ticket:open:v1' for c in children)

@@ -1,5 +1,6 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from design import embed, GOLD as ACCENT, command_index
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
 from audit_sources import Sources
@@ -64,22 +65,17 @@ AUDIT_MEMBERS=os.environ.get('POLYGON_AUDIT_MEMBERS','0')=='1'
 MOD_GUARD=os.environ.get('POLYGON_MOD_GUARD','0')=='1'
 GUARD_LINKS=os.environ.get('POLYGON_GUARD_LINKS','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
-ACCENT=0xE6C57C
 
-def embed(title, description, color=ACCENT, section='COMMUNITY'):
-    e=discord.Embed(title=title,description=description,color=color)
-    e.set_footer(text='POLYGON  /  '+section+'  •  Technologie patří všem.')
-    return e
 
 class Polygon(discord.Client):
     def __init__(self):
         intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True;intents.message_content=GUARD_LINKS
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
-        self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
+        self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={}
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel())
         # Never sync global commands or touch another guild.
-        await self.tree.sync(guild=GUILD_OBJ)
+        self.command_ids=command_index(await self.tree.sync(guild=GUILD_OBJ))
     async def on_ready(self):
         try:
             async with self.lock:

@@ -1,0 +1,7 @@
+# Polygon runtime design system
+
+Development candidate. Five existing runtime accent tokens in design.py: gold (general/operations), teal (learning/help), blue (technology), violet (community), red (moderation/security). These preserve the existing palette, not a claim of approved official artwork. Text carries meaning independently of color. Shared embed factory preserves exact legacy footer and existing persistent component IDs; no automatic replacement of user-customized seed panels.
+
+Navigator has member, team and owner-specific Control Centre sections, visibility-based channel references, explicit refresh, user-bound private views and native clickable command mentions based on actual guild sync results. Unknown/unsynced paths remain readable text, not guessed IDs. Staff without ownership sees only authorized diagnostics; navigation is advisory and commands still authorize separately. No global command sync. No new application, token or guild.
+
+Layout: compact headings, one purpose per field, concise Czech copy, no gratuitous decoration, no fabricated numbers. Discord field/title/description/total limits validated for navigator; other modules still require representative data and live desktop/mobile review. Official avatar/banner files not available in this increment; no invented logo. Existing webhook avatar inheritance remains unchanged. Do not equate offline component validation with actual Discord rendering.
