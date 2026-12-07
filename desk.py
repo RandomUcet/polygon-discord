@@ -1,0 +1,130 @@
+"""Additive case lifecycle metadata; legacy cases table remains unchanged."""
+import time
+from experience import Cases,SERVICES
+
+PRIORITIES={'normal':'Standardní','high':'Zvýšená','urgent':'Naléhavá'}
+PHASES={'open':'Otevřený','closing':'Uzavírání — ověřit','closed':'Uzavřený','reopening':'Znovuotevření — ověřit'}
+ROUTING={'support':'Komunitní podpora','safety':'Bezpečnost a moderace','collab':'Spolupráce','lab':'Laboratorní podpora'}
+
+def reason(value):
+    value=value.strip()
+    if not 3<=len(value)<=500 or any(ord(c)<32 and c not in '\n\t' for c in value):
+        raise ValueError('Uveď důvod o 3–500 znacích bez citlivých údajů.')
+    return value
+
+class Desk(Cases):
+    def __init__(self,path):
+        super().__init__(path)
+        self.db.execute('PRAGMA foreign_keys=ON')
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS desk_cases(
+          id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+          owner TEXT NOT NULL, kind TEXT NOT NULL, phase TEXT NOT NULL DEFAULT 'open',
+          priority TEXT NOT NULL DEFAULT 'normal', created INTEGER NOT NULL,
+          updated INTEGER NOT NULL, closed INTEGER, resolution TEXT,
+          rating INTEGER, pending_actor TEXT, pending_reason TEXT
+        );
+        CREATE TABLE IF NOT EXISTS desk_events(
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          id TEXT NOT NULL REFERENCES desk_cases(id) ON DELETE CASCADE,
+          actor TEXT NOT NULL, action TEXT NOT NULL, note TEXT, created INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS desk_event_case ON desk_events(id,seq);
+        """)
+        self.db.commit()
+    def event(self,cid,actor,action,note=None):
+        self.db.execute('INSERT INTO desk_events(id,actor,action,note,created) VALUES(?,?,?,?,?)',(str(cid),str(actor),action,note,int(time.time())))
+    def meta(self,cid):
+        row=self.db.execute('SELECT * FROM desk_cases WHERE id=?',(str(cid),)).fetchone()
+        return dict(row) if row else None
+    def track(self,cid,owner,kind):
+        if kind not in SERVICES:raise ValueError('Neplatná služba.')
+        if not self.db.execute('SELECT 1 FROM cases WHERE id=?',(str(cid),)).fetchone():
+            raise ValueError('Ticket nemá ověřený původní záznam.')
+        now=int(time.time())
+        with self.db:
+            r=self.meta(cid)
+            if r:
+                if r['owner']!=str(owner) or r['kind']!=kind:raise ValueError('Identita případu neodpovídá evidenci.')
+            else:
+                self.db.execute('INSERT INTO desk_cases(id,owner,kind,created,updated) VALUES(?,?,?,?,?)',(str(cid),str(owner),kind,now,now))
+                self.event(cid,owner,'registered')
+        return self.meta(cid)
+    def phase(self,cid):
+        r=self.meta(cid)
+        return r['phase'] if r else 'open'
+    def require(self,cid,phase='open'):
+        r=self.meta(cid)
+        if not r or r['phase']!=phase:raise ValueError('Případ není v požadovaném stavu.')
+        return r
+    def change(self,cid,action,actor,override=False):
+        if self.phase(cid)!='open':raise ValueError('Uzavřený nebo neověřený případ nelze měnit.')
+        cur=super().change(cid,action,actor,override)
+        if self.meta(cid):
+            with self.db:self.event(cid,actor,'workflow:'+action)
+        return cur
+    def triage(self,cid,actor,priority,note,override=False):
+        note=reason(note)
+        if priority not in PRIORITIES:raise ValueError('Neplatná priorita.')
+        self.require(cid)
+        if self.get(cid)['assignee']!=str(actor) and not override:raise ValueError('Prioritu mění řešitel nebo správce.')
+        with self.db:
+            self.db.execute('UPDATE desk_cases SET priority=?,updated=? WHERE id=?',(priority,int(time.time()),str(cid)))
+            self.event(cid,actor,'priority:'+priority,note)
+    def transfer(self,cid,actor,target,note,override=False):
+        note=reason(note);self.require(cid);cur=self.get(cid)
+        if cur['assignee']!=str(actor) and not override:raise ValueError('Předání provádí řešitel nebo správce.')
+        if not cur['assignee'] or cur['assignee']==str(target):raise ValueError('Vyber jiného řešitele již převzatého případu.')
+        with self.db:
+            self.db.execute("UPDATE cases SET status='active',assignee=? WHERE id=?",(str(target),str(cid)))
+            self.db.execute('UPDATE desk_cases SET updated=? WHERE id=?',(int(time.time()),str(cid)))
+            self.event(cid,actor,'transfer:'+str(target),note)
+    def begin(self,cid,actor,action,note):
+        note=reason(note)
+        before,pending={'close':('open','closing'),'reopen':('closed','reopening')}[action]
+        self.require(cid,before)
+        with self.db:
+            cur=self.db.execute('UPDATE desk_cases SET phase=?,pending_actor=?,pending_reason=?,updated=? WHERE id=? AND phase=?',(pending,str(actor),note,int(time.time()),str(cid),before))
+            if cur.rowcount!=1:raise ValueError('Stav případu se mezitím změnil.')
+            self.event(cid,actor,action+'_requested')
+        return self.meta(cid)
+    def finish(self,cid,observed_closed):
+        r=self.meta(cid)
+        if not r or r['phase'] not in ('closing','reopening'):raise ValueError('Případ nečeká na ověření.')
+        closing=r['phase']=='closing'
+        expected=closing
+        if observed_closed!=expected:raise ValueError('Discord ACL nepotvrdilo očekávaný stav. Nutná kontrola správce.')
+        now=int(time.time())
+        with self.db:
+            if closing:
+                self.db.execute("UPDATE desk_cases SET phase='closed',closed=?,resolution=pending_reason,rating=NULL,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?",(now,now,str(cid)))
+            else:
+                self.db.execute("UPDATE desk_cases SET phase='open',closed=NULL,resolution=NULL,rating=NULL,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?",(now,str(cid)))
+                self.db.execute("UPDATE cases SET status='open',assignee=NULL WHERE id=?",(str(cid),))
+            self.event(cid,r['pending_actor'],'closed' if closing else 'reopened',r['pending_reason'])
+        return self.meta(cid)
+    def reconcile(self,cid,actor,observed_closed):
+        r=self.meta(cid)
+        if not r or r['phase'] not in ('closing','reopening'):raise ValueError('Případ nečeká na ruční ověření.')
+        if observed_closed==(r['phase']=='closing'):
+            result=self.finish(cid,observed_closed)
+        else:
+            with self.db:
+                self.db.execute('UPDATE desk_cases SET phase=?,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?',('closed' if observed_closed else 'open',int(time.time()),str(cid)))
+                self.event(cid,actor,'operation_not_applied')
+            result=self.meta(cid)
+        with self.db:self.event(cid,actor,'manual_acl_verified')
+        return result
+    def rate(self,cid,actor,rating):
+        r=self.require(cid,'closed')
+        if r['owner']!=str(actor) or type(rating) is not int or not 1<=rating<=5:raise ValueError('Hodnocení je dostupné žadateli uzavřeného ticketu (1–5).')
+        if r['rating'] is not None:raise ValueError('Tento případ už byl ohodnocen.')
+        with self.db:
+            self.db.execute('UPDATE desk_cases SET rating=?,updated=? WHERE id=?',(rating,int(time.time()),str(cid)))
+            self.event(cid,actor,'rated')
+    def history(self,cid):
+        return [dict(r) for r in self.db.execute('SELECT * FROM desk_events WHERE id=? ORDER BY seq DESC LIMIT 15',(str(cid),))]
+    def metrics(self):
+        rows=self.db.execute('SELECT phase,COUNT(*) n FROM desk_cases GROUP BY phase').fetchall()
+        ratings=self.db.execute("SELECT COUNT(*) n,AVG(rating) avg FROM desk_cases WHERE phase='closed' AND rating IS NOT NULL").fetchone()
+        return {r['phase']:r['n'] for r in rows},ratings['n'],ratings['avg']
