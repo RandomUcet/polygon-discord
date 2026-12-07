@@ -45,6 +45,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if visible&{'cyris','cylab'}:field('Interní projekty','Viditelné projektové kanály podle tvého přístupu.',link(objects,'cyris','cylab'))
             field('Infrastruktura','Živý monitoring CYLAB a CYRIS zatím není připojen.')
         elif key=='community':
+            if visible&{'show','discussion','development','general'}:field('Starboard','**/oceneni prehled** — oceněné příspěvky.\n**/oceneni nominovat** — nominuj hodnotný příspěvek.\n**/oceneni moje** — souhlas autora.')
             if 'suggestions' in visible:field('Nápady','**/napady prehled** — návrhy a hlasování.\n**/napady pridat** — vlastní podnět.',link(objects,'suggestions'))
             if 'events' in visible:field('Akce zdarma','**/akce prehled** — kalendář.\n**/akce moje** — registrace.',link(objects,'events'))
             if 'opportunities' in visible:field('Příležitosti','Školy, spolupráce a komunitní příležitosti.',link(objects,'opportunities'))

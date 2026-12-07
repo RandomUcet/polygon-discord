@@ -11,6 +11,8 @@ from events_ui import register as register_events, sync_events_panel
 from voice import VoiceRooms
 from voice_ui import DynamicVoice
 from culture import Culture
+from recognition import Recognition
+from recognition_ui import register as register_recognition
 from culture_ui import register as register_culture, sync_ideas_panel
 from desk import Desk, PHASES, PRIORITIES, ROUTING
 from desk_ui import register as register_desk, ticket_acl, detect_acl
@@ -624,6 +626,8 @@ CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,
 NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled)
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
+
+register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,Recognition(CULTURE),embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
