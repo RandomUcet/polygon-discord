@@ -29,6 +29,7 @@ jobs:
           cd "$RUNNER_TEMP/polygon-package/Polygon-3.0-development"
           python scripts/smoke_runtime.py
           python prepare_upgrade.py --help
+          python preflight.py --help
       - name: Store development archive for review only
         if: matrix.python == '3.12'
         uses: actions/upload-artifact@v4
