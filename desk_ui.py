@@ -35,8 +35,26 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     staff_ids={roles[k] for k in ('Administrator','Moderator')}
     def safe(s,limit=900):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
-    def staff(m,g):return m.id==g.owner_id or bool(staff_ids & {r.id for r in m.roles})
-    def admin(m,g):return m.id==g.owner_id or roles['Administrator'] in {r.id for r in m.roles}
+    def eligible_staff(m):
+        return not m.bot and not m.pending and not m.is_timed_out()
+    def raw_roles(m):
+        raw=getattr(m,'_roles',None)
+        if raw is None:raise ValueError('Aktuální role nelze ověřit.')
+        return set(raw)
+    def staff(m,g):
+        return eligible_staff(m) and (m.id==g.owner_id or bool(staff_ids & raw_roles(m)))
+    def admin(m,g):
+        return eligible_staff(m) and (m.id==g.owner_id or roles['Administrator'] in raw_roles(m))
+    async def current_member(g,uid,fresh_roles):
+        m=await g.fetch_member(uid)
+        if m.id!=uid or m.bot or m.pending or not raw_roles(m)<=fresh_roles:
+            raise ValueError('Aktuální členství nelze ověřit.')
+        return m
+    async def role_snapshot(g):
+        ids={r.id for r in await g.fetch_roles()}
+        if g.id not in ids or not staff_ids<=ids:
+            raise ValueError('Chybí očekávané role moderace.')
+        return ids
     def local(i):
         return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
     async def ack(i):
@@ -44,8 +62,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     async def context(i):
         if not local(i):raise ValueError('Případ není dostupný.')
         g=i.guild
-        actor=await g.fetch_member(i.user.id)
-        if actor.bot or actor.pending:raise ValueError('Případ není dostupný.')
+        fresh_roles=await role_snapshot(g)
+        actor=await current_member(g,i.user.id,fresh_roles)
         c=await bot.fetch_channel(i.channel_id)
         if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=state.get('cases'):
             raise ValueError('Použij uvnitř svého ticketu.')
@@ -53,7 +71,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         if not data or not (actor.id==data[0] or staff(actor,g)):
             raise ValueError('Případ není dostupný.')
         if not c.permissions_for(actor).view_channel:raise ValueError('Případ není dostupný.')
-        requester=actor if actor.id==data[0] else await g.fetch_member(data[0])
+        requester=actor if actor.id==data[0] else await current_member(g,data[0],fresh_roles)
         opened=ticket_acl(g,requester,staff_roles(g),False)
         closed=ticket_acl(g,requester,staff_roles(g),True)
         actual_closed=detect_acl(c.overwrites,opened,closed)
@@ -64,7 +82,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     async def change_phase(i,action,note):
         async with bot.lock:
             g,c,actor,requester,m,opened,closed,actual=await context(i)
-            if actor.id!=requester.id and not staff(actor,g):raise ValueError('Případ není dostupný.')
+            if actor.is_timed_out() or (actor.id!=requester.id and not staff(actor,g)):raise ValueError('Změna případu nyní není dostupná.')
             if action=='reopen':
                 # One active case per requester; include unfinished operations and legacy rooms.
                 for other in await g.fetch_channels():
@@ -77,6 +95,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             try:
                 await c.edit(overwrites=closed if desired else opened,reason='POLYGON case lifecycle')
                 checked=await bot.fetch_channel(c.id)
+                if not isinstance(checked,discord.TextChannel) or checked.id!=c.id or checked.guild.id!=g.id or checked.category_id!=state.get('cases') or parse_ticket(checked.topic)!=(requester.id,m['kind']):
+                    raise ValueError('Identita kanálu se změnila.')
                 observed=detect_acl(checked.overwrites,opened,closed)
                 result=store.finish(c.id,observed)
             except Exception:
@@ -104,6 +124,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         await ack(i)
         try:
             note=reason(note);g,c,actor,requester,m,*_=await context(i)
+            if actor.is_timed_out():raise ValueError('Změna případu nyní není dostupná.')
             expected='open' if action=='close' else 'closed'
             if m['phase']!=expected:raise ValueError('Případ není v požadovaném stavu.')
         except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
@@ -136,7 +157,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         async with bot.lock:
             try:
                 g,c,actor,requester,*_=await context(i)
-                target=await g.fetch_member(komu.id)
+                target=await current_member(g,komu.id,await role_snapshot(g))
                 if not staff(actor,g) or not staff(target,g) or target.bot or target.pending or target.id==requester.id or not c.permissions_for(target).view_channel:
                     raise ValueError('Předat lze pouze již oprávněnému moderátorovi.')
                 store.transfer(c.id,actor.id,target.id,duvod,admin(actor,g))
@@ -180,8 +201,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     async def metrics(i:discord.Interaction):
         if not local(i):return await respond(i,'Přehled není dostupný.')
         await ack(i)
-        actor=await i.guild.fetch_member(i.user.id)
-        if not staff(actor,i.guild) or actor.pending:return await respond(i,'Přehled není dostupný.')
+        try:actor=await current_member(i.guild,i.user.id,await role_snapshot(i.guild))
+        except (ValueError,discord.HTTPException):return await respond(i,'Přehled není dostupný.')
+        if not staff(actor,i.guild):return await respond(i,'Přehled není dostupný.')
         counts,n,avg=store.metrics()
         e=embed('Community Desk | Provoz','Souhrn evidovaných případů. Starší dosud neevidované tickety nejsou zahrnuty. Nejde o garantovanou dostupnost služby.',0x83B9AA,'OPERATIONS / DESK')
         for k,v in PHASES.items():e.add_field(name=v,value=str(counts.get(k,0)))

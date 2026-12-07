@@ -30,6 +30,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         async def edit(**kwargs):self.c.overwrites=kwargs['overwrites']
         self.c.edit=AsyncMock(side_effect=edit)
         self.g.fetch_channels=AsyncMock(return_value=[self.c])
+        self.g.fetch_roles=AsyncMock(return_value=[self.g.default_role,*self.roles])
         self.bot=SimpleNamespace(tree=self.tree,installed=True,lock=asyncio.Lock(),fetch_channel=AsyncMock(return_value=self.c))
         self.state=SimpleNamespace(get=lambda k:400 if k=='cases' else None)
         self.refresh=AsyncMock()
@@ -45,7 +46,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
     def member(self,uid,roles):
         # Discord role and member objects are hashable by ID; preserve that behavior.
         m=MagicMock(spec=discord.Member)
-        m.id=uid;m.roles=roles;m.bot=False;m.pending=False
+        m.id=uid;m.roles=roles;m._roles=[r.id for r in roles];m.bot=False;m.pending=False;m.is_timed_out.return_value=False
         return m
     def interaction(self,user=None):
         response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock())
@@ -87,7 +88,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('embed',i.followup.send.call_args.kwargs)
     async def test_staff_role_loss_after_preview(self):
         i=self.interaction(self.moderator);await self.cmd('uzavrit',i,'Hotovo')
-        v=i.followup.send.call_args.kwargs['view'];self.moderator.roles=[]
+        v=i.followup.send.call_args.kwargs['view'];self.moderator.roles=[];self.moderator._roles=[]
         await v.children[0].callback(i)
         self.c.edit.assert_not_awaited()
     async def test_transfer_only_current_staff(self):
@@ -118,3 +119,36 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ow.create_private_threads)
         self.assertFalse(ow.create_public_threads)
         self.assertTrue(ow.read_message_history)
+
+    async def test_timeout_after_confirmation_blocks_lifecycle(self):
+        i=self.interaction(self.moderator);await self.cmd('uzavrit',i,'Hotovo')
+        view=i.followup.send.call_args.kwargs['view']
+        self.moderator.is_timed_out.return_value=True
+        await view.children[0].callback(i)
+        self.c.edit.assert_not_awaited();self.assertEqual(self.store.phase(300),'open')
+    async def test_timed_out_staff_cannot_transfer(self):
+        self.moderator.is_timed_out.return_value=True
+        await self.cmd('predat',self.interaction(self.moderator),self.manager,'Předání')
+        self.assertEqual(self.store.get(300)['assignee'],'10')
+    async def test_timed_out_target_cannot_receive_case(self):
+        self.manager.is_timed_out.return_value=True
+        await self.cmd('predat',self.interaction(self.moderator),self.manager,'Předání')
+        self.assertEqual(self.store.get(300)['assignee'],'10')
+    async def test_stale_cached_staff_role_not_authoritative(self):
+        self.moderator._roles=[]
+        i=self.interaction(self.moderator);await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_unknown_raw_role_fails_closed(self):
+        self.requester._roles=[999]
+        i=self.interaction();await self.cmd('uzavrit',i,'Hotovo')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+    async def test_readback_identity_drift_leaves_pending(self):
+        async def edit(**kwargs):
+            self.c.overwrites=kwargs['overwrites'];self.c.topic='unexpected'
+        self.c.edit.side_effect=edit
+        await self.confirm(self.interaction())
+        self.assertEqual(self.store.phase(300),'closing')
+    async def test_timed_out_requester_can_read_history(self):
+        self.requester.is_timed_out.return_value=True
+        i=self.interaction();await self.cmd('historie',i)
+        self.assertIn('embed',i.followup.send.call_args.kwargs)
