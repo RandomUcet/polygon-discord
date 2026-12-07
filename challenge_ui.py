@@ -1,3 +1,5 @@
+import json,logging
+from pathlib import Path
 import discord
 from discord import app_commands
 from challenges import LEVELS,TOPICS,POINTS
@@ -82,10 +84,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             store.publish(cislo,j.user.id,schvalit,duvod);return 'Rozhodnutí uloženo.'
         await i.response.send_message('Ověř izolaci, oprávnění k prostředí, zadání bez úniku řešení a přiměřenost hodnocení. Schválením zpřístupníš zadání, nikoli hodnoticí kritéria.',embed=card(r,True),view=Confirm(i.user.id,op,staff),ephemeral=True,allowed_mentions=none)
     @group.command(name='prehled',description='Dostupné schválené výzvy')
-    async def listing(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):
+    @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],obtiznost=[app_commands.Choice(name=v,value=k) for k,v in LEVELS.items()])
+    async def listing(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1,oblast:app_commands.Choice[str]|None=None,obtiznost:app_commands.Choice[str]|None=None):
         if not read(i):return await respond(i,'Přehled není dostupný.')
         e=embed('Challenge Engine','Vyber výzvu podle obtížnosti a oblasti. /vyzvy detail zobrazí zadání a odevzdání.',0x83B9AA,'LEARNING / CHALLENGES')
-        for r in store.listing('public',strana):e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=LEVELS[r['level']]+' · '+TOPICS[r['topic']]+f" · {POINTS[r['level']]} bodů",inline=False)
+        for r in store.listing('public',strana,topic=oblast.value if oblast else None,level=obtiznost.value if obtiznost else None):e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=LEVELS[r['level']]+' · '+TOPICS[r['topic']]+f" · {POINTS[r['level']]} bodů",inline=False)
         if not e.fields:e.add_field(name='Zatím bez výzev',value='Vzdělávací tým zatím nezveřejnil žádné zadání.')
         await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
     @group.command(name='detail',description='Zadání výzvy a neveřejné odevzdání')
@@ -112,9 +115,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def mine(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):
         if not read(i):return await respond(i,'Přehled není dostupný.')
         e=embed('Moje řešení','Podrobnosti a zpětnou vazbu zobrazíš přes /vyzvy reseni.',0x83B9AA,'LEARNING / PROGRESS')
+        counts,points,visible=store.progress(i.user.id)
+        e.add_field(name='Tvůj pokrok',value=f'{points} bodů · {sum(counts.values())} uznaných výzev\n'+' · '.join(f'{LEVELS[k]}: {v}' for k,v in counts.items())+'\nŽebříček: '+('zveřejněno' if visible else 'skryto'),inline=False)
         labels={'pending':'Čeká na posouzení','accepted':'Uznáno','returned':'Vráceno','withdrawn':'Staženo'}
         for a in store.attempts(member=i.user.id,page=strana):e.add_field(name=f"#{a['id']} · "+safe(a['title'],200),value=labels[a['status']],inline=False)
-        if not e.fields:e.add_field(name='Žádná řešení',value='Vyber výzvu přes /vyzvy prehled.')
+        if len(e.fields)==1:e.add_field(name='Žádná řešení',value='Vyber výzvu přes /vyzvy prehled.')
         await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
     @group.command(name='reseni',description='Detail vlastního řešení nebo neveřejné hodnocení')
     async def attempt(i:discord.Interaction,cislo:int):
@@ -160,5 +165,37 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         if not participate(i):return await respond(i,'Volba není dostupná.')
         def op(j):store.visibility(j.user.id,zverejnit);return 'Viditelnost byla změněna.'
         await i.response.send_message('Zveřejnit Discord účet, součet bodů a počet uznaných výzev ostatním členům?' if zverejnit else 'Skrýt výsledky ze žebříčku? Tvoje hodnocení zůstane zachované.',view=Confirm(i.user.id,op,participate),ephemeral=True,allowed_mentions=none)
+    class ChallengePanel(discord.ui.View):
+        def __init__(self):super().__init__(timeout=None)
+        @discord.ui.button(label='Prohlédnout výzvy',style=discord.ButtonStyle.primary,custom_id='polygon:challenges:browse:v1')
+        async def browse(self,i,button):await listing.callback(i)
+        @discord.ui.button(label='Můj pokrok',style=discord.ButtonStyle.secondary,custom_id='polygon:challenges:progress:v1')
+        async def progress(self,i,button):await mine.callback(i)
     bot.tree.add_command(group,guild=guild)
-    return group
+    return group,ChallengePanel
+
+PANEL_IDS={'polygon:challenges:browse:v1','polygon:challenges:progress:v1'}
+SEED_TEXT='Pouze vlastní nebo výslovně povolené izolované cíle. Nepoužívej produkční systémy, cizí účty ani citlivá data.'
+async def sync_challenge_panel(bot,g,installer,parent_id,view_factory):
+    try:
+        if not parent_id:return 'not-configured'
+        state=json.loads((Path(installer)/'state'/f'{g.id}-server.json').read_text())
+        tid=state.get('forums',{}).get('challenges')
+        if not tid:return 'not-configured'
+        if str(state.get('channels',{}).get('challenges'))!=str(parent_id):return 'state-mismatch'
+        thread=await bot.fetch_channel(int(tid))
+        if not isinstance(thread,discord.Thread) or thread.guild.id!=g.id or thread.parent_id!=parent_id or thread.owner_id!=bot.user.id:return 'unmanaged-thread'
+        if thread.archived or thread.locked:return 'archived-or-locked'
+        m=await thread.fetch_message(thread.id)
+        if m.author.id!=bot.user.id or m.webhook_id is not None or m.content!=SEED_TEXT:return 'unmanaged-message'
+        if any(not getattr(row,'children',None) for row in m.components):return 'custom-components-preserved'
+        children=[child for row in m.components for child in row.children]
+        ids={getattr(child,'custom_id',None) for child in children}
+        if ids-PANEL_IDS or len(ids)!=len(children):return 'custom-components-preserved'
+        if ids==PANEL_IDS:return 'already-current'
+        await m.edit(view=view_factory(),allowed_mentions=discord.AllowedMentions.none())
+        return 'updated'
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,discord.HTTPException):
+        logging.getLogger('polygon.challenges').warning('Challenge panel unavailable; original forum preserved')
+        return 'unavailable'
+

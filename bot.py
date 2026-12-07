@@ -1,7 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
 from challenges import Challenges
-from challenge_ui import register as register_challenges
+from challenge_ui import register as register_challenges, sync_challenge_panel
 from observatory import Observatory
 from observatory_ui import ObservatoryService
 from events import Events
@@ -53,7 +53,7 @@ class Polygon(discord.Client):
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=False),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
-        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel())
+        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel())
         # Never sync global commands or touch another guild.
         await self.tree.sync(guild=GUILD_OBJ)
     async def on_ready(self):
@@ -66,6 +66,7 @@ class Polygon(discord.Client):
                     LOG.info('Welcome panel: %s',await sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView))
                     LOG.info('Ideas panel: %s',await sync_ideas_panel(self,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel))
                     LOG.info('Calendar panel: %s',await sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel))
+                    LOG.info('Challenge panel: %s',await sync_challenge_panel(self,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel))
                     self.installed=True
             if not stats.is_running():stats.start()
             if not voice_worker.is_running():voice_worker.start()
@@ -635,7 +636,7 @@ OBSERVATORY.register()
 async def observatory_worker():
     if bot.installed:await OBSERVATORY.collect()
 
-register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
+CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):

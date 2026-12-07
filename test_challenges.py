@@ -66,3 +66,11 @@ class ChallengeTests(unittest.TestCase):
     def test_validation(self):
         with self.assertRaises(ValueError):self.s.create(A,'Test','Dlouhé zadání pro studenta.','x','Kritéria hodnocení.','data','beginner')
         with self.assertRaises(ValueError):self.s.submit(self.opened(),C,'x')
+
+    def test_filters_and_private_progress(self):
+        cid=self.opened('advanced');self.opened('beginner')
+        self.assertEqual([r['id'] for r in self.s.listing('public',topic='data',level='advanced')],[cid])
+        self.assertEqual(self.s.listing('public',topic='net'),[])
+        aid=self.s.submit(cid,C,'Vlastní vypracované řešení');self.s.grade(aid,B,True,'Ověřeno')
+        counts,points,visible=self.s.progress(C)
+        self.assertEqual(counts['advanced'],1);self.assertEqual(points,300);self.assertFalse(visible)

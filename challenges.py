@@ -58,12 +58,18 @@ class Challenges:
             r=self.get(cid)
             if r['status']!='open' or (r['author']!=actor and not override):raise ValueError('Výzvu může uzavřít autor nebo správce.')
             self.db.execute("UPDATE challenges SET status='retired',note=? WHERE id=?",(note,cid))
-    def listing(self,mode,page=1,author=None):
+    def listing(self,mode,page=1,author=None,topic=None,level=None):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
         if mode=='public':where,params="status='open'",[]
         elif mode=='draft':where,params="status='draft'",[]
         elif mode=='mine':where,params='author=?',[str(author)]
         else:raise ValueError('Neplatný přehled.')
+        if topic is not None:
+            if topic not in TOPICS:raise ValueError('Neplatná oblast.')
+            where+=' AND topic=?';params.append(topic)
+        if level is not None:
+            if level not in LEVELS:raise ValueError('Neplatná obtížnost.')
+            where+=' AND level=?';params.append(level)
         return [dict(r) for r in self.db.execute('SELECT * FROM challenges WHERE '+where+' ORDER BY id DESC LIMIT 10 OFFSET ?',params+[(page-1)*10])]
     def attempt(self,aid):
         r=self.db.execute('SELECT * FROM attempts WHERE id=?',(aid,)).fetchone()
@@ -105,6 +111,11 @@ class Challenges:
         with self.db:
             if enabled:self.db.execute('INSERT OR IGNORE INTO leaderboard_members VALUES(?)',(member,))
             else:self.db.execute('DELETE FROM leaderboard_members WHERE member=?',(member,))
+    def progress(self,member):
+        rows=self.db.execute("SELECT c.level,COUNT(*) n FROM attempts a JOIN challenges c ON c.id=a.challenge WHERE a.member=? AND a.status='accepted' GROUP BY c.level",(str(member),)).fetchall()
+        counts={k:0 for k in LEVELS}
+        counts.update({r['level']:r['n'] for r in rows})
+        return counts,sum(POINTS[k]*v for k,v in counts.items()),bool(self.db.execute('SELECT 1 FROM leaderboard_members WHERE member=?',(str(member),)).fetchone())
     def scoreboard(self):
         # Only explicit opt-in; awards are once per challenge, not per attempt.
         return [dict(r) for r in self.db.execute("""SELECT a.member,COUNT(*) solved,

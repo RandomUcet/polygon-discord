@@ -17,7 +17,7 @@ class ChallengeUITests(unittest.IsolatedAsyncioTestCase):
         self.forum=MagicMock(spec=discord.ForumChannel);self.forum.permissions_for.return_value=SimpleNamespace(view_channel=True)
         self.g=SimpleNamespace(id=123,owner_id=99,get_channel=lambda cid:self.forum if cid==200 else None)
         async def respond(i,text):await i.response.send_message(text,ephemeral=True)
-        self.group=register(SimpleNamespace(tree=self.tree),discord.Object(id=123),{'Education Team':111,'Administrator':112},{'challenges':200},self.s,lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==123)
+        self.group,self.panel=register(SimpleNamespace(tree=self.tree),discord.Object(id=123),{'Education Team':111,'Administrator':112},{'challenges':200},self.s,lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==123)
         self.a=self.member(A,[111]);self.b=self.member(B,[111]);self.c=self.member(C)
         self.cid=self.s.create(A,'Práce s daty','Vysvětli zpracování vlastních dat.','Vlastní izolované prostředí.','NEVEREJNE KRITERIUM HODNOCENI','data','beginner')['id']
     async def asyncTearDown(self):
@@ -79,3 +79,13 @@ class ChallengeUITests(unittest.IsolatedAsyncioTestCase):
         e=i.response.send_message.call_args.kwargs['embed']
         self.assertTrue(all(len(x.value)<=1024 for x in e.fields))
         self.assertLessEqual(len(e),6000)
+
+    async def test_persistent_panel_and_private_progress(self):
+        self.assertTrue(self.panel().is_persistent())
+        self.publish();aid=self.s.submit(self.cid,C,'Vlastní vypracované řešení');self.s.grade(aid,B,True,'Ověřeno')
+        i=self.interaction(self.c);await self.panel().children[1].callback(i)
+        e=i.response.send_message.call_args.kwargs['embed']
+        self.assertIn('100 bodů',str(e.to_dict()))
+        self.assertIn('Žebříček: skryto',str(e.to_dict()))
+        j=self.interaction(self.c);await self.panel().children[0].callback(j)
+        self.assertIn('Práce s daty',str(j.response.send_message.call_args.kwargs['embed'].to_dict()))
