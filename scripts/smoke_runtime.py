@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     async def verify():
         import bot
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
-        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy'}
+        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard'}
         assert expected <= commands, expected-commands
         for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel()):
             assert view.is_persistent(), type(view).__name__
@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory() as tmp:
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
         assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
+        assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','vyjimka','vyjimky','fronta','detail','uzavrit'}
+        assert not any(r['enabled'] for r in bot.GUARD_STORE.rules().values())
         assert not bot.AUDIT.active() and not bot.MOD_GUARD
         assert not bot.NOTIFICATIONS.enabled
         assert set(bot.WORKERS)==set(bot.HEALTH.cycles)

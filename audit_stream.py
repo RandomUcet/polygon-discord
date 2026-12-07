@@ -11,6 +11,8 @@ STREAMS={
  'modlogs':('「📋」modlogs','Moderátorská rozhodnutí'),
  'roles':('「🔴」roles','Změny rolí členů'),
  'tickets':('「🎫」tickets','Životní cyklus případů'),
+ 'incidents':('「🚨」incidents','Posouzení incidentů'),
+ 'updates':('「🔧」updates','Změny konfigurace'),
 }
 MAX_PENDING=3000
 class AuditStream:

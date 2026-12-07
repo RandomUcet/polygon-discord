@@ -2,6 +2,8 @@ import asyncio, logging, os, sys, math
 from editorial import Editorial
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
+from guard import Guard
+from guard_ui import GuardService
 from worker_health import WorkerHealth, stop_workers
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel
@@ -101,10 +103,13 @@ class Polygon(discord.Client):
         await super().close()
     async def on_disconnect(self):
         VOICE_ROOMS.reset_observations()
+        GUARD_STORE.reset()
     async def on_voice_state_update(self,member,before,after):
         AUDIT.voice_change(member,before,after)
         await VOICE.joined(member,before,after)
-    async def on_message(self,message):AUDIT.message(message)
+    async def on_message(self,message):
+        AUDIT.message(message)
+        GUARD.message(message)
     async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
     async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
     async def on_raw_bulk_message_delete(self,payload):AUDIT.bulk_message(payload)
@@ -114,6 +119,7 @@ class Polygon(discord.Client):
         if AUDIT_MEMBERS:AUDIT.roles_changed(before,after)
     async def on_member_join(self, member):
         if AUDIT_MEMBERS:AUDIT.member_event(member,'member_join')
+        GUARD.join(member)
         if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed:return
         try:
             ch=member.guild.get_channel(CHANNELS['general'])
@@ -690,6 +696,9 @@ AUDIT_STORE=AuditStream(MODERATION,CASES)
 AUDIT_STORE.recover()
 AUDIT=AuditService(bot,GUILD_OBJ,STATE,ROLES,CHANNELS,AUDIT_STORE,MOD_GUARD)
 AUDIT.register(embed,respond,check_guild)
+GUARD_STORE=Guard(AUDIT_STORE)
+GUARD=GuardService(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES,AUDIT_MEMBERS)
+GUARD.register(embed,respond,check_guild)
 
 @tasks.loop(seconds=30)
 async def audit_worker():

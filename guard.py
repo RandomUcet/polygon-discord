@@ -1,0 +1,121 @@
+"""Local configurable moderation signals and durable human-reviewed incidents."""
+import time
+from collections import OrderedDict,deque
+from core import snowflake
+
+RULES={
+ 'flood':('Zahlcení zprávami',8,8,3,30,2,60),
+ 'mentions':('Hromadné zmínky',6,1,3,50,1,1),
+ 'raid':('Nárazový příchod členů',8,60,3,50,10,300),
+}
+OPEN_LIMIT=2000
+class Guard:
+    def __init__(self,audit,clock=time.time,monotonic=time.monotonic):
+        self.audit=audit;self.db=audit.db;self.clock=clock;self.monotonic=monotonic
+        self.windows=OrderedDict();self.joins=deque(maxlen=50);self.raid_last=None
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS guard_rules(
+          rule TEXT PRIMARY KEY, enabled INTEGER NOT NULL, threshold INTEGER NOT NULL,
+          window INTEGER NOT NULL, changed_by TEXT, changed INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS guard_exemptions(
+          kind TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(kind,target)
+        );
+        CREATE TABLE IF NOT EXISTS guard_incidents(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, rule TEXT NOT NULL,
+          subject TEXT, channel TEXT, message TEXT, observed INTEGER NOT NULL,
+          threshold INTEGER NOT NULL, window INTEGER NOT NULL, created INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'open', reviewer TEXT, case_id INTEGER REFERENCES sanctions(id),
+          resolved INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS guard_open ON guard_incidents(state,id);
+        """)
+        with self.db:
+            for k,(_,n,w,*_) in RULES.items():
+                self.db.execute('INSERT OR IGNORE INTO guard_rules VALUES(?,?,?, ?,NULL,?)',(k,0,n,w,int(self.clock())))
+    def rules(self):
+        return {r['rule']:dict(r) for r in self.db.execute('SELECT * FROM guard_rules')}
+    def reset(self):
+        self.windows.clear();self.joins.clear();self.raid_last=None
+    def configure(self,key,enabled,n,w,actor):
+        if key not in RULES:raise ValueError('Neznámé pravidlo.')
+        _,_,_,lo,hi,wlo,whi=RULES[key]
+        if not lo<=n<=hi or not wlo<=w<=whi:raise ValueError(f'Povolený limit {lo}–{hi}; okno {wlo}–{whi} s.')
+        with self.db:
+            self.db.execute('UPDATE guard_rules SET enabled=?,threshold=?,window=?,changed_by=?,changed=? WHERE rule=?',
+                (int(enabled),n,w,str(snowflake(actor)),int(self.clock()),key))
+            if self.audit.ready():self.audit._record('updates','guard_rule_changed',object_id=key,actor=actor)
+        self.reset()
+    def exemptions(self):
+        return {(r['kind'],r['target']) for r in self.db.execute('SELECT * FROM guard_exemptions')}
+    def exempt(self,kind,target,enabled,actor):
+        if kind not in ('role','channel'):raise ValueError('Neplatná výjimka.')
+        target=str(snowflake(target))
+        with self.db:
+            if enabled:
+                if len(self.exemptions())>=100 and (kind,target) not in self.exemptions():raise ValueError('Limit výjimek je 100.')
+                self.db.execute('INSERT OR IGNORE INTO guard_exemptions VALUES(?,?)',(kind,target))
+            else:self.db.execute('DELETE FROM guard_exemptions WHERE kind=? AND target=?',(kind,target))
+            if self.audit.ready():self.audit._record('updates','guard_exemption_changed',target,kind,actor)
+        self.reset()
+    def excluded(self,roles,channel=None):
+        ex=self.exemptions()
+        return any(('role',str(r)) in ex for r in roles) or (channel is not None and ('channel',str(channel)) in ex)
+    def signal(self,key,subject,channel,message,count,rule):
+        if not self.audit.ready():return None
+        now=int(self.clock())
+        with self.db:
+            if self.db.execute("SELECT COUNT(*) FROM guard_incidents WHERE state='open'").fetchone()[0]>=OPEN_LIMIT:
+                self.db.execute("INSERT INTO audit_metrics VALUES('guard_dropped',1) ON CONFLICT(key) DO UPDATE SET value=value+1")
+                return None
+            cid=self.db.execute('INSERT INTO guard_incidents(rule,subject,channel,message,observed,threshold,window,created) VALUES(?,?,?,?,?,?,?,?)',
+                (key,str(subject) if subject is not None else None,str(channel) if channel is not None else None,str(message) if message is not None else None,count,rule['threshold'],rule['window'],now)).lastrowid
+            self.audit._record('reports','guard_'+key,subject,cid,created=now)
+            return cid
+    def message(self,uid,channel,message,roles,mentions):
+        if not self.audit.ready() or self.excluded(roles,channel):return []
+        now=self.monotonic();result=[]
+        for key in ('flood','mentions'):
+            r=self.rules()[key]
+            if not r['enabled']:continue
+            k=(uid,key)
+            q,last=self.windows.pop(k,(deque(maxlen=50),None))
+            while q and now-q[0]>r['window']:q.popleft()
+            if key=='flood':q.append(now);count=len(q)
+            else:count=mentions
+            hit=count>=r['threshold'] and (last is None or now-last>=60)
+            self.windows[k]=(q,now if hit else last)
+            if len(self.windows)>5000:self.windows.popitem(last=False)
+            if hit:
+                cid=self.signal(key,uid,channel,message,count,r)
+                if cid is not None:result.append(cid)
+        return result
+    def join(self,uid,roles):
+        if not self.audit.ready() or self.excluded(roles):return None
+        r=self.rules()['raid']
+        if not r['enabled']:return None
+        now=self.monotonic()
+        while self.joins and now-self.joins[0][0]>r['window']:self.joins.popleft()
+        if any(x[1]==uid for x in self.joins):return None
+        self.joins.append((now,uid))
+        if len(self.joins)>=r['threshold'] and (self.raid_last is None or now-self.raid_last>=max(60,r['window'])):
+            self.raid_last=now
+            return self.signal('raid',None,None,None,len(self.joins),r)
+    def get(self,cid):
+        r=self.db.execute('SELECT * FROM guard_incidents WHERE id=?',(cid,)).fetchone()
+        if not r:raise ValueError('Incident není dostupný.')
+        return dict(r)
+    def list(self,page=1):
+        if not 1<=page<=100:raise ValueError('Neplatná strana.')
+        return [dict(r) for r in self.db.execute("SELECT * FROM guard_incidents WHERE state='open' ORDER BY id DESC LIMIT 10 OFFSET ?",((page-1)*10,))]
+    def resolve(self,cid,reviewer,decision,case_id=None):
+        if decision not in ('dismissed','confirmed','linked'):raise ValueError('Neplatné rozhodnutí.')
+        with self.db:
+            r=self.get(cid)
+            if r['state']!='open' or r['subject']==str(reviewer):raise ValueError('Incident není dostupný k nezávislému posouzení.')
+            if decision=='linked':
+                c=self.db.execute('SELECT * FROM sanctions WHERE id=?',(case_id,)).fetchone()
+                if not c or r['subject'] is None or c['target']!=r['subject'] or c['status']!='applied':raise ValueError('Případ musí být provedený zásah vůči stejnému členovi.')
+            elif case_id is not None:raise ValueError('Číslo případu použij pouze při propojení.')
+            self.db.execute('UPDATE guard_incidents SET state=?,reviewer=?,case_id=?,resolved=? WHERE id=?',(decision,str(reviewer),case_id,int(self.clock()),cid))
+            if self.audit.ready():self.audit._record('incidents','guard_'+decision,r['subject'],cid,reviewer)

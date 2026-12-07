@@ -8,8 +8,8 @@ LOG=logging.getLogger('polygon.audit')
 CATEGORY='━━・🔒 AUDIT & MODERATION・━━'
 PUBLIC=('general','discussion','intro','show','off','development','projects')
 NONE=discord.AllowedMentions.none()
-EVENT_LABELS={'warning_recorded':'Evidované varování','timeout_requested':'Timeout připraven k provedení','timeout_confirmed':'Timeout potvrzen','timeout_uncertain':'Timeout vyžaduje ověření','restart_uncertain':'Zásah přerušen restartem','manual_verified':'Zásah ručně potvrzen','manual_not_applied':'Zásah ručně označen jako neprovedený','appeal_submitted':'Podané odvolání','appeal_accepted':'Odvolání uznáno','appeal_upheld':'Rozhodnutí potvrzeno','registered':'Případ zaevidován','closed':'Případ uzavřen','reopened':'Případ znovu otevřen','message_edit':'Událost změny zprávy','message_delete':'Odstranění zprávy','bulk_delete':'Hromadné odstranění zpráv','voice_join':'Vstup do hlasové místnosti','voice_leave':'Odchod z hlasové místnosti','voice_move':'Přesun mezi místnostmi','member_join':'Příchod člena','member_leave':'Odchod člena','role_added':'Přidána role','role_removed':'Odebrána role','flood_signal':'Podezření na zahlcení zprávami'}
-COLORS={'warnings':0xE18484,'reports':0xE18484,'messages':0x92B6DA,'voice':0x83B9AA,'entrance':0x83B9AA,'modlogs':0xE18484,'roles':0xC2AFE8,'tickets':0xE6C57C}
+EVENT_LABELS={'guard_flood':'Podezření na zahlcení','guard_mentions':'Hromadné zmínky','guard_raid':'Nárazový příchod členů','guard_dismissed':'Signál nepotvrzen','guard_confirmed':'Incident potvrzen bez sankce','guard_linked':'Incident propojen s provedeným zásahem','guard_rule_changed':'Změna pravidla Guard','guard_exemption_changed':'Změna výjimky Guard','warning_recorded':'Evidované varování','timeout_requested':'Timeout připraven k provedení','timeout_confirmed':'Timeout potvrzen','timeout_uncertain':'Timeout vyžaduje ověření','restart_uncertain':'Zásah přerušen restartem','manual_verified':'Zásah ručně potvrzen','manual_not_applied':'Zásah ručně označen jako neprovedený','appeal_submitted':'Podané odvolání','appeal_accepted':'Odvolání uznáno','appeal_upheld':'Rozhodnutí potvrzeno','registered':'Případ zaevidován','closed':'Případ uzavřen','reopened':'Případ znovu otevřen','message_edit':'Událost změny zprávy','message_delete':'Odstranění zprávy','bulk_delete':'Hromadné odstranění zpráv','voice_join':'Vstup do hlasové místnosti','voice_leave':'Odchod z hlasové místnosti','voice_move':'Přesun mezi místnostmi','member_join':'Příchod člena','member_leave':'Odchod člena','role_added':'Přidána role','role_removed':'Odebrána role','flood_signal':'Podezření na zahlcení zprávami'}
+COLORS={'incidents':0xE18484,'updates':0x92B6DA,'warnings':0xE18484,'reports':0xE18484,'messages':0x92B6DA,'voice':0x83B9AA,'entrance':0x83B9AA,'modlogs':0xE18484,'roles':0xC2AFE8,'tickets':0xE6C57C}
 
 def policy(g,staff,bot_member):
     deny=discord.PermissionOverwrite(view_channel=False)
@@ -143,7 +143,7 @@ class AuditService:
         async def activate(i:discord.Interaction,potvrdit:bool=False):
             if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
             if not self.bot.installed:return await respond(i,'Bot ještě není připraven.')
-            if not potvrdit:return await respond(i,'Vytvoří osm soukromých kanálů a botem vlastněných webhooků. Nepřepisuje existující kanály. Po potvrzení začne sběr minimálních metadat. Administrator může soukromí obejít. Použij potvrdit:true až po schválení retence.')
+            if not potvrdit:return await respond(i,'Vytvoří deset soukromých kanálů a botem vlastněných webhooků. Nepřepisuje existující kanály. Po potvrzení začne sběr minimálních metadat. Administrator může soukromí obejít. Použij potvrdit:true až po schválení retence.')
             await i.response.defer(ephemeral=True,thinking=True)
             try:
                 m=await i.guild.fetch_member(i.user.id)
