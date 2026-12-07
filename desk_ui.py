@@ -31,6 +31,13 @@ def detect_acl(actual,opened,closed):
     if actual==acl_shape(closed):return True
     raise ValueError('Kanál má neočekávaná oprávnění. Bot je nepřepíše; kontaktuj správce.')
 
+def service_staff(base,fresh,extra):
+    """Only explicit recorded specialist IDs, never inferred from role names."""
+    by_id={r.id:r for r in fresh}
+    if not extra<=by_id.keys():raise ValueError('Chybí role pověřeného týmu.')
+    if any(by_id[r].id==getattr(getattr(by_id[r],'guild',None),'id',None) for r in extra):raise ValueError('Neplatná role týmu.')
+    return [*base,*(by_id[r] for r in sorted(extra-{x.id for x in base}))]
+
 def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,refresh):
     group=app_commands.Group(name='desk',description='Správa a historie soukromých komunitních případů')
     none=discord.AllowedMentions.none()
@@ -43,8 +50,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         raw=getattr(m,'_roles',None)
         if raw is None:raise ValueError('Aktuální role nelze ověřit.')
         return set(raw)
-    def staff(m,g):
-        return eligible_staff(m) and (m.id==g.owner_id or bool(staff_ids & raw_roles(m)))
+    def staff(m,g,extra=frozenset()):
+        return eligible_staff(m) and (m.id==g.owner_id or bool((staff_ids|extra) & raw_roles(m)))
     def admin(m,g):
         return eligible_staff(m) and (m.id==g.owner_id or roles['Administrator'] in raw_roles(m))
     async def current_member(g,uid,fresh_roles):
@@ -53,10 +60,10 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             raise ValueError('Aktuální členství nelze ověřit.')
         return m
     async def role_snapshot(g):
-        ids={r.id for r in await g.fetch_roles()}
-        if g.id not in ids or not staff_ids<=ids:
+        snapshot={r.id:r for r in await g.fetch_roles()}
+        if g.id not in snapshot or not staff_ids<=snapshot.keys():
             raise ValueError('Chybí očekávané role moderace.')
-        return ids
+        return snapshot
     def local(i):
         return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
     async def ack(i):
@@ -71,12 +78,15 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id not in parents:
             raise ValueError('Použij uvnitř svého ticketu.')
         data=parse_ticket(c.topic)
-        if not data or not (actor.id==data[0] or staff(actor,g)):
+        if not data:raise ValueError('Případ není dostupný.')
+        extra=store.route(c.id,data[1],roles)
+        team=service_staff(staff_roles(g),fresh_roles.values(),extra)
+        if not (actor.id==data[0] or staff(actor,g,extra)):
             raise ValueError('Případ není dostupný.')
         if not c.permissions_for(actor).view_channel:raise ValueError('Případ není dostupný.')
         requester=actor if actor.id==data[0] else await current_member(g,data[0],fresh_roles)
-        opened=ticket_acl(g,requester,staff_roles(g),False)
-        closed=ticket_acl(g,requester,staff_roles(g),True)
+        opened=ticket_acl(g,requester,team,False)
+        closed=ticket_acl(g,requester,team,True)
         actual_closed=detect_acl(c.overwrites,opened,closed)
         m=store.track(c.id,*data)
         placement=store.archive_state(c.id)
@@ -92,7 +102,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     async def change_phase(i,action,note):
         async with bot.lock:
             g,c,actor,requester,m,opened,closed,actual=await context(i)
-            if actor.is_timed_out() or (actor.id!=requester.id and not staff(actor,g)):raise ValueError('Změna případu nyní není dostupná.')
+            if actor.is_timed_out() or (actor.id!=requester.id and not staff(actor,g,store.route(c.id,m['kind'],roles))):raise ValueError('Změna případu nyní není dostupná.')
             if action=='reopen':
                 # One active case per requester; include unfinished operations and legacy rooms.
                 for other in await g.fetch_channels():
@@ -156,7 +166,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         async with bot.lock:
             try:
                 g,c,actor,*_=await context(i)
-                if not staff(actor,g):raise ValueError('Tato akce je pouze pro moderaci.')
+                if not staff(actor,g,store.route(c.id,store.meta(c.id)['kind'],roles)):raise ValueError('Tato akce je pouze pro pověřený tým.')
                 store.triage(c.id,actor.id,priorita.value,duvod,admin(actor,g))
                 await refresh(c,store.meta(c.id)['kind'])
             except (ValueError,discord.HTTPException) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
@@ -169,7 +179,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             try:
                 g,c,actor,requester,*_=await context(i)
                 target=await current_member(g,komu.id,await role_snapshot(g))
-                if not staff(actor,g) or not staff(target,g) or target.bot or target.pending or target.id==requester.id or not c.permissions_for(target).view_channel:
+                extra=store.route(c.id,store.meta(c.id)['kind'],roles)
+                if not staff(actor,g,extra) or not staff(target,g,extra) or target.bot or target.pending or target.id==requester.id or not c.permissions_for(target).view_channel:
                     raise ValueError('Předat lze pouze již oprávněnému moderátorovi.')
                 store.transfer(c.id,actor.id,target.id,duvod,admin(actor,g))
                 await refresh(c,store.meta(c.id)['kind'])
@@ -182,7 +193,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         try:g,c,actor,requester,m,*_=await context(i)
         except (ValueError,discord.HTTPException):return await respond(i,'Případ není dostupný.')
         e=embed('Historie případu',PHASES[m['phase']]+' · '+ROUTING[m['kind']]+' · '+PRIORITIES[m['priority']],0x83B9AA,'CASE / HISTORY')
-        labels={'archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
+        labels={'specialist_consent':'Souhlas se zapojením týmu','archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
         for row in store.history(c.id)[:8]:
             action=row['action']
             label=labels.get(action,'Změna řešitele' if action.startswith('transfer:') else 'Změna priority' if action.startswith('priority:') else 'Změna stavu')

@@ -2,6 +2,11 @@
 import time
 from experience import Cases,SERVICES
 
+SPECIALISTS={'lab':('Infrastructure','Engineering'),'collab':('Community Manager',)}
+def route_ids(kind,mapped,consent):
+    if not consent:return set()
+    return {mapped[k] for k in SPECIALISTS.get(kind,())}
+
 PRIORITIES={'normal':'Standardní','high':'Zvýšená','urgent':'Naléhavá'}
 PHASES={'open':'Otevřený','closing':'Uzavírání — ověřit','closed':'Uzavřený','reopening':'Znovuotevření — ověřit'}
 ROUTING={'support':'Komunitní podpora','safety':'Bezpečnost a moderace','collab':'Spolupráce','lab':'Laboratorní podpora'}
@@ -29,6 +34,10 @@ class Desk(Cases):
           id TEXT NOT NULL REFERENCES desk_cases(id) ON DELETE CASCADE,
           actor TEXT NOT NULL, action TEXT NOT NULL, note TEXT, created INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS desk_routing(
+          id TEXT PRIMARY KEY REFERENCES desk_cases(id) ON DELETE CASCADE,
+          consent INTEGER NOT NULL CHECK(consent=1), role_ids TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS desk_archive(
           id TEXT PRIMARY KEY REFERENCES desk_cases(id) ON DELETE CASCADE,
           location TEXT NOT NULL CHECK(location IN ('active','archive')),
@@ -55,6 +64,23 @@ class Desk(Cases):
                 self.db.execute('INSERT INTO desk_cases(id,owner,kind,created,updated) VALUES(?,?,?,?,?)',(str(cid),str(owner),kind,now,now))
                 self.event(cid,owner,'registered')
         return self.meta(cid)
+    def record_route(self,cid,owner,kind,mapped):
+        import json
+        r=self.require(cid)
+        if r['owner']!=str(owner) or r['kind']!=kind:raise ValueError('Identita žádosti nesouhlasí.')
+        ids=route_ids(kind,mapped,True)
+        if not ids:raise ValueError('Služba nemá specializovanou trasu.')
+        if self.get(cid)['intro'] is not None:raise ValueError('Existující případ nelze rozšířit.')
+        with self.db:
+            self.db.execute('INSERT INTO desk_routing VALUES(?,1,?)',(str(cid),json.dumps(sorted(ids))))
+            self.event(cid,owner,'specialist_consent')
+    def route(self,cid,kind,mapped):
+        import json
+        r=self.db.execute('SELECT role_ids FROM desk_routing WHERE id=?',(str(cid),)).fetchone()
+        if not r:return set()
+        ids=set(json.loads(r[0]))
+        if not ids or ids!=route_ids(kind,mapped,True):raise ValueError('Směrování případu neodpovídá původním rolím.')
+        return ids
     def phase(self,cid):
         r=self.meta(cid)
         return r['phase'] if r else 'open'

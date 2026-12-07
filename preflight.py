@@ -14,7 +14,7 @@ from permission_audit_ui import audit
 class ReadOnlyDesk:
     def __init__(self,path):
         self.rows={}
-        self.ids=set();self.placements={}
+        self.ids=set();self.placements={};self.routes={}
         if not path.exists():return
         db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)
         try:
@@ -23,7 +23,14 @@ class ReadOnlyDesk:
                 self.rows={r[0]:(r[1],r[2],r[3]) for r in db.execute('SELECT id,owner,kind,phase FROM desk_cases')}
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_archive'").fetchone():
                 self.placements={r[0]:{'location':r[1],'pending':r[2]} for r in db.execute('SELECT id,location,pending FROM desk_archive')}
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_routing'").fetchone():
+                self.routes={r[0]:set(json.loads(r[1])) for r in db.execute('SELECT id,role_ids FROM desk_routing')}
         finally:db.close()
+    def route(self,cid,kind,mapped):
+        from desk import route_ids
+        ids=self.routes.get(str(cid),set())
+        if ids and ids!=route_ids(kind,mapped,True):raise ValueError('Směrování nesouhlasí.')
+        return ids
     def archive_state(self,cid):return self.placements.get(str(cid),{'location':'active','pending':None})
     def phase(self,cid):
         key=str(cid)

@@ -82,7 +82,10 @@ async def audit(g,bot_id,mapped,channels,state,desk):
                 finding('soukromí',c.id,('umístění nebo přesun případu vyžaduje ověření',))
             if phase not in ('open','closed'):
                 finding('soukromí',c.id,('neověřená změna životního cyklu',));continue
-            finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,staff_ids,data[0],phase=='closed'))
+            try:extra=desk.route(c.id,data[1],mapped) if hasattr(desk,'route') else set()
+            except (ValueError,KeyError):
+                finding('soukromí',c.id,('směrování nelze ověřit',));continue
+            finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,staff_ids|extra,data[0],phase=='closed'))
             finding('kanály',c.id,missing(effective(roles,g.id,assigned,bot_id,acls[c.id]),CASE))
     # Audit destinations are private, read-only for staff and use exactly one
     # bot-owned webhook. Never disclose webhook tokens or URLs.
