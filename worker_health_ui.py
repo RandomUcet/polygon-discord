@@ -2,7 +2,7 @@
 import discord
 from discord import app_commands
 
-LABELS={'audit':'Audit Centre','stats':'Statistiky Discordu','gateway':'Infrastructure Gateway','voice':'Dynamic Voice',
+LABELS={'retention':'Retence auditu','audit':'Audit Centre','stats':'Statistiky Discordu','gateway':'Infrastructure Gateway','voice':'Dynamic Voice',
         'editorial':'Redakční doručování','observatory':'Observatory','notifications':'Upozornění akcí'}
 STATES={'disabled':'Vypnuto konfigurací','stopped':'Smyčka neběží','pending':'Čeká na první cyklus',
         'running':'Probíhá cyklus','completed':'Cyklus dokončen','failed':'Chyba cyklu',

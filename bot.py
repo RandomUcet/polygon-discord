@@ -3,6 +3,7 @@ from editorial import Editorial
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
 from audit_sources import Sources
+from audit_retention import Retention,RetentionService
 from guard import Guard
 from guard_ui import GuardService
 from guard_reactions import Reactions
@@ -91,6 +92,7 @@ class Polygon(discord.Client):
                     self.installed=True
             if not stats.is_running():stats.start()
             if not audit_worker.is_running():audit_worker.start()
+            if not retention_worker.is_running():retention_worker.start()
             if any(e.url for e in GATEWAY.endpoints.values()) and not gateway_worker.is_running():gateway_worker.start()
             if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
             if not voice_worker.is_running():voice_worker.start()
@@ -705,6 +707,9 @@ AUDIT_STORE=AuditStream(MODERATION,CASES)
 AUDIT_STORE.recover()
 AUDIT=AuditService(bot,GUILD_OBJ,STATE,ROLES,CHANNELS,AUDIT_STORE,MOD_GUARD)
 AUDIT.register(embed,respond,check_guild)
+RETENTION=Retention(AUDIT_STORE)
+RETENTION_SERVICE=RetentionService(bot,GUILD_OBJ,AUDIT,RETENTION)
+RETENTION_SERVICE.register(embed,respond,check_guild)
 AUDIT_SOURCES=Sources(AUDIT_STORE,AUDIT,GUILD_OBJ)
 KNOWLEDGE.audit=AUDIT_STORE
 RECOGNITION.audit=AUDIT_STORE
@@ -723,10 +728,15 @@ async def collect_audit(g):
     AUDIT_SOURCES.poll(GATEWAY,HEALTH,WORKERS,NOTICES)
     await AUDIT.collect(g,embed)
 
+@tasks.loop(minutes=5)
+async def retention_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('retention',lambda:RETENTION_SERVICE.sweep(g))
+
 HEALTH=WorkerHealth()
-WORKERS={'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
+WORKERS={'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
 for name,interval,enabled in (
-    ('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
+    ('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
     ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)

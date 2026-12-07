@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
         assert {c.name for c in challenges.commands}=={'pripravit','schvalit','prehled','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza'}
+        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','retence','retence-ochrana'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','uzavrit'}
         assert not any(r['enabled'] for r in bot.GUARD_STORE.rules().values())
         assert not bot.GUARD_LINKS
+        assert not bot.RETENTION.policy()['enabled']
         assert not bot.AUDIT.active() and not bot.MOD_GUARD
         assert not bot.NOTIFICATIONS.enabled
         assert set(bot.WORKERS)==set(bot.HEALTH.cycles)

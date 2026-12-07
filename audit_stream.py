@@ -35,6 +35,10 @@ class AuditStream:
         CREATE TABLE IF NOT EXISTS audit_metrics(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS audit_pending ON audit_outbox(state,id);
         """)
+        existing={r['name'] for r in self.db.execute('PRAGMA table_info(audit_outbox)')}
+        for name,definition in [('delivery_channel','TEXT'),('delivery_hook','TEXT'),('delivery_message','TEXT'),('retention_retry','INTEGER NOT NULL DEFAULT 0'),('retention_hold','INTEGER NOT NULL DEFAULT 0')]:
+            if name not in existing:self.db.execute(f'ALTER TABLE audit_outbox ADD COLUMN {name} {definition}')
+        self.db.execute('CREATE INDEX IF NOT EXISTS audit_retention ON audit_outbox(state,finished,retention_retry)')
         self.db.commit()
     def now(self):return int(self.clock())
     def start(self):
@@ -84,9 +88,13 @@ class AuditStream:
         return [dict(r) for r in self.db.execute("SELECT * FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY stream ORDER BY id) stream_rank FROM audit_outbox WHERE state='pending') ORDER BY stream_rank,id LIMIT ?",(limit,))]
     def claim(self,r):
         with self.db:return self.db.execute("UPDATE audit_outbox SET state='sending' WHERE id=? AND state='pending'",(r['id'],)).rowcount==1
-    def finish(self,r,state):
+    def finish(self,r,state,receipt=None):
         if state not in ('sent','uncertain'):raise ValueError('Unknown outcome')
-        with self.db:self.db.execute("UPDATE audit_outbox SET state=?,finished=? WHERE id=? AND state='sending'",(state,self.now(),r['id']))
+        ids=(None,None,None)
+        if receipt is not None:
+            if state!='sent' or len(receipt)!=3 or any(type(v) is not int or v<=0 for v in receipt):raise ValueError('Invalid delivery receipt')
+            ids=tuple(str(v) for v in receipt)
+        with self.db:self.db.execute("UPDATE audit_outbox SET state=?,finished=?,delivery_channel=?,delivery_hook=?,delivery_message=? WHERE id=? AND state='sending'",(state,self.now(),*ids,r['id']))
     def counts(self):
         result={r['state']:r['n'] for r in self.db.execute('SELECT state,COUNT(*) n FROM audit_outbox GROUP BY state')}
         row=self.db.execute("SELECT value FROM audit_metrics WHERE key='dropped'").fetchone()

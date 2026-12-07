@@ -128,11 +128,14 @@ class AuditService:
                     if r[k] is not None:e.add_field(name=label,value=r[k])
                 if r['actor'] is None and key in ('messages','roles','invites','permissions'):e.add_field(name='Původce',value='Neověřen; z gateway události nelze určit odpovědnou osobu.',inline=False)
                 if key=='reports':e.add_field(name='Posouzení',value='Automatický signál, nikoli potvrzené porušení. Aktuální rozhodnutí ověř v Incident Centre.',inline=False)
-                try:await asyncio.wait_for(w.send(embed=e,wait=True,allowed_mentions=NONE),timeout=20)
+                try:m=await asyncio.wait_for(w.send(embed=e,wait=True,allowed_mentions=NONE),timeout=20)
                 except asyncio.CancelledError:self.store.finish(r,'uncertain');raise
                 except (discord.HTTPException,ValueError,OSError,asyncio.TimeoutError):
                     self.store.finish(r,'uncertain')
-                else:self.store.finish(r,'sent')
+                else:
+                    if getattr(m,'webhook_id',None)==w.id and getattr(getattr(m,'channel',None),'id',None)==ch.id and type(getattr(m,'id',None)) is int and m.id>0:
+                        self.store.finish(r,'sent',(ch.id,w.id,m.id))
+                    else:self.store.finish(r,'uncertain')
     def register(self,embed,respond,check_guild):
         group=self.bot.tree.get_command('system',guild=self.guild)
         @group.command(name='audit',description='Vlastník: stav auditní fronty a spravovaných webhooků')
