@@ -44,7 +44,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if visible&{'projects','development','journal'}:field('Tvoříme společně','Projekty, vývoj a poznatky z laboratoře.',link(objects,'projects','development','journal'))
             if 'labaccess' in visible:field('Open Lab','**/ticket** — zvol Laboratoř a přístup. Žádost sama neuděluje přístup.',link(objects,'labaccess'))
             if visible&{'cyris','cylab'}:field('Interní projekty','Viditelné projektové kanály podle tvého přístupu.',link(objects,'cyris','cylab'))
-            field('Infrastruktura','Živý monitoring CYLAB a CYRIS zatím není připojen.')
+            field('Infrastruktura','Provozní přehled je neveřejný. Dostupnost integrací ověřuje vlastník serveru.')
         elif key=='community':
             if visible&{'show','discussion','development','general'}:field('Starboard','**/oceneni prehled** — oceněné příspěvky.\n**/oceneni nominovat** — nominuj hodnotný příspěvek.\n**/oceneni moje** — souhlas autora.')
             if 'suggestions' in visible:field('Nápady','**/napady prehled** — návrhy a hlasování.\n**/napady pridat** — vlastní podnět.',link(objects,'suggestions'))
@@ -65,7 +65,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'editorial' in team:field('Redakce','**/redakce** · **/redakcni-fronta** · **/moje-clanky**')
             if 'observatory' in team:field('Observatory','**/observatory fronta** · **/observatory stav**')
             if i.user.id==i.guild.owner_id:field('Community Intelligence','**/prehledy souhrn** — agregovaný report.\n**/prehledy provoz** — stav front.')
-            if 'control' in team:field('Control Centre','**/system kontrola** — globální diagnostika.\n**/system opravneni** — projekce ACL (pouze vlastník serveru).')
+            if 'control' in team:field('Control Centre','**/system kontrola** — globální diagnostika.\n**/system opravneni** — projekce ACL (pouze vlastník serveru).\n**/system infrastruktura** — ověřené provozní informace (vlastník).')
         field('Orientace','Nabídka vychází z aktuálně dostupného stavu Discordu. Každá akce má vlastní kontrolu oprávnění.')
         return e,key,sections
     class Navigation(discord.ui.View):
