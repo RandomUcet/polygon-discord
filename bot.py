@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from voice import VoiceRooms
+from voice_ui import DynamicVoice
 from culture import Culture
 from culture_ui import register as register_culture, sync_ideas_panel
 from desk import Desk, PHASES, PRIORITIES, ROUTING
@@ -27,6 +29,7 @@ KNOWLEDGE=Knowledge(Path(os.environ.get('POLYGON_DATA','data'))/'knowledge.sqlit
 MODERATION=Moderation(Path(os.environ.get('POLYGON_DATA','data'))/'moderation.sqlite3')
 MODERATION.recover()
 CULTURE=Culture(Path(os.environ.get('POLYGON_DATA','data'))/'culture.sqlite3')
+VOICE_ROOMS=VoiceRooms(Path(os.environ.get('POLYGON_DATA','data'))/'voice.sqlite3')
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
@@ -38,8 +41,8 @@ def embed(title, description, color=ACCENT, section='COMMUNITY'):
 
 class Polygon(discord.Client):
     def __init__(self):
-        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME
-        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags.none(),chunk_guilds_at_startup=False)
+        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME;intents.voice_states=True
+        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel())
@@ -56,12 +59,17 @@ class Polygon(discord.Client):
                     LOG.info('Ideas panel: %s',await sync_ideas_panel(self,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel))
                     self.installed=True
             if not stats.is_running():stats.start()
+            if not voice_worker.is_running():voice_worker.start()
             if not editorial_worker.is_running():
                 ARTICLES.recover();editorial_worker.start()
         except Exception:
             LOG.exception('Inicializace selhala. Ukončuji; stav zůstává uložen.')
             await self.close();raise
         LOG.info('POLYGON ONLINE / version %s / guild %s',VERSION,GUILD_ID)
+    async def on_disconnect(self):
+        VOICE_ROOMS.reset_observations()
+    async def on_voice_state_update(self,member,before,after):
+        await VOICE.joined(member,before,after)
     async def on_member_join(self, member):
         if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed:return
         try:
@@ -436,6 +444,7 @@ async def help_command(i:discord.Interaction):
     e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
     e.add_field(name='Nápady komunity',value='**/napady pridat** — navrhni zlepšení\n**/napady prehled** — prohlédni návrhy a rozhodnutí\n**/napady detail** — hlasuj o otevřeném návrhu',inline=False)
+    e.add_field(name='Hlasové místnosti',value='**/voice panel** — průvodce a ovládání dočasné místnosti. Aktivuje vlastník serveru.',inline=False)
     e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)
     e.add_field(name='Znalosti',value='**/znalosti hledat** — vyhledávání podle tématu a jazyka\n**/znalosti pridat** — navrhni bezplatný veřejný materiál\n**/znalosti moje** — stav a správa vlastních návrhů',inline=False)
     e.add_field(name='Moderátorská rozhodnutí',value='**/moderace moje** — tvé evidované případy\n**/moderace odvolani** — požádej o nové posouzení vlastního případu',inline=False)
@@ -595,6 +604,14 @@ register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
 DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel)
 
 CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
+
+VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_guild)
+VOICE.register()
+
+@tasks.loop(seconds=30)
+async def voice_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None:await VOICE.sweep(g)
 
 @bot.tree.error
 async def error(i,error):
