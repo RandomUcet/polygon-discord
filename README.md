@@ -39,3 +39,5 @@ Feature documentation describes capabilities and limitations. Optional external 
 [Offline upgrade rehearsal](docs/UPGRADE.md) prepares a separate migration candidate without connecting to Discord. This is not a stable installer or production cutover.
 
 Development ZIP artifacts are built and tested in CI; see [PACKAGE.md](docs/PACKAGE.md). They are not approved for production deployment.
+
+[Read-only Discord preflight](docs/PREFLIGHT.md) compares a verified offline snapshot with live REST data without starting the bot or changing the server.
