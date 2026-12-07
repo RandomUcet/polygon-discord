@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan
 from core import STAFF,parse_ticket
+from community_roles import ALLOWED
 
 LOG=logging.getLogger('polygon.permissions')
 TYPES={'text':discord.TextChannel,'voice':discord.VoiceChannel,'category':discord.CategoryChannel}
@@ -55,7 +56,7 @@ async def audit(g,bot_id,mapped,channels,state,desk):
             cid=state.get(key)
             if cid in acls:finding('soukromí',key,private_issues(acls[cid],g.id,bot_id,staff_ids))
         for c in fresh_channels:
-            if not isinstance(c,discord.TextChannel) or c.category_id!=state.get('cases') or c.id==state.get('ticketlog'):continue
+            if not state.get('cases') or not isinstance(c,discord.TextChannel) or c.category_id!=state.get('cases') or c.id==state.get('ticketlog'):continue
             data=parse_ticket(c.topic)
             if not data:
                 finding('soukromí',c.id,('neevidovaný kanál v kategorii případů',));continue
@@ -64,8 +65,8 @@ async def audit(g,bot_id,mapped,channels,state,desk):
                 finding('soukromí',c.id,('neověřená změna životního cyklu',));continue
             finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,staff_ids,data[0],phase=='closed'))
             finding('kanály',c.id,missing(effective(roles,g.id,assigned,bot_id,acls[c.id]),TEXT))
-    external=[str(r.id) for r in roles.values() if r.bits&discord.Permissions(administrator=True).value and r.id not in assigned]
-    return {'administrator':discord.Permissions(current).administrator,'checked_channels':len(plan),'profile_roles_checked':len(__import__('community_roles').ALLOWED),'other_administrator_roles':external,'findings':results}
+    external=[str(r.id) for r in roles.values() if r.bits&discord.Permissions(administrator=True).value ]
+    return {'administrator':discord.Permissions(current).administrator,'checked_channels':len(plan),'profile_roles_checked':len(ALLOWED),'administrator_role_ids':external,'findings':results}
 
 def register(bot,guild,mapped,channels,state,desk,embed,respond,check_guild):
     group=bot.tree.get_command('system',guild=guild)
@@ -88,7 +89,7 @@ def register(bot,guild,mapped,channels,state,desk,embed,respond,check_guild):
         e.add_field(name='Kontrolované spravované objekty',value=str(report['checked_channels']))
         e.add_field(name='Profilové role',value=str(report['profile_roles_checked']))
         e.add_field(name='Nálezy',value=str(len(report['findings'])))
-        e.add_field(name='Další role s Administrator',value=str(len(report['other_administrator_roles']))+' (mohou obcházet soukromí; přiřazení členům neověřeno)')
+        e.add_field(name='Role s Administrator',value=str(len(report['administrator_role_ids']))+' (mohou obcházet soukromí; přiřazení členům neověřeno)')
         for x in report['findings'][:8]:
             name=(x['area']+' / '+x['object'])[:256]
             e.add_field(name=name,value=', '.join(x['issues'])[:1000],inline=False)

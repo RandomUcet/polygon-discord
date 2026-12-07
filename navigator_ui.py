@@ -62,7 +62,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'ideas' in team:field('Komunitní návrhy','**/napady fronta** · **/napady rozhodnout**')
             if 'editorial' in team:field('Redakce','**/redakce** · **/redakcni-fronta** · **/moje-clanky**')
             if 'observatory' in team:field('Observatory','**/observatory fronta** · **/observatory stav**')
-            if 'control' in team:field('Control Centre','**/system kontrola** — diagnostika potřebných oprávnění.')
+            if 'control' in team:field('Control Centre','**/system kontrola** — globální diagnostika.\n**/system opravneni** — projekce ACL (pouze vlastník serveru).')
         field('Orientace','Nabídka vychází z aktuálně dostupného stavu Discordu. Každá akce má vlastní kontrolu oprávnění.')
         return e,key,sections
     class Navigation(discord.ui.View):

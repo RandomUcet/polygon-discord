@@ -32,6 +32,7 @@ def base_bits(roles,default,member_roles,strip_admin=True):
     return bits & ~ADMIN if strip_admin else bits
 
 def effective(roles,default,member_roles,uid,overwrites,strip_admin=True):
+    member_roles=set(member_roles)
     bits=base_bits(roles,default,member_roles,strip_admin)
     if bits&ADMIN:return discord.Permissions.all().value
     seen=set()
