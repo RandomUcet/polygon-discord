@@ -15,6 +15,8 @@ def schema(db):
     CREATE INDEX IF NOT EXISTS event_notice_due ON event_notices(state,due,id);
     CREATE INDEX IF NOT EXISTS event_notice_member ON event_notices(member,attempted);
     """)
+    if 'retry_at' not in {r['name'] for r in db.execute('PRAGMA table_info(event_notices)')}:
+        db.execute('ALTER TABLE event_notices ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0')
 def enqueue(db,eid,seq,member,kind,due,expires):
     """Caller owns the transaction; no notification for a member without consent."""
     db.execute("""INSERT OR IGNORE INTO event_notices(event,registration,member,kind,due,expires)
@@ -45,9 +47,9 @@ class Notices:
             return self.db.execute("UPDATE event_notices SET state='uncertain',finished=? WHERE state='sending'",(now,)).rowcount
     def due(self,now,limit=15):
         return [dict(r) for r in self.db.execute("""SELECT * FROM event_notices n
-          WHERE state='pending' AND due<=? AND expires>?
+          WHERE state='pending' AND due<=? AND expires>? AND retry_at<=?
           AND (SELECT COUNT(*) FROM event_notices x WHERE x.member=n.member AND x.attempted>?)<5
-          ORDER BY CASE kind WHEN 'cancelled' THEN 0 WHEN 'promotion' THEN 1 ELSE 2 END,due,id LIMIT ?""",(now,now,now-3600,limit))]
+          ORDER BY CASE kind WHEN 'cancelled' THEN 0 WHEN 'promotion' THEN 1 ELSE 2 END,due,id LIMIT ?""",(now,now,now,now-3600,limit))]
     def valid(self,r,now):
         if not self.enabled(r['member']) or not r['due']<=now<r['expires']:return False
         e=self.events.get(r['event'])
@@ -62,8 +64,10 @@ class Notices:
                 return False
             if self.db.execute('SELECT COUNT(*) FROM event_notices WHERE member=? AND attempted>?',(r['member'],now-3600)).fetchone()[0]>=5:return False
             return self.db.execute("UPDATE event_notices SET state='sending',attempted=? WHERE id=? AND state='pending'",(now,r['id'])).rowcount==1
+    def defer(self,r,now):
+        with self.db:self.db.execute("UPDATE event_notices SET retry_at=? WHERE id=? AND state='pending'",(now+300,r['id']))
     def skip(self,r,now):
-        with self.db:self.db.execute("UPDATE event_notices SET state='skipped',finished=? WHERE id=? AND state IN ('pending','sending')",(now,r['id']))
+        with self.db:self.db.execute("UPDATE event_notices SET state='skipped',finished=? WHERE id=? AND state='pending'",(now,r['id']))
     def finish(self,r,state,now,message_id=None):
         if state not in ('sent','unavailable','uncertain'):raise ValueError('Invalid notification outcome')
         with self.db:self.db.execute("UPDATE event_notices SET state=?,finished=?,message_id=? WHERE id=? AND state='sending'",(state,now,str(message_id) if message_id else None,r['id']))

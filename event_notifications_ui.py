@@ -31,11 +31,12 @@ class NotificationService:
                 try:member=await self.recipient(g,r)
                 except discord.NotFound:
                     self.store.skip(r,int(self.clock()));continue
-                except discord.HTTPException:
-                    # No send attempted; leave pending until next poll or expiry.
-                    continue
+                except (discord.HTTPException,asyncio.TimeoutError,OSError):
+                    # No send attempted. Back off so a broken recipient cannot starve the queue.
+                    self.store.defer(r,int(self.clock()));continue
                 if member is None:
                     self.store.skip(r,int(self.clock()));continue
+                if not self.bot.is_ready() or g.unavailable:break
                 now=int(self.clock())
                 if not self.store.claim(r,now):continue
                 text={
@@ -47,6 +48,8 @@ class NotificationService:
                 try:
                     m=await member.send(f"POLYGON | Akce #{r['event']}\n{text}\nAktuální stav: /akce moje na serveru Polygon. Změna upozornění: /akce upozorneni.",allowed_mentions=discord.AllowedMentions.none())
                 except discord.Forbidden:self.store.finish(r,'unavailable',int(self.clock()))
+                except asyncio.CancelledError:
+                    self.store.finish(r,'uncertain',int(self.clock()));raise
                 except (discord.HTTPException,asyncio.TimeoutError,OSError):
                     self.store.finish(r,'uncertain',int(self.clock()))
                 else:self.store.finish(r,'sent',int(self.clock()),m.id)
