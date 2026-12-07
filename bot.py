@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from culture import Culture
+from culture_ui import register as register_culture
 from desk import Desk, PHASES, PRIORITIES, ROUTING
 from desk_ui import register as register_desk, ticket_acl, detect_acl
 from moderation import Moderation
@@ -24,6 +26,7 @@ ARTICLES=Editorial(Path(os.environ.get('POLYGON_DATA','data'))/'editorial.sqlite
 KNOWLEDGE=Knowledge(Path(os.environ.get('POLYGON_DATA','data'))/'knowledge.sqlite3')
 MODERATION=Moderation(Path(os.environ.get('POLYGON_DATA','data'))/'moderation.sqlite3')
 MODERATION.recover()
+CULTURE=Culture(Path(os.environ.get('POLYGON_DATA','data'))/'culture.sqlite3')
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
@@ -431,6 +434,7 @@ async def help_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
+    e.add_field(name='Nápady komunity',value='**/napady pridat** — navrhni zlepšení\n**/napady prehled** — prohlédni návrhy a rozhodnutí\n**/napady detail** — hlasuj o otevřeném návrhu',inline=False)
     e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)
     e.add_field(name='Znalosti',value='**/znalosti hledat** — vyhledávání podle tématu a jazyka\n**/znalosti pridat** — navrhni bezplatný veřejný materiál\n**/znalosti moje** — stav a správa vlastních návrhů',inline=False)
     e.add_field(name='Moderátorská rozhodnutí',value='**/moderace moje** — tvé evidované případy\n**/moderace odvolani** — požádej o nové posouzení vlastního případu',inline=False)
@@ -588,6 +592,8 @@ WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
 DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel)
+
+register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):

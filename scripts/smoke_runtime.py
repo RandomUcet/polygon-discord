@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     async def verify():
         import bot
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
-        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk'}
+        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk','napady'}
         assert expected <= commands, expected-commands
         for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView()):
             assert view.is_persistent(), type(view).__name__
@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {c.name for c in mod.commands}=={'zasah','moje','fronta','detail','odvolani','posoudit','overit'}
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)
         assert {c.name for c in desk.commands}=={'uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled'}
+        ideas=bot.bot.tree.get_command('napady',guild=bot.GUILD_OBJ)
+        assert {c.name for c in ideas.commands}=={'pridat','prehled','moje','fronta','detail','posoudit','rozhodnout','stahnout'}
+        bot.CULTURE.db.close()
         bot.CASES.db.close();bot.ARTICLES.db.close();bot.KNOWLEDGE.db.close();bot.MODERATION.db.close()
         await bot.bot.close()
         print(f'Runtime smoke: {len(commands)} guild commands, persistent views and desk embed')
