@@ -80,3 +80,42 @@ class RecoveryTests(unittest.TestCase):
         p=self.data/'events.sqlite3';db=sqlite3.connect(p);db.execute('CREATE TABLE unrelated(id)');db.close()
         with self.assertRaises(ValueError):self.backup()
         self.assertFalse(self.snap.exists())
+
+    def test_all_eight_real_databases_roundtrip(self):
+        from editorial import Editorial
+        from knowledge import Knowledge
+        from moderation import Moderation
+        from culture import Culture
+        from voice import VoiceRooms
+        from events import Events
+        from challenges import Challenges
+        from observatory import Observatory
+        from recovery import DATABASES
+        stores=[Editorial(self.data/'editorial.sqlite3'),Knowledge(self.data/'knowledge.sqlite3'),
+            Moderation(self.data/'moderation.sqlite3'),Culture(self.data/'culture.sqlite3'),
+            VoiceRooms(self.data/'voice.sqlite3'),Events(self.data/'events.sqlite3'),
+            Challenges(self.data/'challenges.sqlite3')]
+        Observatory(stores[0])
+        room=stores[4].reserve(G+800)
+        for store in stores:store.db.close()
+        m=self.backup();self.assertEqual(m['missing_databases'],[])
+        restore(self.snap,G,self.out)
+        self.assertEqual({p.name for p in (self.out/'runtime').glob('*.sqlite3')},set(DATABASES))
+        r=VoiceRooms(self.out/'runtime'/'voice.sqlite3')
+        self.assertEqual(r.by_owner(G+800)['key'],room['key']);r.db.close()
+        self.assertEqual(verify(self.snap,G),m)
+    def test_corrupted_database_with_recomputed_hash(self):
+        from recovery import digest
+        self.backup()
+        p=self.snap/'runtime'/'cases.sqlite3';p.write_bytes(b'Not a database')
+        manifest=self.snap/'manifest.json';m=json.loads(manifest.read_text())
+        m['files']['runtime/cases.sqlite3']=digest(p);manifest.write_text(json.dumps(m))
+        with self.assertRaises((ValueError,sqlite3.DatabaseError)):verify(self.snap,G)
+    def test_wal_sidecars_not_copied(self):
+        p=self.data/'cases.sqlite3';db=sqlite3.connect(p)
+        db.execute('PRAGMA journal_mode=WAL');db.execute("UPDATE cases SET status='waiting'");db.commit()
+        try:
+            self.backup()
+            self.assertFalse(any(x.name.endswith(('-wal','-shm','-journal')) for x in self.snap.rglob('*')))
+            self.assertEqual(verify(self.snap,G)['missing_databases'],sorted(['editorial.sqlite3','knowledge.sqlite3','moderation.sqlite3','culture.sqlite3','voice.sqlite3','events.sqlite3','challenges.sqlite3']))
+        finally:db.close()

@@ -89,7 +89,10 @@ def snapshot_db(src,dst):
     with dst.open('xb'):os.chmod(dst,0o600)
     a=sqlite3.connect(src.resolve().as_uri()+'?mode=ro',uri=True)
     b=sqlite3.connect(dst)
-    try:a.backup(b);b.commit()
+    try:
+        a.backup(b);b.commit()
+        if b.execute('PRAGMA journal_mode=DELETE').fetchone()[0].lower()!='delete':
+            raise ValueError('Nepodařilo se vytvořit samostatnou databázi: '+dst.name)
     finally:b.close();a.close()
     with dst.open('rb') as fd:os.fsync(fd.fileno())
 
@@ -157,6 +160,7 @@ def verify(root,guild):
     required={'runtime/state.json',*(f'installer/state/{n}' for n in installer_names(guild))}
     if not isinstance(files,dict) or not required<=set(files) or not set(files)<=layout(guild):
         raise ValueError('Neplatný seznam souborů zálohy.')
+    if not isinstance(m['created'],str):raise ValueError('Neplatný čas zálohy.')
     if m['missing_databases']!=sorted(set(DATABASES)-{Path(p).name for p in files}):
         raise ValueError('Seznam chybějících databází nesouhlasí.')
     found=set()
