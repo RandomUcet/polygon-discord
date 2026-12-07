@@ -2,11 +2,13 @@
 import time
 from collections import OrderedDict,deque
 from core import snowflake
+from guard_links import domain,matches,MAX_DOMAINS
 
 RULES={
  'flood':('Zahlcení zprávami',8,8,3,30,2,60),
  'mentions':('Hromadné zmínky',6,1,3,50,1,1),
  'raid':('Nárazový příchod členů',8,60,3,50,10,300),
+ 'links':('Rizikové domény',1,1,1,1,1,1),
 }
 OPEN_LIMIT=2000
 class Guard:
@@ -18,6 +20,7 @@ class Guard:
           rule TEXT PRIMARY KEY, enabled INTEGER NOT NULL, threshold INTEGER NOT NULL,
           window INTEGER NOT NULL, changed_by TEXT, changed INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS guard_domains(domain TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS guard_exemptions(
           kind TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(kind,target)
         );
@@ -52,6 +55,31 @@ class Guard:
                 (int(enabled),n,w,str(snowflake(actor)),int(self.clock()),key))
             if self.audit.ready():self.audit._record('updates','guard_rule_changed',object_id=key,actor=actor)
         self.reset()
+    def domains(self):
+        return [r[0] for r in self.db.execute('SELECT domain FROM guard_domains ORDER BY domain')]
+    def domain_change(self,value,enabled,actor):
+        host=domain(value)
+        with self.db:
+            if enabled:
+                if host not in self.domains() and len(self.domains())>=MAX_DOMAINS:raise ValueError('Limit je 500 domén.')
+                self.db.execute('INSERT OR IGNORE INTO guard_domains VALUES(?)',(host,))
+            else:self.db.execute('DELETE FROM guard_domains WHERE domain=?',(host,))
+            self.db.execute("UPDATE guard_rules SET revision=revision+1 WHERE rule='links'")
+            if self.audit.ready():self.audit._record('updates','guard_domain_changed',object_id='links',actor=actor)
+        self.reset()
+        return host
+    def link_message(self,uid,channel,message,roles,content):
+        if not self.audit.ready() or self.excluded(roles,channel):return None
+        rule=self.rules()['links']
+        if not rule['enabled']:return None
+        count=len(matches(content,self.domains()))
+        if not count:return None
+        now=self.monotonic();key=(uid,'links')
+        q,last=self.windows.pop(key,(deque(maxlen=1),None))
+        hit=last is None or now-last>=60
+        self.windows[key]=(q,now if hit else last)
+        if len(self.windows)>5000:self.windows.popitem(last=False)
+        return self.signal('links',uid,channel,message,count,rule) if hit else None
     def reaction(self,key,mode,actor):
         if key not in ('flood','mentions') or mode not in ('signal','warning'):raise ValueError('Automatické varování je dostupné pouze pro zprávy.')
         with self.db:

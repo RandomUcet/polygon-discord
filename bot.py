@@ -59,6 +59,7 @@ CHALLENGES=Challenges(Path(os.environ.get('POLYGON_DATA','data'))/'challenges.sq
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
 AUDIT_MEMBERS=os.environ.get('POLYGON_AUDIT_MEMBERS','0')=='1'
 MOD_GUARD=os.environ.get('POLYGON_MOD_GUARD','0')=='1'
+GUARD_LINKS=os.environ.get('POLYGON_GUARD_LINKS','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
 
@@ -69,7 +70,7 @@ def embed(title, description, color=ACCENT, section='COMMUNITY'):
 
 class Polygon(discord.Client):
     def __init__(self):
-        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True
+        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True;intents.message_content=GUARD_LINKS
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
     async def setup_hook(self):
@@ -708,7 +709,7 @@ AUDIT_SOURCES=Sources(AUDIT_STORE,AUDIT,GUILD_OBJ)
 KNOWLEDGE.audit=AUDIT_STORE
 RECOGNITION.audit=AUDIT_STORE
 GUARD_STORE=Guard(AUDIT_STORE)
-GUARD=GuardService(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES,AUDIT_MEMBERS)
+GUARD=GuardService(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES,AUDIT_MEMBERS,GUARD_LINKS)
 GUARD.register(embed,respond,check_guild)
 GUARD_REACTIONS=Reactions(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES)
 

@@ -1,11 +1,12 @@
-"""Owner policy configuration and moderator incident review. No automatic sanctions."""
+"""Owner policy configuration and moderator incident review."""
 import discord
 from discord import app_commands
 from guard import RULES
 
 class GuardService:
-    def __init__(self,bot,guild,audit,store,roles,member_events):
+    def __init__(self,bot,guild,audit,store,roles,member_events,content_events=False):
         self.bot,self.guild,self.audit,self.store,self.roles,self.member_events=bot,guild,audit,store,roles,member_events
+        self.content_events=content_events
         self.staff={roles[k] for k in ('Administrator','Moderator') if k in roles}
     def message(self,m):
         if not self.audit.active() or not self.bot.installed or not self.bot.is_ready() or m.author.bot or m.webhook_id or not self.audit.visible_public(m.channel):return
@@ -13,7 +14,11 @@ class GuardService:
         # Count distinct directly mentioned users and roles; everyone/here is a separate high-impact mention.
         count=len({x.id for x in m.mentions})+len({x.id for x in m.role_mentions})
         if m.mention_everyone:count=max(count,self.store.rules()['mentions']['threshold'])
-        return self.store.message(m.author.id,m.channel.id,m.id,[r.id for r in m.author.roles],count)
+        roles=[r.id for r in m.author.roles]
+        ids=self.store.message(m.author.id,m.channel.id,m.id,roles,count)
+        if self.content_events:
+            self.store.link_message(m.author.id,m.channel.id,m.id,roles,m.content)
+        return ids
     def join(self,m):
         if self.member_events and self.audit.active() and self.bot.installed and self.bot.is_ready() and m.guild.id==self.guild.id and not m.bot:
             self.store.join(m.id,[r.id for r in m.roles])
@@ -47,18 +52,41 @@ class GuardService:
             if not await verify(i):return
             e=embed('Polygon | Guard','Pravidla generují signály. Vlastník může u zpráv výslovně povolit automatické evidované varování.',0xE18484,'OPERATIONS / GUARD')
             for k,r in self.store.rules().items():
-                available=self.audit.active() and (k!='raid' or self.member_events)
+                available=self.audit.active() and (k!='raid' or self.member_events) and (k!='links' or self.content_events)
                 e.add_field(name=RULES[k][0],value=f"{'Povoleno' if r['enabled'] else 'Vypnuto'} · {'příjem událostí dostupný' if available else 'příjem neaktivní'}\nLimit {r['threshold']} / {r['window']} s · {r.get('reaction','signal')}",inline=False)
             e.add_field(name='Výjimky',value=str(len(self.store.exemptions())))
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
         @group.command(name='nastavit',description='Vlastník: nastavit pravidlo v režimu detekce')
-        @app_commands.choices(pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items()])
+        @app_commands.choices(pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items() if k!='links'])
         async def configure(i:discord.Interaction,pravidlo:app_commands.Choice[str],povolit:bool,limit:app_commands.Range[int,3,50],sekundy:app_commands.Range[int,1,300],potvrdit:bool=False):
             if not await verify(i,True):return
             if not potvrdit:return await respond(i,'Změna se uloží až s potvrdit:true. Reakce se nastavuje samostatně přes /guard reakce.')
             try:self.store.configure(pravidlo.value,povolit,limit,sekundy,i.user.id)
             except ValueError as exc:return await respond(i,str(exc))
             await respond(i,'Pravidlo uloženo. Pokud audit není aktivní, detekce neběží.')
+        @group.command(name='odkazy',description='Vlastník: zapnout detekci domén ze seznamu Guard')
+        async def links(i:discord.Interaction,povolit:bool,potvrdit:bool=False):
+            if not await verify(i,True):return
+            if povolit and not self.content_events:return await respond(i,'Nejprve je nutné výslovně povolit Message Content Intent a POLYGON_GUARD_LINKS=1.')
+            if not potvrdit:return await respond(i,'Detekce zpracuje odkazy pouze ve vybraných veřejných kanálech. Neukládá obsah a neotevírá URL. Potvrď potvrdit:true.')
+            self.store.configure('links',povolit,1,1,i.user.id)
+            await respond(i,'Nastavení uloženo. Detekce vyžaduje aktivní audit; shoda vytváří pouze incident.')
+        @group.command(name='domena',description='Vlastník: přidat nebo odebrat doménu včetně subdomén')
+        async def edit_domain(i:discord.Interaction,domena:str,povolit:bool,potvrdit:bool=False):
+            if not await verify(i,True):return
+            if not potvrdit:return await respond(i,'Záznam platí pro celou doménu i její subdomény. Ověř rozsah a potvrď potvrdit:true.')
+            try:host=self.store.domain_change(domena,povolit,i.user.id)
+            except ValueError as exc:return await respond(i,str(exc))
+            await respond(i,'Seznam domén aktualizován.')
+        @group.command(name='domeny',description='Neveřejný přehled spravovaných domén')
+        async def domains(i:discord.Interaction,strana:app_commands.Range[int,1,25]=1):
+            if not await verify(i):return
+            rows=self.store.domains()
+            e=embed('Polygon | Rizikové domény','Lokální seznam nastavený vlastníkem. Nejde o globální reputační databázi ani důkaz podvodu.',0xE18484,'OPERATIONS / GUARD')
+            for n,h in enumerate(rows[(strana-1)*20:strana*20],start=(strana-1)*20+1):
+                e.add_field(name=f'#{n}',value=h.replace('.','[.]'),inline=False)
+            if not e.fields:e.add_field(name='Seznam',value='Na této straně nejsou záznamy.')
+            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
         @group.command(name='reakce',description='Vlastník: nastavit signál nebo automatické evidované varování')
         @app_commands.choices(pravidlo=[app_commands.Choice(name=RULES[k][0],value=k) for k in ('flood','mentions')],rezim=[app_commands.Choice(name='Pouze signál',value='signal'),app_commands.Choice(name='Evidované varování',value='warning')])
         async def reaction(i:discord.Interaction,pravidlo:app_commands.Choice[str],rezim:app_commands.Choice[str],potvrdit:bool=False):

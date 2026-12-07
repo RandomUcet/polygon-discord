@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (state/f'{guild}.json').write_text(json.dumps(roles))
     (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
     os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
-    for key in ('DISCORD_TOKEN','POLYGON_CYRIS_ORIGIN','POLYGON_INTRANET_ORIGIN','POLYGON_GITHUB_RELEASE','POLYGON_EVENT_DM','POLYGON_OBSERVATORY','POLYGON_AUDIT_MEMBERS','POLYGON_MOD_GUARD'):os.environ.pop(key,None)
+    for key in ('DISCORD_TOKEN','POLYGON_CYRIS_ORIGIN','POLYGON_INTRANET_ORIGIN','POLYGON_GITHUB_RELEASE','POLYGON_EVENT_DM','POLYGON_OBSERVATORY','POLYGON_AUDIT_MEMBERS','POLYGON_MOD_GUARD','POLYGON_GUARD_LINKS'):os.environ.pop(key,None)
     import asyncio
     async def verify():
         import bot
@@ -47,8 +47,9 @@ with tempfile.TemporaryDirectory() as tmp:
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
         assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
-        assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','reakce','vyjimka','vyjimky','fronta','detail','uzavrit'}
+        assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','uzavrit'}
         assert not any(r['enabled'] for r in bot.GUARD_STORE.rules().values())
+        assert not bot.GUARD_LINKS
         assert not bot.AUDIT.active() and not bot.MOD_GUARD
         assert not bot.NOTIFICATIONS.enabled
         assert set(bot.WORKERS)==set(bot.HEALTH.cycles)
