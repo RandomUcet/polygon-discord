@@ -1,0 +1,120 @@
+import tempfile,unittest,asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock,MagicMock
+import discord
+from discord import app_commands
+from desk import Desk
+from desk_ui import register,ticket_acl,detect_acl
+
+class DeskUITests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.store=Desk(Path(self.tmp.name)/'cases.sqlite3')
+        self.client=discord.Client(intents=discord.Intents.none())
+        self.tree=app_commands.CommandTree(self.client)
+        self.gobj=discord.Object(id=123)
+        self.uid=200000000000000001
+        self.requester=self.member(self.uid,[])
+        self.moderator=self.member(10,[discord.Object(id=111)])
+        self.manager=self.member(11,[discord.Object(id=112)])
+        self.other=self.member(12,[])
+        self.me=discord.Object(id=900)
+        self.roles=[discord.Object(id=111),discord.Object(id=112)]
+        self.g=SimpleNamespace(id=123,owner_id=99,default_role=discord.Object(id=123),me=self.me)
+        self.members={x.id:x for x in [self.requester,self.moderator,self.manager,self.other]}
+        self.g.fetch_member=AsyncMock(side_effect=lambda uid:self.members[uid])
+        self.c=MagicMock(spec=discord.TextChannel)
+        self.c.id=300;self.c.guild=self.g;self.c.category_id=400;self.c.topic=f'POLYGON-TICKET:v1:{self.uid}:support'
+        self.c.overwrites=ticket_acl(self.g,self.requester,self.roles,False)
+        self.c.permissions_for.return_value=SimpleNamespace(view_channel=True)
+        async def edit(**kwargs):self.c.overwrites=kwargs['overwrites']
+        self.c.edit=AsyncMock(side_effect=edit)
+        self.g.fetch_channels=AsyncMock(return_value=[self.c])
+        self.bot=SimpleNamespace(tree=self.tree,installed=True,lock=asyncio.Lock(),fetch_channel=AsyncMock(return_value=self.c))
+        self.state=SimpleNamespace(get=lambda k:400 if k=='cases' else None)
+        self.refresh=AsyncMock()
+        async def respond(i,text):
+            if i.response.is_done():await i.followup.send(text,ephemeral=True)
+            else:await i.response.send_message(text,ephemeral=True)
+        self.group=register(self.bot,self.gobj,{'Moderator':111,'Administrator':112},self.state,self.store,
+            lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==123,
+            lambda g:self.roles,self.refresh)
+        self.store.save(300,'active',10,42);self.store.track(300,self.uid,'support')
+    async def asyncTearDown(self):
+        self.store.db.close();await self.client.close();self.tmp.cleanup()
+    def member(self,uid,roles):
+        # Discord role and member objects are hashable by ID; preserve that behavior.
+        m=MagicMock(spec=discord.Member)
+        m.id=uid;m.roles=roles;m.bot=False;m.pending=False
+        return m
+    def interaction(self,user=None):
+        response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock())
+        response.is_done=lambda:bool(response.defer.await_count or response.send_message.await_count)
+        return SimpleNamespace(guild=self.g,user=user or self.requester,channel_id=300,response=response,followup=SimpleNamespace(send=AsyncMock()))
+    async def cmd(self,name,i,*args):await self.group.get_command(name).callback(i,*args)
+    async def confirm(self,i,action='uzavrit'):
+        await self.cmd(action,i,'Případ vyřešen')
+        v=i.followup.send.call_args.kwargs['view']
+        await v.children[0].callback(i)
+    async def test_close_then_reopen_same_channel(self):
+        i=self.interaction();await self.confirm(i)
+        self.assertEqual(self.store.phase(300),'closed')
+        self.assertTrue(detect_acl(self.c.overwrites,ticket_acl(self.g,self.requester,self.roles,False),ticket_acl(self.g,self.requester,self.roles,True)))
+        self.assertEqual(self.c.edit.await_count,1)
+        self.assertEqual(self.store.get(300)['intro'],'42')
+        j=self.interaction();await self.confirm(j,'otevrit')
+        self.assertEqual(self.store.phase(300),'open')
+        self.assertEqual(self.store.get(300)['status'],'open')
+        self.assertEqual(self.c.edit.await_count,2)
+    async def test_requires_confirmation(self):
+        i=self.interaction();await self.cmd('uzavrit',i,'Hotovo')
+        self.c.edit.assert_not_awaited();self.assertEqual(self.store.phase(300),'open')
+    async def test_unknown_acl_never_overwritten(self):
+        self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        i=self.interaction();await self.cmd('uzavrit',i,'Hotovo')
+        self.c.edit.assert_not_awaited();self.assertNotIn('view',i.followup.send.call_args.kwargs)
+    async def test_ambiguous_edit_not_retried(self):
+        self.c.edit.side_effect=RuntimeError('connection failed')
+        i=self.interaction();await self.confirm(i)
+        self.assertEqual(self.store.phase(300),'closing')
+        j=self.interaction();await self.cmd('uzavrit',j,'Hotovo')
+        self.c.edit.assert_awaited_once()
+        k=self.interaction(self.manager);await self.cmd('overit',k)
+        self.assertEqual(self.store.phase(300),'open')
+        self.c.edit.assert_awaited_once()
+    async def test_unrelated_member_denied(self):
+        i=self.interaction(self.other);await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_staff_role_loss_after_preview(self):
+        i=self.interaction(self.moderator);await self.cmd('uzavrit',i,'Hotovo')
+        v=i.followup.send.call_args.kwargs['view'];self.moderator.roles=[]
+        await v.children[0].callback(i)
+        self.c.edit.assert_not_awaited()
+    async def test_transfer_only_current_staff(self):
+        i=self.interaction(self.moderator);await self.cmd('predat',i,self.other,'Předání')
+        self.assertEqual(self.store.get(300)['assignee'],'10')
+        j=self.interaction(self.moderator);await self.cmd('predat',j,self.manager,'Předání')
+        self.assertEqual(self.store.get(300)['assignee'],'11')
+        self.c.edit.assert_not_awaited()
+    async def test_duplicate_active_case_prevents_reopen(self):
+        await self.confirm(self.interaction())
+        other=MagicMock(spec=discord.TextChannel)
+        other.id=301;other.category_id=400;other.topic=self.c.topic
+        self.g.fetch_channels.return_value=[self.c,other]
+        await self.confirm(self.interaction(),'otevrit')
+        self.assertEqual(self.store.phase(300),'closed')
+        self.c.edit.assert_awaited_once()
+    async def test_rating_private_and_only_owner(self):
+        await self.confirm(self.interaction())
+        await self.cmd('hodnoceni',self.interaction(self.moderator),5)
+        self.assertIsNone(self.store.meta(300)['rating'])
+        await self.cmd('hodnoceni',self.interaction(),4)
+        self.assertEqual(self.store.meta(300)['rating'],4)
+    async def test_closed_acl_blocks_threads(self):
+        mapping=ticket_acl(self.g,self.requester,self.roles,True)
+        ow=mapping[self.requester]
+        self.assertFalse(ow.send_messages)
+        self.assertFalse(ow.send_messages_in_threads)
+        self.assertFalse(ow.create_private_threads)
+        self.assertFalse(ow.create_public_threads)
+        self.assertTrue(ow.read_message_history)
