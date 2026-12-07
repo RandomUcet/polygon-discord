@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     async def verify():
         import bot
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
-        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk','napady'}
+        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','znalosti','zacni','role','profil','moderace','desk','napady','voice'}
         assert expected <= commands, expected-commands
         for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel()):
             assert view.is_persistent(), type(view).__name__
@@ -29,6 +29,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {c.name for c in desk.commands}=={'uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled'}
         ideas=bot.bot.tree.get_command('napady',guild=bot.GUILD_OBJ)
         assert {c.name for c in ideas.commands}=={'pridat','prehled','moje','fronta','detail','posoudit','rozhodnout','stahnout','skryt'}
+        voice=bot.bot.tree.get_command('voice',guild=bot.GUILD_OBJ)
+        assert {c.name for c in voice.commands}=={'panel','nazev','limit','predat','aktivovat','diagnostika','uvolnit-rezervaci'}
+        assert bot.bot.intents.voice_states
+        assert not bot.bot.intents.members and not bot.bot.intents.message_content
+        assert bot.bot._connection.member_cache_flags.voice and not bot.bot._connection.member_cache_flags.joined
+        bot.VOICE_ROOMS.db.close()
         bot.CULTURE.db.close()
         bot.CASES.db.close();bot.ARTICLES.db.close();bot.KNOWLEDGE.db.close();bot.MODERATION.db.close()
         await bot.bot.close()
