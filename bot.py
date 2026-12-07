@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from moderation import Moderation
+from moderation_ui import register as register_moderation
 from knowledge import Knowledge
 from knowledge_ui import register as register_knowledge
 from community_ui import register as register_community, sync_welcome_panel
@@ -18,6 +20,8 @@ STATE=State(Path(os.environ.get('POLYGON_DATA','data'))/'state.json',GUILD_ID)
 CASES=Cases(Path(os.environ.get('POLYGON_DATA','data'))/'cases.sqlite3')
 ARTICLES=Editorial(Path(os.environ.get('POLYGON_DATA','data'))/'editorial.sqlite3')
 KNOWLEDGE=Knowledge(Path(os.environ.get('POLYGON_DATA','data'))/'knowledge.sqlite3')
+MODERATION=Moderation(Path(os.environ.get('POLYGON_DATA','data'))/'moderation.sqlite3')
+MODERATION.recover()
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 ACCENT=0xE6C57C
@@ -403,6 +407,8 @@ async def help_command(i:discord.Interaction):
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
     e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)
     e.add_field(name='Znalosti',value='**/znalosti hledat** — vyhledávání podle tématu a jazyka\n**/znalosti pridat** — navrhni bezplatný veřejný materiál\n**/znalosti moje** — stav a správa vlastních návrhů',inline=False)
+    e.add_field(name='Moderátorská rozhodnutí',value='**/moderace moje** — tvé evidované případy\n**/moderace odvolani** — požádej o nové posouzení vlastního případu',inline=False)
+    if is_staff(i):e.add_field(name='Moderátorské centrum',value='**/moderace zasah** — varování nebo timeout s potvrzením\n**/moderace fronta** — neveřejná evidence a odvolání',inline=False)
     e.add_field(name='Uvnitř ticketu',value='`/ticket-info` — přehled\n`/ticket-close` — uzavření po potvrzení. Pozor: kanál bude odstraněn.',inline=False)
     if is_staff(i):e.add_field(name='Moderace',value='`/ticket-fronta` — přehled případů\n`/ticket-prevzit` — převzetí\n`/ticket-stav` — změna stavu. Používej podle skutečného průběhu řešení.',inline=False)
     if any(authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2]) for p in PUBLISH.values()):e.add_field(name='Redakce',value='`/redakce` — formulář a náhled\n`/publikovat` — text a náhled. Obě cesty ukládají koncept ke schválení. `/redakcni-fronta` · `/redakcni-detail` · `/redakcni-rozhodnuti` · `/moje-clanky` · `/redakcni-stahnout`.',inline=False)
@@ -552,6 +558,8 @@ async def editorial_worker():
 
 register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
 WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild)
+
+register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
 
 @bot.tree.error
 async def error(i,error):
