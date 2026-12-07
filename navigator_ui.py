@@ -34,6 +34,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         if key=='start':
             field('Začni tady','**/zacni** — průvodce prvními kroky.',link(objects,'rules','directory'))
             field('Tvůj profil','**/role** — dobrovolné zájmy a oznámení.\n**/profil** — přehled tvých rolí.')
+            field('Můj pokrok','**/prehledy moje** — osobní souhrn.\n**/prehledy odznaky** — soukromá ocenění.')
             if 'general' in visible:field('Potkej ostatní','Představ se, sdílej projekty nebo se zapoj do diskuse.',link(objects,'general','intro','show'))
         elif key=='learn':
             if 'help' in visible:field('Poradna','Zeptej se komunity, pokud potřebuješ poradit.',link(objects,'help'))
@@ -63,6 +64,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'ideas' in team:field('Komunitní návrhy','**/napady fronta** · **/napady rozhodnout**')
             if 'editorial' in team:field('Redakce','**/redakce** · **/redakcni-fronta** · **/moje-clanky**')
             if 'observatory' in team:field('Observatory','**/observatory fronta** · **/observatory stav**')
+            if i.user.id==i.guild.owner_id:field('Community Intelligence','**/prehledy souhrn** — agregovaný report.\n**/prehledy provoz** — stav front.')
             if 'control' in team:field('Control Centre','**/system kontrola** — globální diagnostika.\n**/system opravneni** — projekce ACL (pouze vlastník serveru).')
         field('Orientace','Nabídka vychází z aktuálně dostupného stavu Discordu. Každá akce má vlastní kontrolu oprávnění.')
         return e,key,sections
