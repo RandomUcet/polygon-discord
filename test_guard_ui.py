@@ -56,3 +56,29 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         self.audit.visible_public.return_value=False
         self.s.message(SimpleNamespace(author=SimpleNamespace(bot=False),webhook_id=None,channel=None))
         self.store.message.assert_not_called()
+
+    async def test_link_activation_requires_content_intent(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        await self.group.get_command('odkazy').callback(i,True,True)
+        self.store.configure.assert_not_called()
+    async def test_link_activation_requires_confirmation(self):
+        self.s.content_events=True
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        await self.group.get_command('odkazy').callback(i,True,False)
+        self.store.configure.assert_not_called()
+        j=self.interaction()
+        await self.group.get_command('odkazy').callback(j,True,True)
+        self.store.configure.assert_called_once_with('links',True,1,1,99)
+    async def test_disabled_intent_does_not_read_content(self):
+        author=MagicMock(spec=discord.Member);author.id=10;author.bot=False;author.roles=[]
+        message=SimpleNamespace(author=author,webhook_id=None,channel=SimpleNamespace(id=100),id=200,mentions=[],role_mentions=[],mention_everyone=False)
+        self.s.message(message)
+        self.store.link_message.assert_not_called()
+    async def test_content_only_for_allowed_channels(self):
+        self.s.content_events=True
+        author=MagicMock(spec=discord.Member);author.id=10;author.bot=False;author.roles=[]
+        message=SimpleNamespace(author=author,webhook_id=None,channel=SimpleNamespace(id=100),id=200,mentions=[],role_mentions=[],mention_everyone=False,content='test')
+        self.audit.visible_public.return_value=False
+        self.s.message(message);self.store.link_message.assert_not_called()
+        self.audit.visible_public.return_value=True
+        self.s.message(message);self.store.link_message.assert_called_once_with(10,100,200,[],'test')

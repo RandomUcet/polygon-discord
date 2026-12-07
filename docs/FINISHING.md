@@ -13,3 +13,5 @@ No additional unrequested product workstreams. Owner wants rapid completion and 
 Development candidate and production readiness are distinct. Current repository CI is evidence of automated checks only. Dec 8 is owner's desired milestone, not a release commitment. Do not waive gates to meet a date.
 
 Audit destination expansion: all 17 requested channels now have actual bounded source adapters in the integration branch. Remaining coverage is invite attribution, Discord audit-log actor correlation, complete resource/achievement/automation lifecycle coverage, full retention and live verification. See AUDIT.md. Do not equate destination count with complete logging coverage.
+
+Anti-Scam increment: optional local configured domain detection, signal-only and no external URL fetch. Empty list by default; live intent and content boundaries need verification. External reputation and automatic link actions are not implemented. This is partial coverage, not a fully validated replacement for native AutoMod.
