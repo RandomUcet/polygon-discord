@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --create-home polygon && mkdir /data && chown polygon:polygon /data
-COPY bot.py core.py experience.py editorial.py knowledge.py knowledge_ui.py community_roles.py community_ui.py moderation.py moderation_ui.py desk.py desk_ui.py culture.py culture_ui.py voice.py voice_ui.py events.py events_ui.py runtime_lock.py run.py ./
+COPY bot.py core.py experience.py editorial.py knowledge.py knowledge_ui.py community_roles.py community_ui.py moderation.py moderation_ui.py desk.py desk_ui.py culture.py culture_ui.py voice.py voice_ui.py events.py events_ui.py observatory.py observatory_ui.py runtime_lock.py run.py ./
 USER polygon
 ENV POLYGON_DATA=/data POLYGON_INSTALLER=/installer PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 CMD ["python","run.py"]

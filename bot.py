@@ -1,5 +1,7 @@
 import asyncio, logging, os, sys, math
 from editorial import Editorial
+from observatory import Observatory
+from observatory_ui import ObservatoryService
 from events import Events
 from events_ui import register as register_events, sync_events_panel
 from voice import VoiceRooms
@@ -64,6 +66,7 @@ class Polygon(discord.Client):
                     self.installed=True
             if not stats.is_running():stats.start()
             if not voice_worker.is_running():voice_worker.start()
+            if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
             if not editorial_worker.is_running():
                 ARTICLES.recover();editorial_worker.start()
         except Exception:
@@ -619,6 +622,13 @@ async def voice_worker():
     if g is not None:await VOICE.sweep(g)
 
 EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
+
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,Observatory(ARTICLES),embed,respond,check_guild,publication_target,os.environ.get('POLYGON_OBSERVATORY','0')=='1')
+OBSERVATORY.register()
+
+@tasks.loop(hours=1)
+async def observatory_worker():
+    if bot.installed:await OBSERVATORY.collect()
 
 @bot.tree.error
 async def error(i,error):
