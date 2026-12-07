@@ -19,6 +19,24 @@ jobs:
       - run: python -m unittest discover -s . -p 'test_*.py' -v
       - run: python scripts/smoke_runtime.py
       - run: python -m compileall -q bot.py core.py experience.py start.py installer
+      - name: Build and verify commit-bound development archive
+        if: matrix.python == '3.12'
+        run: |
+          python scripts/package_candidate.py build --commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/polygon-development.zip"
+          python scripts/package_candidate.py verify "$RUNNER_TEMP/polygon-development.zip" --commit "$(git rev-parse HEAD)"
+          mkdir "$RUNNER_TEMP/polygon-package"
+          python -m zipfile -e "$RUNNER_TEMP/polygon-development.zip" "$RUNNER_TEMP/polygon-package"
+          cd "$RUNNER_TEMP/polygon-package/Polygon-3.0-development"
+          python scripts/smoke_runtime.py
+          python prepare_upgrade.py --help
+      - name: Store development archive for review only
+        if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: polygon-development-${{ github.sha }}
+          path: ${{ runner.temp }}/polygon-development.zip
+          retention-days: 7
+          if-no-files-found: error
   installer:
     runs-on: ubuntu-latest
     steps:
