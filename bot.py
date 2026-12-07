@@ -18,6 +18,8 @@ from challenge_ui import register as register_challenges, sync_challenge_panel
 from observatory import Observatory
 from observatory_ui import ObservatoryService
 from events import Events
+from opportunities import Opportunities
+from opportunities_ui import register as register_opportunities
 from event_notifications import Notices
 from event_notifications_ui import NotificationService
 from events_ui import register as register_events, sync_events_panel
@@ -751,6 +753,8 @@ async def voice_worker():
     if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('voice',lambda:VOICE.sweep(g))
 
 EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
+OPPORTUNITIES=Opportunities(EVENTS)
+register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
 
 OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,Observatory(ARTICLES),embed,respond,check_guild,publication_target,os.environ.get('POLYGON_OBSERVATORY','0')=='1')
 OBSERVATORY.register()
