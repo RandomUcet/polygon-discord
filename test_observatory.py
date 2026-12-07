@@ -56,6 +56,40 @@ class ObservatoryTests(unittest.TestCase):
         obj={'count':1,'vulnerabilities':[{'cveID':'CVE-2027-1234','vendorProject':'Vendor','product':'Product','dateAdded':date}]}
         rows=parse_feed('kev',json.dumps(obj).encode(),NOW)
         self.assertEqual(rows[0][1],'CVE-2027-1234')
-        self.assertIn('CISA', 'CISA KEV')
+        self.assertEqual(rows[0][3],'https://www.cisa.gov/known-exploited-vulnerabilities-catalog')
     def test_incomplete_kev_rejected(self):
         with self.assertRaises(ValueError):parse_feed('kev',b'{"count":2,"vulnerabilities":[]}',NOW)
+
+    def test_atom(self):
+        from observatory import parse_date
+        now=parse_date('2027-01-15T12:00:00+00:00')
+        xml=b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Feature</title><link href="https://github.blog/changelog/feature/"/><published>2027-01-15T08:00:00Z</published></entry></feed>'
+        self.assertEqual(len(parse_feed('github',xml,now)),1)
+    def test_transaction_rolls_back_on_invalid_article(self):
+        cid=self.seed()
+        with self.assertRaises(ValueError):self.o.convert(cid,AUTHOR,'','Body',NOW)
+        self.assertEqual(self.o.get(cid)['status'],'pending')
+        self.assertEqual(self.ed.list(['brief']),[])
+    def test_network_refuses_redirect_and_compression(self):
+        from observatory import bounded_fetch
+        from unittest.mock import patch,MagicMock
+        for status,encoding in ((302,'identity'),(200,'gzip')):
+            with patch('observatory.http.client.HTTPSConnection') as conn:
+                response=conn.return_value.getresponse.return_value
+                response.status=status
+                response.getheader.side_effect=lambda k,d=None:encoding if k=='Content-Encoding' else d
+                with self.assertRaises(ValueError):bounded_fetch('github')
+                response.read1.assert_not_called()
+                conn.return_value.close.assert_called_once()
+    def test_network_bounded_payload(self):
+        from observatory import bounded_fetch
+        from unittest.mock import patch
+        with patch('observatory.MAX_BYTES',4),patch('observatory.http.client.HTTPSConnection') as conn:
+            response=conn.return_value.getresponse.return_value
+            response.status=200
+            response.getheader.side_effect=lambda k,d=None:d
+            response.read1.return_value=b'12345'
+            with self.assertRaises(ValueError):bounded_fetch('github')
+            conn.return_value.close.assert_called_once()
+    def test_long_link_rejected(self):
+        with self.assertRaises(ValueError):github_url('https://github.blog/changelog/'+'x'*500)

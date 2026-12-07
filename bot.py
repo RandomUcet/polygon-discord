@@ -451,6 +451,7 @@ async def help_command(i:discord.Interaction):
     e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
     e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
     e.add_field(name='Nápady komunity',value='**/napady pridat** — navrhni zlepšení\n**/napady prehled** — prohlédni návrhy a rozhodnutí\n**/napady detail** — hlasuj o otevřeném návrhu',inline=False)
+    if is_staff(i):e.add_field(name='Observatory',value='**/observatory fronta** — zdrojové podněty · **/observatory stav** — stav sběru',inline=False)
     e.add_field(name='Akce Polygonu',value='**/akce prehled** — kalendář · **/akce detail** — program a registrace · **/akce moje** — stav tvé registrace',inline=False)
     e.add_field(name='Hlasové místnosti',value='**/voice panel** — průvodce a ovládání dočasné místnosti. Aktivuje vlastník serveru.',inline=False)
     e.add_field(name='Tvůj profil',value='**/zacni** — průvodce komunitou\n**/role** — vyber nebo odeber zájmové role\n**/profil** — soukromý přehled dobrovolných rolí',inline=False)

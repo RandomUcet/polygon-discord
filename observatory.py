@@ -54,7 +54,9 @@ def github_url(value):
     u=urlsplit(value)
     if u.scheme!='https' or u.netloc!='github.blog' or not u.path.startswith('/changelog/') or any(c.isspace() or c in '<>\\' for c in value):
         raise ValueError('Neplatný odkaz.')
-    return urlunsplit(('https','github.blog',u.path.rstrip('/')+'/', '', ''))
+    result=urlunsplit(('https','github.blog',u.path.rstrip('/')+'/', '', ''))
+    if len(result)>500:raise ValueError('Odkaz překročil limit.')
+    return result
 
 def parse_date(value):
     try:d=dt.datetime.fromisoformat(value.replace('Z','+00:00'))
@@ -71,6 +73,7 @@ def parse_feed(key,data,now=None):
             out[identity]=(key,identity,clean(title,180),url,stamp)
     if key=='kev':
         obj=json.loads(data)
+        if not isinstance(obj,dict):raise ValueError('Neplatný katalog.')
         rows=obj['vulnerabilities']
         if not isinstance(rows,list) or obj.get('count')!=len(rows):raise ValueError('Neúplný katalog.')
         for r in rows:
