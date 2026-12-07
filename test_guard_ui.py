@@ -1,0 +1,58 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock,MagicMock
+import discord
+from discord import app_commands
+from guard_ui import GuardService
+from guard import RULES
+class GuardUITests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.client=discord.Client(intents=discord.Intents.none());self.tree=app_commands.CommandTree(self.client)
+        self.guild=discord.Object(id=123)
+        self.bot=SimpleNamespace(tree=self.tree,installed=True,is_ready=lambda:True)
+        self.audit=MagicMock();self.audit.active.return_value=True;self.audit.visible_public.return_value=True
+        self.store=MagicMock();self.store.rules.return_value={k:{'enabled':False,'threshold':v[1],'window':v[2]} for k,v in RULES.items()}
+        self.g=SimpleNamespace(id=123,owner_id=99,fetch_member=AsyncMock(),fetch_roles=AsyncMock())
+        self.s=GuardService(self.bot,self.guild,self.audit,self.store,{'Moderator':5},False)
+        async def respond(i,text):
+            if i.response.is_done():await i.followup.send(text,ephemeral=True)
+            else:await i.response.send_message(text,ephemeral=True)
+        self.group=self.s.register(lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==123)
+    async def asyncTearDown(self):await self.client.close()
+    def interaction(self,uid=99,roles=()):
+        user=SimpleNamespace(id=uid,bot=False,pending=False,is_timed_out=lambda:False,roles=[discord.Object(id=x) for x in roles],guild_permissions=discord.Permissions(moderate_members=True),_roles=roles)
+        response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock())
+        response.is_done=lambda:bool(response.defer.await_count or response.send_message.await_count)
+        return SimpleNamespace(guild=self.g,user=user,response=response,followup=SimpleNamespace(send=AsyncMock()))
+    async def test_owner_config_confirmation(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        cmd=self.group.get_command('nastavit').callback
+        await cmd(i,app_commands.Choice(name='Flood',value='flood'),True,8,8,False)
+        self.store.configure.assert_not_called()
+        j=self.interaction()
+        await cmd(j,app_commands.Choice(name='Flood',value='flood'),True,8,8,True)
+        self.store.configure.assert_called_once_with('flood',True,8,8,99)
+    async def test_moderator_cannot_change_policy(self):
+        i=self.interaction(10,[5])
+        await self.group.get_command('nastavit').callback(i,app_commands.Choice(name='Flood',value='flood'),True,8,8,True)
+        self.store.configure.assert_not_called();self.g.fetch_member.assert_not_awaited()
+    async def test_member_cannot_read_incidents(self):
+        i=self.interaction(10)
+        await self.group.get_command('fronta').callback(i)
+        self.store.list.assert_not_called()
+    async def test_moderator_role_loss(self):
+        i=self.interaction(10,[5]);self.g.fetch_member.return_value=self.interaction(10).user
+        self.g.fetch_roles.return_value=[SimpleNamespace(id=123,permissions=discord.Permissions.none())]
+        await self.group.get_command('fronta').callback(i)
+        self.store.list.assert_not_called()
+    async def test_raid_disabled_without_member_events(self):
+        self.s.join(SimpleNamespace(guild=self.g,bot=False,id=100,roles=[]))
+        self.store.join.assert_not_called()
+    async def test_mentions_metadata_no_content(self):
+        author=MagicMock(spec=discord.Member);author.id=10;author.bot=False;author.roles=[]
+        message=SimpleNamespace(author=author,webhook_id=None,channel=SimpleNamespace(id=100),id=200,mentions=[discord.Object(id=1),discord.Object(id=1)],role_mentions=[discord.Object(id=2)],mention_everyone=False)
+        self.s.message(message);self.store.message.assert_called_once_with(10,100,200,[],2)
+    async def test_private_message_ignored(self):
+        self.audit.visible_public.return_value=False
+        self.s.message(SimpleNamespace(author=SimpleNamespace(bot=False),webhook_id=None,channel=None))
+        self.store.message.assert_not_called()

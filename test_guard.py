@@ -1,0 +1,93 @@
+import tempfile,unittest,time
+from pathlib import Path
+from desk import Desk
+from moderation import Moderation
+from audit_stream import AuditStream
+from guard import Guard
+A=100000000000000001
+B=A+1
+C=A+2
+CH=A+3
+M=A+4
+class GuardTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();p=Path(self.tmp.name)
+        self.m=Moderation(p/'mod.db');self.d=Desk(p/'desk.db')
+        self.now=int(time.time());self.mono=0
+        self.a=AuditStream(self.m,self.d,lambda:self.now);self.a.start()
+        self.g=Guard(self.a,lambda:self.now,lambda:self.mono)
+    def tearDown(self):
+        self.m.db.close();self.d.db.close();self.tmp.cleanup()
+    def configure(self,key,n=3,w=8):
+        self.g.configure(key,True,n,w,B)
+    def hit(self):
+        self.configure('mentions',3,1)
+        return self.g.message(A,CH,M,[],3)[0]
+    def test_default_off(self):
+        self.assertFalse(any(x['enabled'] for x in self.g.rules().values()))
+        self.assertEqual(self.g.message(A,CH,M,[],100),[])
+    def test_flood_and_cooldown(self):
+        self.configure('flood')
+        self.assertEqual(self.g.message(A,CH,M,[],0),[])
+        self.assertEqual(self.g.message(A,CH,M+1,[],0),[])
+        ids=self.g.message(A,CH,M+2,[],0);self.assertEqual(len(ids),1)
+        self.assertEqual(self.g.get(ids[0])['observed'],3)
+        self.assertEqual(self.g.message(A,CH,M+3,[],0),[])
+        self.mono=61
+        for _ in range(2):self.assertEqual(self.g.message(A,CH,M,[],0),[])
+        self.assertEqual(len(self.g.message(A,CH,M,[],0)),1)
+    def test_window_expires(self):
+        self.configure('flood')
+        self.g.message(A,CH,M,[],0);self.g.message(A,CH,M+1,[],0)
+        self.mono=9;self.assertEqual(self.g.message(A,CH,M+2,[],0),[])
+    def test_role_and_channel_exemptions(self):
+        self.configure('mentions',3,1)
+        self.g.exempt('role',C,True,B)
+        self.assertEqual(self.g.message(A,CH,M,[C],20),[])
+        self.g.exempt('channel',CH,True,B)
+        self.assertEqual(self.g.message(A,CH,M,[],20),[])
+        self.g.exempt('channel',CH,False,B)
+        self.assertEqual(len(self.g.message(A,CH,M,[],20)),1)
+    def test_raid_distinct_and_aggregate(self):
+        self.configure('raid',3,60)
+        self.assertIsNone(self.g.join(A,[]));self.assertIsNone(self.g.join(A,[]))
+        self.assertIsNone(self.g.join(B,[]));cid=self.g.join(C,[])
+        row=self.g.get(cid);self.assertEqual(row['observed'],3)
+        self.assertIsNone(row['subject']);self.assertIsNone(row['message'])
+    def test_inactive_no_signal(self):
+        self.configure('mentions',3,1);self.a.pause()
+        self.assertEqual(self.g.message(A,CH,M,[],20),[])
+    def test_invalid_limits(self):
+        for k,n,w in [('flood',2,8),('mentions',3,2),('raid',3,2)]:
+            with self.assertRaises(ValueError):self.configure(k,n,w)
+    def test_independent_review(self):
+        cid=self.hit()
+        with self.assertRaises(ValueError):self.g.resolve(cid,A,'confirmed')
+        self.g.resolve(cid,B,'dismissed')
+        self.assertEqual(self.g.get(cid)['state'],'dismissed')
+        with self.assertRaises(ValueError):self.g.resolve(cid,C,'confirmed')
+    def test_link_same_member_applied_only(self):
+        cid=self.hit()
+        other=self.m.create(C,B,'warning',0,'Other')
+        pending=self.m.create(A,B,'timeout',5,'Pending')
+        for case in (other,pending):
+            with self.assertRaises(ValueError):self.g.resolve(cid,B,'linked',case['id'])
+        self.m.finish(pending['id'],True)
+        self.g.resolve(cid,B,'linked',pending['id'])
+        self.assertEqual(self.g.get(cid)['case_id'],pending['id'])
+    def test_config_persistent(self):
+        self.configure('mentions',3,1);self.g.exempt('role',C,True,B)
+        other=Guard(self.a)
+        self.assertTrue(other.rules()['mentions']['enabled'])
+        self.assertIn(('role',str(C)),other.exemptions())
+    def test_bounded_incident_queue(self):
+        from unittest.mock import patch
+        self.configure('mentions',3,1)
+        with patch('guard.OPEN_LIMIT',1):
+            self.g.message(A,CH,M,[],3);self.g.message(C,CH,M,[],3)
+        self.assertEqual(len(self.g.list()),1)
+    def test_audit_streams(self):
+        cid=self.hit();self.g.resolve(cid,B,'confirmed')
+        rows=self.a.due()
+        self.assertEqual({r['stream'] for r in rows},{'updates','reports','incidents'})
+        self.assertTrue(any(r['object_id']==str(cid) and r['stream']=='incidents' for r in rows))

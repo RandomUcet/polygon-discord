@@ -75,8 +75,9 @@ class Guard:
     def message(self,uid,channel,message,roles,mentions):
         if not self.audit.ready() or self.excluded(roles,channel):return []
         now=self.monotonic();result=[]
+        rules=self.rules()
         for key in ('flood','mentions'):
-            r=self.rules()[key]
+            r=rules[key]
             if not r['enabled']:continue
             k=(uid,key)
             q,last=self.windows.pop(k,(deque(maxlen=50),None))

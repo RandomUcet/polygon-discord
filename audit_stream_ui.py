@@ -61,6 +61,10 @@ class AuditService:
                 cat=await g.create_category(CATEGORY,overwrites=wanted,reason='POLYGON audit setup')
                 self.state.put('audit_category',cat.id)
                 self.verify(g,await self.bot.fetch_channel(cat.id),discord.CategoryChannel)
+            avatar=None
+            if getattr(self.bot.user,'avatar',None) is not None:
+                avatar=await self.bot.user.avatar.with_size(128).with_format('png').read()
+                if len(avatar)>512*1024:raise ValueError('Avatar webhooku překročil limit.')
             for stream,(name,_) in STREAMS.items():
                 key='audit_'+stream
                 if self.state.get(key):
@@ -73,7 +77,7 @@ class AuditService:
                 hk='audit_hook_'+stream
                 if not self.state.get(hk):
                     if await ch.webhooks():raise ValueError('Existující webhook vyžaduje ruční kontrolu.')
-                    w=await ch.create_webhook(name='POLYGON · '+STREAMS[stream][1],reason='POLYGON audit setup')
+                    w=await ch.create_webhook(name='POLYGON · '+STREAMS[stream][1],avatar=avatar,reason='POLYGON audit setup')
                     self.state.put(hk,w.id)
                 await self.objects(g,stream)
             self.store.start()
