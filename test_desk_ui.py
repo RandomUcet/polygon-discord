@@ -152,3 +152,74 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.requester.is_timed_out.return_value=True
         i=self.interaction();await self.cmd('historie',i)
         self.assertIn('embed',i.followup.send.call_args.kwargs)
+
+    async def archive_fixture(self):
+        self.owner=self.member(99,[])
+        self.members[99]=self.owner
+        self.bot.fetch_guild=AsyncMock(return_value=self.g)
+        self.archive=MagicMock(spec=discord.CategoryChannel);self.archive.id=401;self.archive.guild=self.g
+        self.archive.overwrites=ticket_acl(self.g,None,self.roles,True)
+        self.active=MagicMock(spec=discord.CategoryChannel);self.active.id=400;self.active.guild=self.g
+        self.active.overwrites=ticket_acl(self.g,None,self.roles,False)
+        self.state.get=lambda k:{'cases':400,'cases_archive':401}.get(k)
+        self.bot.fetch_channel.side_effect=lambda cid:{300:self.c,400:self.active,401:self.archive}[cid]
+        self.c.webhooks=AsyncMock(return_value=[])
+        async def edit(**kwargs):
+            self.c.overwrites=kwargs['overwrites']
+            if 'category' in kwargs:self.c.category_id=kwargs['category'].id
+        self.c.edit.side_effect=edit
+        await self.confirm(self.interaction())
+        self.c.edit.reset_mock()
+    async def test_archive_return_preserves_identity_and_history(self):
+        await self.archive_fixture()
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        self.assertEqual(self.c.category_id,401)
+        self.assertEqual(self.store.archive_state(300),{'location':'archive','pending':None})
+        self.assertEqual(self.store.get(300)['intro'],'42')
+        self.assertEqual(self.store.phase(300),'closed')
+        self.assertFalse(self.c.edit.call_args.kwargs['sync_permissions'])
+        i=self.interaction();await self.cmd('historie',i)
+        self.assertIn('embed',i.followup.send.call_args.kwargs)
+        await self.cmd('vratit',self.interaction(self.owner),True)
+        self.assertEqual(self.c.category_id,400)
+        await self.confirm(self.interaction(),'otevrit')
+        self.assertEqual(self.store.phase(300),'open')
+    async def test_archive_requires_owner_and_confirmation(self):
+        await self.archive_fixture()
+        await self.cmd('archivovat',self.interaction(self.moderator),True)
+        await self.cmd('archivovat',self.interaction(self.owner),False)
+        self.c.edit.assert_not_awaited()
+    async def test_archive_acl_drift_blocks_move(self):
+        await self.archive_fixture()
+        self.archive.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        self.c.edit.assert_not_awaited()
+    async def test_archive_ambiguous_move_requires_manual_reconciliation(self):
+        await self.archive_fixture()
+        async def edit(**kwargs):
+            self.c.category_id=401
+            raise RuntimeError('lost response')
+        self.c.edit.side_effect=edit
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        self.assertEqual(self.store.archive_state(300)['pending'],'archive')
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        self.c.edit.assert_awaited_once()
+        await self.cmd('presun-overit',self.interaction(self.owner))
+        self.assertEqual(self.store.archive_state(300),{'location':'archive','pending':None})
+        self.c.edit.assert_awaited_once()
+    async def test_archive_with_webhook_denied(self):
+        await self.archive_fixture();self.c.webhooks.return_value=[object()]
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        self.c.edit.assert_not_awaited()
+    async def test_archive_full_denied(self):
+        await self.archive_fixture()
+        self.g.fetch_channels.return_value=[SimpleNamespace(category_id=401) for _ in range(40)]
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        self.c.edit.assert_not_awaited()
+    async def test_archived_reopen_requires_return(self):
+        await self.archive_fixture()
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        self.c.edit.reset_mock()
+        i=self.interaction();await self.cmd('otevrit',i,'Pokračujeme')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.c.edit.assert_not_awaited()

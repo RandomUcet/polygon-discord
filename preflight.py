@@ -14,14 +14,17 @@ from permission_audit_ui import audit
 class ReadOnlyDesk:
     def __init__(self,path):
         self.rows={}
-        self.ids=set()
+        self.ids=set();self.placements={}
         if not path.exists():return
         db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)
         try:
             self.ids={r[0] for r in db.execute('SELECT id FROM cases')}
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone():
                 self.rows={r[0]:(r[1],r[2],r[3]) for r in db.execute('SELECT id,owner,kind,phase FROM desk_cases')}
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_archive'").fetchone():
+                self.placements={r[0]:{'location':r[1],'pending':r[2]} for r in db.execute('SELECT id,location,pending FROM desk_archive')}
         finally:db.close()
+    def archive_state(self,cid):return self.placements.get(str(cid),{'location':'active','pending':None})
     def phase(self,cid):
         key=str(cid)
         if key not in self.ids:return 'unknown'
@@ -62,15 +65,18 @@ async def inspect(client,guild,mapped,channels,state,desk):
         elif key in CHANNEL_KEYS:
             expected=discord.CategoryChannel if key=='feedback' else discord.TextChannel if key in PUBLISH else (discord.TextChannel,discord.ForumChannel)
             if not isinstance(c,expected):finding('instalační mapa / kanály',key,'nesprávný typ')
+    parents={state.get('cases'),state.get('cases_archive')}-{None}
     for c in current:
-        if isinstance(c,discord.TextChannel) and state.get('cases') and c.category_id==state['cases'] and c.id!=state.get('ticketlog'):
+        if isinstance(c,discord.TextChannel) and c.category_id in parents and c.id!=state.get('ticketlog'):
             row=desk.rows.get(str(c.id));data=parse_ticket(c.topic)
             if row and (not data or (row[0],row[1])!=(str(data[0]),data[1])):
                 finding('evidence případů',c.id,'identita žadatele nebo služby neodpovídá snímku')
     for key in desk.ids:
         c=by_id.get(int(key))
-        if not isinstance(c,discord.TextChannel) or c.category_id!=state.get('cases'):
-            finding('evidence případů',key,'kanál chybí nebo je přesunut')
+        placement=desk.archive_state(key)
+        expected=state.get('cases_archive' if placement['location']=='archive' else 'cases')
+        if placement['pending'] or not expected or not isinstance(c,discord.TextChannel) or c.category_id!=expected:
+            finding('evidence případů',key,'kanál chybí, je přesunut nebo čeká na ověření')
     panel=by_id.get(state.get('panel'))
     pid=state.get('panel_message')
     if not isinstance(panel,discord.TextChannel) or not pid:

@@ -67,12 +67,19 @@ async def audit(g,bot_id,mapped,channels,state,desk):
         for key in ('cases','ticketlog'):
             cid=state.get(key)
             if cid in acls:finding('soukromí',key,private_issues(acls[cid],g.id,bot_id,staff_ids))
+        archive=state.get('cases_archive')
+        if archive in acls:finding('soukromí','cases_archive',private_issues(acls[archive],g.id,bot_id,staff_ids,closed=True))
+        parents={state.get('cases'),archive}-{None}
         for c in fresh_channels:
-            if not state.get('cases') or not isinstance(c,discord.TextChannel) or c.category_id!=state.get('cases') or c.id==state.get('ticketlog'):continue
+            if not isinstance(c,discord.TextChannel) or c.category_id not in parents or c.id==state.get('ticketlog'):continue
             data=parse_ticket(c.topic)
             if not data:
                 finding('soukromí',c.id,('neevidovaný kanál v kategorii případů',));continue
             phase=desk.phase(c.id)
+            placement=desk.archive_state(c.id) if hasattr(desk,'archive_state') else {'location':'active','pending':None}
+            observed='archive' if c.category_id==archive else 'active'
+            if placement['pending'] or placement['location']!=observed or (observed=='archive' and phase!='closed'):
+                finding('soukromí',c.id,('umístění nebo přesun případu vyžaduje ověření',))
             if phase not in ('open','closed'):
                 finding('soukromí',c.id,('neověřená změna životního cyklu',));continue
             finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,staff_ids,data[0],phase=='closed'))

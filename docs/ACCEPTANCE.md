@@ -20,7 +20,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 | DE-01 | U/V | Open each of four ticket types with synthetic text. Another member cannot view, fetch or use controls; second active ticket refused; no intake sent before correct ACL. |
 | DE-02 | M/A | Claim, change state/priority, transfer to current staff. Attempt transfer to ordinary or timed-out member; denied. Revoke staff role before confirmation; denied. |
 | DE-03 | U/M | Close and reopen same ticket, preserve message ID; closed member cannot send, react or create/write threads; test actual existing thread and webhook access. Attempt reopening when another active ticket exists; denied. |
-| DE-04 | A/O | Induce permission failure during closure on synthetic ticket, verify pending status and explicit /desk overit; no blind retry. Confirm retained-channel capacity warning and approved archival procedure before acceptance. |
+| DE-04 | A/O | Induce permission failure during closure on synthetic ticket, verify pending status and explicit /desk overit; no blind retry. Activate private archive, move closed case and return without ID/ACL changes; exercise full destination, foreign webhook and ambiguous move reconciliation. Confirm finite capacity and approved retention before acceptance. |
 | MO-01 | M/U | Warn and timeout synthetic ordinary member; confirm hierarchy and explicit confirmation. Attempt action against owner/staff, self and higher roles; denied. |
 | MO-02 | U/M/A | Submit appeal; original actor cannot adjudicate own action; independent review records result without pretending to undo timeout. |
 | MO-03 | O/U/M | Activate audit in staging, verify 17 owned webhook destinations and read-only staff policy. Trigger sample events; verify no message contents or secrets; tamper ACL or add foreign webhook, delivery stops. |
@@ -44,7 +44,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 
 ## Unresolved functional work (not just live QA)
 
-- Desk: retained rooms count toward capacity; specialized team routing, approved retention and moderation-case linkage remain incomplete.
+- Desk: explicit owner-controlled archive frees active capacity but is finite and not live verified; specialized team routing, approved retention and moderation-case linkage remain incomplete.
 - Editorial/Observatory: public security/technology digest workflow, complete revision/reconciliation lifecycle remain incomplete.
 - Knowledge: explicit licence and forum integration acceptance still outstanding.
 - Events/opportunities: external opportunity workflow and native discovery incomplete.

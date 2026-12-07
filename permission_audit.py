@@ -123,6 +123,7 @@ def channel_plan(mapped,state):
     for k in PUBLISH:out.append((k,mapped.get(k),'text',TEXT))
     for k,typ,perms in [('panel','text',TEXT),('ticketlog','text',TEXT),('cases','category',MANAGE+('manage_roles',)),('live','category',MANAGE),('members','voice',MANAGE),('online','voice',MANAGE)]:
         out.append((k,state.get(k),typ,perms))
+    if state.get('cases_archive'):out.append(('cases_archive',state.get('cases_archive'),'category',MANAGE+('manage_roles',)))
     if state.get('voice_category') or state.get('voice_entry'):
         out.extend([('voice_category',state.get('voice_category'),'category',MANAGE+('manage_roles',)),('voice_entry',state.get('voice_entry'),'voice',VOICE)])
     if state.get('audit_category'):
