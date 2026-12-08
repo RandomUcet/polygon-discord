@@ -28,3 +28,19 @@ class DesignTests(unittest.TestCase):
         e=embed('Valid','x'*4000)
         for _ in range(3):e.add_field(name='Name',value='x'*1000)
         with self.assertRaises(ValueError):validate_embed(e)
+
+    def test_panel_results_not_false_readiness(self):
+        from design import panel_lines,panels_complete,PANEL_NAMES
+        self.assertFalse(panels_complete({}))
+        self.assertIn('Dosud neověřeno',panel_lines({}))
+        rows={k:'updated' for k in PANEL_NAMES}
+        self.assertTrue(panels_complete(rows))
+        rows['ideas']='custom-components-preserved';rows['events']='timeout'
+        self.assertFalse(panels_complete(rows))
+        self.assertIn('Vlastní ovládání zachováno',panel_lines(rows))
+        self.assertIn('časový limit',panel_lines(rows))
+        self.assertLessEqual(len(panel_lines(rows)),1024)
+    def test_panel_unknown_result_is_not_success(self):
+        from design import panel_lines,panels_complete
+        self.assertFalse(panels_complete({'desk':'unknown-private-result'}))
+        self.assertNotIn('unknown-private-result',panel_lines({'desk':'unknown-private-result'}))

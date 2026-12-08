@@ -48,3 +48,25 @@ def validate_embed(e):
     for field in e.fields:
         if not 1<=len(field.name)<=256 or not 1<=len(field.value)<=1024:raise ValueError('Embed field exceeds Discord limits')
     return e
+
+
+# Startup results are observations, not live service availability.
+PANEL_NAMES={'desk':'Community Desk','welcome':'Vstupní panel','ideas':'Komunitní návrhy','events':'Kalendář akcí','challenges':'Výzvy'}
+PANEL_STATES={
+    'updated':'Připojeno při inicializaci',
+    'already-current':'Ovládání již bylo připojeno',
+    'created':'Vytvořeno při inicializaci',
+    'custom-components-preserved':'Vlastní ovládání zachováno',
+    'not-configured':'Chybí instalační záznam',
+    'state-mismatch':'Nesouhlasí instalační mapa',
+    'channel-unavailable':'Kanál nebyl dostupný',
+    'unmanaged-message':'Neznámá nebo upravená zpráva zachována',
+    'unmanaged-thread':'Neznámý příspěvek zachován',
+    'archived-or-locked':'Příspěvek archivován nebo uzamčen',
+    'unavailable':'Inicializaci nelze ověřit',
+    'timeout':'Kontrola překročila časový limit',
+}
+def panel_lines(results):
+    return '\n'.join(f"**{label}** — {PANEL_STATES.get(results.get(key),'Dosud neověřeno')}" for key,label in PANEL_NAMES.items())
+def panels_complete(results):
+    return all(results.get(key) in ('updated','already-current','created') for key in PANEL_NAMES)

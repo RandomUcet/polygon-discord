@@ -2,7 +2,7 @@ import asyncio, logging, os, sys, math
 from editorial import Editorial
 from editorial_delivery import receipt_footer,matches as matches_delivery
 from publication_access import PublicationAccess
-from design import embed, GOLD as ACCENT, command_index
+from design import embed, GOLD as ACCENT, command_index, panel_lines, panels_complete
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
 from audit_sources import Sources
@@ -76,7 +76,7 @@ class Polygon(discord.Client):
     def __init__(self):
         intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True;intents.message_content=GUARD_LINKS
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
-        self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={}
+        self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel())
         # Never sync global commands or touch another guild.
@@ -87,11 +87,20 @@ class Polygon(discord.Client):
                 if not self.installed:
                     g=self.get_guild(GUILD_ID)
                     if not g: raise RuntimeError('Bot není na cílovém serveru')
-                    await setup(g)
-                    LOG.info('Welcome panel: %s',await sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView))
-                    LOG.info('Ideas panel: %s',await sync_ideas_panel(self,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel))
-                    LOG.info('Calendar panel: %s',await sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel))
-                    LOG.info('Challenge panel: %s',await sync_challenge_panel(self,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel))
+                    self.panel_results.clear();self.panel_checked_at=None
+                    self.panel_results['desk']=await setup(g)
+                    checks=(
+                        ('welcome',lambda:sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView)),
+                        ('ideas',lambda:sync_ideas_panel(self,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)),
+                        ('events',lambda:sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel)),
+                        ('challenges',lambda:sync_challenge_panel(self,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel)),
+                    )
+                    for name,check in checks:
+                        try:self.panel_results[name]=await asyncio.wait_for(check(),timeout=30)
+                        except asyncio.TimeoutError:self.panel_results[name]='timeout'
+                        LOG.info('Panel %s: %s',name,self.panel_results[name])
+                    self.panel_checked_at=discord.utils.utcnow()
+                    if not panels_complete(self.panel_results):LOG.warning('Některé panely nejsou ověřeny nebo byly zachovány na žádost správce. Zkontroluj /stav.')
                     self.installed=True
             if not stats.is_running():stats.start()
             if not audit_worker.is_running():audit_worker.start()
@@ -201,13 +210,18 @@ async def setup(g):
     if not panel.permissions_for(g.default_role).view_channel or panel.permissions_for(g.default_role).send_messages:raise RuntimeError('Panel musí být veřejný a pouze pro čtení.')
     if not STATE.get('panel_message'):
         m=await panel.send(embed=desk_embed(),view=TicketPanel());STATE.put('panel_message',m.id)
+        panel_result='created'
     else:
         m=await panel.fetch_message(STATE.get('panel_message'))
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
         if safe_ticket_panel(m,g.me.id):
             await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
-        else:LOG.warning('Ticket panel contains custom content or components; preserved without changes.')
+            panel_result='updated'
+        else:
+            LOG.warning('Ticket panel contains custom content or components; preserved without changes.')
+            panel_result='custom-components-preserved'
     LOG.info('Setup verified: statistics, ticket panel, private log and category')
+    return panel_result
 
 def verify_private(g,ch,requester=None):
     expected={g.default_role.id,g.me.id,*[r.id for r in staff_roles(g)]}
@@ -548,8 +562,11 @@ async def status_command(i:discord.Interaction):
     await i.response.defer(ephemeral=True,thinking=True)
     e=embed('Polygon | Stav služeb','Aktuální údaje o tomto botovi. Nejde o monitoring CYLAB ani CYRIS.',0x83B9AA,'SYSTEM / LIVE')
     e.add_field(name='Gateway',value=f'Připojeno · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
-    e.add_field(name='Verze',value=VERSION,inline=True)
-    e.add_field(name='Community Desk',value='Inicializován' if bot.installed else 'Nedostupný',inline=True)
+    e.add_field(name='Vývojová větev',value=f'3.0 Preview · runtime {VERSION}',inline=True)
+    e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
+    e.add_field(name='Panely · poslední inicializace',value=panel_lines(bot.panel_results),inline=False)
+    if bot.panel_checked_at:
+        e.add_field(name='Čas kontroly',value=f"<t:{int(bot.panel_checked_at.timestamp())}:R> · {'Všechny panely připojeny při kontrole' if panels_complete(bot.panel_results) else 'Některé panely vyžadují kontrolu'}; nejde o průběžný audit.",inline=False)
     try:
         fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
         e.add_field(name='Členové / online (odhad Discordu)',value=f'{fresh.approximate_member_count if fresh.approximate_member_count is not None else "—"} / {fresh.approximate_presence_count if fresh.approximate_presence_count is not None else "—"}',inline=False)

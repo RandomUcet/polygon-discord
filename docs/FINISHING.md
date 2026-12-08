@@ -73,3 +73,5 @@ Incident Centre: full open capacity pagination, filtered history and exclusive o
 First-look Preview: separate exact-commit staging artifact containing matching fresh-server installer, provisional assets and local wizard. Explicit guild confirmation, known production guard, clean optional environment, verified installation marker and separated runtime state. No live deployment, no change to release gates.
 
 Onboarding polish: persistent Navigator entry from existing welcome message, permission-filtered guide links, real command mentions, role-picker back/cancel/result navigation and accurate profile privacy copy. Existing message IDs and custom controls preserved; live visual QA remains open.
+
+First-look readiness UX: explicit per-panel startup results and observation timestamp in /stav; Preview branch distinguished from historical runtime version. Bounded optional panel reconciliation, no false global all-panel readiness and no automatic overwrite of custom controls. Actual live panel QA still outstanding.
