@@ -31,16 +31,15 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
                 if isinstance(c,(discord.TextChannel,discord.ForumChannel)) and c.id==channels[key] and c.guild.id==guild.id and c.permissions_for(i.user).view_channel:
                     visible.append(c.mention)
             return ' · '.join(visible) or 'Další dostupné části najdeš přes /polygon.'
-        e=embed('Začni v Polygonu','Jsme otevřená česko-slovenská technologická komunita. Znalosti, praktické zkušenosti a spolupráce bez poplatků. Nemusíš být expert.',COLOR,'COMMUNITY / START')
-        for title,body in [
-            ('01 / Zorientuj se',links('rules','directory')+'\nPravidla chrání členy a naše laboratorní prostředí.'),
-            ('02 / Vyber si témata','V nabídce **Kanály a role** nebo přes **/role** si nastav, co tě zajímá. Volba je dobrovolná; neuděluje odbornou kvalifikaci ani přístup do interních systémů.'),
-            ('03 / Potkej ostatní',links('general','intro','show')+'\nPředstavení je dobrovolné. Stačí přezdívka a zájmy; nesdílej osobní údaje.'),
-            ('04 / Získej znalosti',links('help','archive')+'\n**/znalosti hledat** najde schválené zdroje, **/znalosti pridat** nabídne vlastní materiál.'),
-            ('05 / Tvoř a experimentuj',links('projects','challenges','labaccess')+'\nTestuj pouze vlastní nebo výslovně povolené izolované cíle. Přístup do laboratoře podléhá schválení.'),
-            ('06 / Potřebuješ pomoc?','**/ticket** otevře soukromou žádost. **/napoveda** vysvětluje další služby. Bezpečnostní problémy neřeš veřejně.'),
-        ]:e.add_field(name=title,value=command_links(body,getattr(bot,'command_ids',{})),inline=False)
-        return validate_embed(e)
+        copy=(
+            f'`01`　Začni pravidly a rozcestníkem: {links("rules","directory")}.\n\n'
+            '`02`　Vyber dobrovolné zájmové role. Nepřidělují odbornou kvalifikaci ani interní přístup.\n\n'
+            f'`03`　Zapoj se v {links("general","intro","show")}. Představení je dobrovolné.\n\n'
+            f'`04`　Kurzy a praktické úlohy najdeš v {links("archive","challenges")}; s konkrétním problémem pomůže {links("help")}.\n\n'
+            f'`05`　Vlastní projekty a laboratorní žádosti: {links("projects","labaccess")}. Testuj jen povolené izolované cíle.\n\n'
+            '*Citlivý problém řeš soukromě přes **/ticket**. Nesdílej osobní údaje ani hesla.*'
+        )
+        return validate_embed(embed('První kroky',command_links(copy,getattr(bot,'command_ids',{})),COLOR,'COMMUNITY / START'))
 
     def profile(member):
         owned=current_ids(member)

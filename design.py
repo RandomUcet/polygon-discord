@@ -115,6 +115,7 @@ PANEL_NAMES={
     'desk':'Community Desk',
     'welcome':'Vstupní panel',
     'rules':'Pravidla komunity',
+    'directory':'Rozcestník',
     'ideas':'Komunitní návrhy',
     'events':'Kalendář akcí',
     'challenges':'Výzvy a studijní trasy',

@@ -8,9 +8,9 @@ NONE=discord.AllowedMentions.none()
 
 class EntryPanels:
     CHANNEL_MAP={'ideas':'suggestions','knowledge':'archive'}
-    def __init__(self,bot,state,channels,views,embeds,seeds,brands=None):
+    def __init__(self,bot,state,channels,views,embeds,seeds,brands=None,legacy_embeds=None):
         self.bot,self.state,self.channels,self.views,self.embeds,self.seeds=bot,state,channels,views,embeds,seeds
-        self.brands=brands or {}
+        self.brands=brands or {};self.legacy_embeds=legacy_embeds or (lambda key:[])
     def target(self,g,key):
         cid=self.state.get('panel') if key=='desk' else self.channels.get(self.CHANNEL_MAP.get(key,key))
         ch=g.get_channel(cid)
@@ -46,21 +46,26 @@ class EntryPanels:
             m=await thread.fetch_message(thread.id)
         else:m=await ch.fetch_message(mid)
         new=self.embeds[key]().set_footer(text=footer('ENTRY / '+key.upper()))
-        old=new.copy()
-        old.color=discord.Color(0xE6C57C)
-        old_copy={
-            'welcome':'Začni pravidly a průvodcem, nastav si své zájmy a najdi cestu k odborné komunitě. Použij tlačítka níže.',
-            'ideas':'Prohlédni si návrhy, hlasuj a zjisti, jak přispět ke zlepšení Polygonu.',
-            'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
-            'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
-        }
-        if key not in old_copy and key!='desk':return 'already-current'
-        if key in old_copy:old.description=old_copy[key]
-        actual=m.embeds[0].to_dict()
+        # Only exact known previous copy, no custom media or content.
         def comparable(d):
             return {k:v for k,v in d.items() if k not in ('type','flags')}
-        if m.attachments or comparable(actual)!=comparable(old.to_dict()):
-            return 'already-current'
+        actual=comparable(m.embeds[0].to_dict())
+        variant=self.brands.get(key)
+        if m.attachments:
+            from design import BRAND_DIR,BRAND_FILES
+            name=BRAND_FILES.get(variant)
+            if not name or len(m.attachments)!=1 or m.attachments[0].filename!=name:
+                return 'custom-components-preserved'
+            attachment=m.attachments[0]
+            thumb=actual.get('thumbnail',{})
+            if thumb.get('url')!=attachment.url or attachment.size!=(BRAND_DIR/name).stat().st_size:
+                return 'custom-components-preserved'
+            if await attachment.read()!=(BRAND_DIR/name).read_bytes():return 'custom-components-preserved'
+            actual.pop('thumbnail',None)
+        if actual==comparable(new.to_dict()):return 'already-current'
+        known=[x.copy().set_footer(text=footer('ENTRY / '+key.upper())) for x in self.legacy_embeds(key)]
+        if not any(actual==comparable(old.to_dict()) for old in known):
+            return 'custom-components-preserved'
         attachments=[]
         variant=self.brands.get(key)
         if variant:

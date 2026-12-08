@@ -1008,7 +1008,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         await i.followup.send(embed=render_tab('setup',lvl,panel_lines(res)),view=ControlView(i.user.id,'setup',lvl),ephemeral=True,allowed_mentions=none)
 
     @group.command(name='panel-pripojit',description='Vlastník: ověřit identitu panelu po přerušené inicializaci')
-    @app_commands.choices(panel=[app_commands.Choice(name=k,value=k) for k in ('desk','welcome','ideas','events','challenges','knowledge','opportunities','labaccess','rules')])
+    @app_commands.choices(panel=[app_commands.Choice(name=k,value=k) for k in ('desk','welcome','ideas','events','challenges','knowledge','opportunities','labaccess','rules','directory')])
     async def attach_panel(i:discord.Interaction,panel:app_commands.Choice[str],identifikator:str):
         lvl=await verify_operator(i,owner_only=True)
         if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
