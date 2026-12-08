@@ -33,6 +33,42 @@ class EntryPanels:
         ids=[getattr(c,'custom_id',None) for row in m.components for c in row.children]
         expected={c.custom_id for c in self.views[key]().children if getattr(c,'custom_id',None)}
         return 'already-current' if len(ids)==len(set(ids)) and set(ids)==expected else 'custom-components-preserved'
+    async def refresh_known_legacy(self,g,key):
+        """Explicit upgrade of only the exact prior generated entry message.
+        Preserve custom copy, attachments, components and unmapped messages.
+        """
+        mid=self.state.get('entry_'+key)
+        if not mid:return None
+        if await self.verify(g,key,mid)!='already-current':return 'custom-components-preserved'
+        ch=self.target(g,key)
+        if key in self.seeds:
+            thread=await self.bot.fetch_channel(mid)
+            m=await thread.fetch_message(thread.id)
+        else:m=await ch.fetch_message(mid)
+        new=self.embeds[key]().set_footer(text=footer('ENTRY / '+key.upper()))
+        old=new.copy()
+        old.color=discord.Color(0xE6C57C)
+        old_copy={
+            'welcome':'Začni pravidly a průvodcem, nastav si své zájmy a najdi cestu k odborné komunitě. Použij tlačítka níže.',
+            'ideas':'Prohlédni si návrhy, hlasuj a zjisti, jak přispět ke zlepšení Polygonu.',
+            'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
+            'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
+        }
+        if key not in old_copy and key!='desk':return 'already-current'
+        if key in old_copy:old.description=old_copy[key]
+        actual=m.embeds[0].to_dict()
+        def comparable(d):
+            return {k:v for k,v in d.items() if k not in ('type','flags')}
+        if m.attachments or comparable(actual)!=comparable(old.to_dict()):
+            return 'already-current'
+        attachments=[]
+        variant=self.brands.get(key)
+        if variant:
+            from design import brand_attachment
+            file,url=brand_attachment(variant)
+            if file and url:new.set_thumbnail(url=url);attachments.append(file)
+        await m.edit(embed=new,view=self.views[key](),attachments=attachments,allowed_mentions=NONE)
+        return 'updated' if await self.verify(g,key,mid)=='already-current' else 'unavailable'
     async def existing(self,g,key):
         mid=self.state.get('entry_'+key)
         if mid:

@@ -175,6 +175,11 @@ async def initialize_entry_panels(g):
     async with bot.lock:
         await sync_all_panels(g)
         for key in ENTRY_PANELS.views:
+            if bot.panel_results.get(key)=='already-current' and STATE.get('entry_'+key):
+                try:
+                    status=await asyncio.wait_for(ENTRY_PANELS.refresh_known_legacy(g,key),timeout=30)
+                    if status:bot.panel_results[key]=status
+                except (discord.HTTPException,asyncio.TimeoutError,ValueError,AttributeError):bot.panel_results[key]='unavailable'
             if bot.panel_results.get(key) in ('not-configured','custom-components-preserved','unmanaged-message','unmanaged-thread','archived-or-locked','entry-tag-required'):
                 bot.panel_results[key]=await ENTRY_PANELS.publish(g,key)
         bot.panel_checked_at=discord.utils.utcnow()

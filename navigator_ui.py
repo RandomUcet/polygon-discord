@@ -408,7 +408,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                 try:msg=await self.action_fn(i)
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:
                     msg='Akce nebyla dokončena: '+(str(exc) if isinstance(exc,ValueError) else type(exc).__name__)
-                await i.edit_original_response(embed=render_tab(self.tab,lvl,msg),view=ControlView(self.uid,self.tab,lvl),allowed_mentions=none)
+                await i.edit_original_response(embed=render_tab(self.tab,lvl,msg),view=ControlView(self.uid,self.tab,lvl),attachments=[],allowed_mentions=none)
             async def no_cb(i):
                 if i.user.id!=self.uid:return await respond(i,'Tento panel není dostupný.')
                 lvl=await verify_operator(i)
@@ -645,7 +645,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                             lvl=await verify_operator(i,owner_only=True)
                             if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
                             self.stop()
-                            e=embed('Inicializace komunitních panelů','Doplní chybějící ovládací panely do stávajících kanálů. Původní zprávy, role a kanály nemaže.',GRAPHITE,'CONTROL CENTRE / PANELS')
+                            e=embed('Inicializace komunitních panelů','Doplní chybějící ovládání a aktualizuje nezměněné panely předchozí verze. Vlastní zprávy, role a kanály zachová.',GRAPHITE,'CONTROL CENTRE / PANELS')
                             async def apply(ev):
                                 res=await deps['initialize_panels'](ev.guild)
                                 return panel_lines(res)
