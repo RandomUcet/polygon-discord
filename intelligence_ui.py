@@ -25,7 +25,7 @@ WORK_GROUPS={
 }
 def register(bot,guild,store,embed,respond,check_guild,roles=None):
     staff={roles[k] for k in ('Administrator','Moderator') if roles and k in roles}
-    group=app_commands.Group(name='prehledy',description='Osobní pokrok a provozní souhrny Polygonu')
+    group=app_commands.Group(name='prehledy',description='Osobní pokrok a provozní souhrny CYLAB')
     none=discord.AllowedMentions.none()
     def eligible(i):return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
     def owner(i):return eligible(i) and i.user.id==i.guild.owner_id and not i.user.is_timed_out()
@@ -64,7 +64,7 @@ def register(bot,guild,store,embed,respond,check_guild,roles=None):
             start,end=period(year,month)
             values=store.aggregate(start,end) if aggregate else store.personal(i.user.id,start,end)
         except (ValueError,sqlite3.Error):return await respond(i,'Období nebo evidence není dostupná. Nuly nelze nahradit chybějící data.')
-        e=embed('Polygon | '+('Komunitní souhrn' if aggregate else 'Můj Wrapped'),f'{year}' +(f' / {month:02d}' if month else ' · rok')+' · UTC\n'+LIMITS,0xE15C19,'INTELLIGENCE')
+        e=embed('CYLAB | '+('Komunitní souhrn' if aggregate else 'Můj Wrapped'),f'{year}' +(f' / {month:02d}' if month else ' · rok')+' · UTC\n'+LIMITS,0xE15C19,'INTELLIGENCE')
         fields(e,AGG if aggregate else PERSONAL,values)
         if aggregate:
             payload={'period_start_utc':start,'period_end_exclusive_utc':end,'computed_at_utc':int(datetime.now(timezone.utc).timestamp()),'metrics':values,'definitions':AGG,'limitations':LIMITS}
@@ -77,7 +77,7 @@ def register(bot,guild,store,embed,respond,check_guild,roles=None):
         if not eligible(i):return await respond(i,'Přehled není dostupný.')
         try:rows=store.achievements(i.user.id)
         except (ValueError,sqlite3.Error):return await respond(i,'Výsledky nejsou dostupné.')
-        e=embed('Polygon | Moje odznaky','Odznaky se počítají z aktuálních schválených výsledků. Neudělují role, pravomoci ani přístup. Jsou soukromé.',0xE15C19,'INTELLIGENCE / RECOGNITION')
+        e=embed('CYLAB | Moje odznaky','Odznaky se počítají z aktuálních schválených výsledků. Neudělují role, pravomoci ani přístup. Jsou soukromé.',0xE15C19,'INTELLIGENCE / RECOGNITION')
         for r in rows:e.add_field(name=('✓ ' if r['earned'] else '○ ')+r['label'],value=f"{min(r['value'],r['target'])}/{r['target']}",inline=True)
         await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
     @group.command(name='souhrn',description='Vlastník: agregovaný měsíční nebo roční report a export')
@@ -89,7 +89,7 @@ def register(bot,guild,store,embed,respond,check_guild,roles=None):
         if not await verify_owner(i):return await respond(i,'Oprávnění nelze ověřit.')
         try:values=store.operations_detail()
         except (ValueError,sqlite3.Error):return await respond(i,'Evidence není dostupná. Chybějící údaje nelze nahradit nulami.')
-        e=embed('Polygon | Control Centre','Pracovní fronty z místní evidence. Nula není důkazem funkčnosti služby. Počty dílčích operací se mohou překrývat; nejsou součtem unikátních případů.',0xE15C19,'OPERATIONS / INTELLIGENCE')
+        e=embed('CYLAB | Control Centre','Pracovní fronty z místní evidence. Nula není důkazem funkčnosti služby. Počty dílčích operací se mohou překrývat; nejsou součtem unikátních případů.',0xE15C19,'OPERATIONS / INTELLIGENCE')
         for key,(title,metrics,links) in WORK_GROUPS.items():
             body='\n'.join(f"**{values[key][metric]}** · {label}" for metric,label in metrics)
             e.add_field(name=title,value=body+'\n'+command_links(links,getattr(bot,'command_ids',{})),inline=False)
@@ -102,7 +102,7 @@ def register(bot,guild,store,embed,respond,check_guild,roles=None):
         if not await verify_moderator(i):return await respond(i,'Oprávnění nelze ověřit.')
         try:values=store.moderation_backlog(i.user.id)
         except (ValueError,sqlite3.Error):return await respond(i,'Evidence není dostupná. Chybějící údaje nelze nahradit nulami.')
-        e=embed('Polygon | Moderation Centre','Pracovní fronty bez identit a obsahu případů. Vlastní incidenty a sankce nejsou započtené; odvolání k vlastnímu zásahu vyžaduje jiného posuzovatele. Počty nejsou oprávněním k zásahu.',0xAB400D,'OPERATIONS / MODERATION')
+        e=embed('CYLAB | Moderation Centre','Pracovní fronty bez identit a obsahu případů. Vlastní incidenty a sankce nejsou započtené; odvolání k vlastnímu zásahu vyžaduje jiného posuzovatele. Počty nejsou oprávněním k zásahu.',0xAB400D,'OPERATIONS / MODERATION')
         for key,label,links in MOD_TASKS:
             e.add_field(name=label,value=f"**{values[key]}**\n"+command_links(links,getattr(bot,'command_ids',{})),inline=False)
         e.timestamp=discord.utils.utcnow()

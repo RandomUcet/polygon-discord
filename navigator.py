@@ -11,7 +11,7 @@ class Section:
     icon:str
 
 SECTIONS={
-    'start':Section('Můj Polygon','První kroky, profil a komunitní prostor.',GOLD,'🧭'),
+    'start':Section('Můj CYLAB','První kroky, profil a komunitní prostor.',GOLD,'🧭'),
     'learn':Section('Znalosti a výzvy','Uč se, sdílej zkušenosti a řeš praktické úlohy.',TEAL,'📚'),
     'lab':Section('Projekty a laboratoř','Spolupracuj, experimentuj a objevuj infrastrukturu.',BLUE,'🧪'),
     'community':Section('Komunita a akce','Návrhy, setkávání a dočasné hlasové místnosti.',VIOLET,'🌐'),

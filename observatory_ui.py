@@ -1,4 +1,4 @@
-"""Polygon Observatory (tech news) & Security Radar UI + scheduled publisher."""
+"""CYLAB Observatory (tech news) & Security Radar UI + scheduled publisher."""
 import asyncio,logging
 import discord
 from discord import app_commands
@@ -117,7 +117,7 @@ class ObservatoryService:
 
     def register(self):
         svc=self
-        group=app_commands.Group(name='observatory',description='Polygon Observatory: technologické novinky a správa zdrojů')
+        group=app_commands.Group(name='observatory',description='CYLAB Observatory: technologické novinky a správa zdrojů')
         def eligible(i):
             return svc.check_guild(i) and not i.user.bot and not i.user.pending and not i.user.is_timed_out()
         async def ack(i):
@@ -134,7 +134,7 @@ class ObservatoryService:
             e.add_field(name='Datum zdroje',value=f"<t:{r['published']}:D>")
             if r.get('summary'):e.add_field(name='Výtah ze zdroje',value=safe_text(r['summary'],600),inline=False)
             e.add_field(name='Otevřít originál',value=r['url'],inline=False)
-            e.add_field(name='Redakční kontrola',value='Ověř původní informace a relevanci pro Polygon. Napiš vlastní české shrnutí; podnět není schválený článek.',inline=False)
+            e.add_field(name='Redakční kontrola',value='Ověř původní informace a relevanci pro CYLAB. Napiš vlastní české shrnutí; podnět není schválený článek.',inline=False)
             return validate_embed(e)
 
         class Draft(discord.ui.Modal,title='Vytvořit redakční koncept'):
@@ -166,7 +166,7 @@ class ObservatoryService:
             keys=await services(i)
             if not keys:return await svc.respond(i,'Redakční fronta není dostupná.')
             rows=svc.store.queue(keys,strana)
-            e=svc.embed('Polygon Observatory','Podněty z posledních 14 dnů. Vyber položku pro otevření zdroje a přípravu konceptu.',GRAPHITE,'EDITORIAL / OBSERVATORY')
+            e=svc.embed('CYLAB Observatory','Podněty z posledních 14 dnů. Vyber položku pro otevření zdroje a přípravu konceptu.',GRAPHITE,'EDITORIAL / OBSERVATORY')
             for r in rows:
                 e.add_field(name=f"#{r['id']} · "+safe(r['title'])[:200],value=SOURCES[r['feed']][0]+f" · <t:{r['published']}:D>",inline=False)
             if not rows:e.add_field(name='Žádné nové podněty',value='Fronta je prázdná. Stav zdrojů najdeš přes /observatory stav.')
@@ -260,12 +260,12 @@ class ObservatoryService:
             if service=='security':
                 sub='Ověřená bezpečnostní upozornění z CSIRT.CZ, CISA, Cisco, MSRC, Debian a Ubuntu.'
                 if only_mine:sub+=' · Filtr: '+(', '.join(TECH_LABELS[t] for t in (techs or ())) or 'nevybrány žádné oblasti')
-                title='Polygon Security Radar'
+                title='CYLAB Security Radar'
                 tone='security'
                 sec='SECURITY RADAR'
             else:
                 sub='Technologické aktuality z Root.cz, Lupa.cz, CZ.NIC, GitHub, Cloudflare, Kubernetes a dalších.'
-                title='Polygon Observatory · Technologické novinky'
+                title='CYLAB Observatory · Technologické novinky'
                 tone='neutral'
                 sec='OBSERVATORY / BRIEF'
             fields=[]

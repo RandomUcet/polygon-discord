@@ -167,7 +167,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             store.begin(c.id,actor.id,action,note)
             desired=action=='close'
             try:
-                await asyncio.wait_for(c.edit(overwrites=closed if desired else opened,reason='POLYGON case lifecycle'),timeout=15)
+                await asyncio.wait_for(c.edit(overwrites=closed if desired else opened,reason='CYLAB case lifecycle'),timeout=15)
                 checked=await asyncio.wait_for(bot.fetch_channel(c.id),timeout=10)
                 if not isinstance(checked,discord.TextChannel) or checked.id!=c.id or checked.guild.id!=g.id or checked.category_id!=state.get('cases') or parse_ticket(checked.topic)!=(requester.id,m['kind']):
                     raise ValueError('Identita kanálu se změnila.')
@@ -320,7 +320,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 # A confirmed retry is permitted only after exact readback of
                 # the original ACL. If target already exists, finish locally.
                 if current!=acl_shape(target):
-                    try:await asyncio.wait_for(c.edit(overwrites=target,reason='POLYGON specialist consent withdrawal'),timeout=15)
+                    try:await asyncio.wait_for(c.edit(overwrites=target,reason='CYLAB specialist consent withdrawal'),timeout=15)
                     except (discord.HTTPException,asyncio.TimeoutError,RuntimeError):
                         return await respond(i,'Odebrání nebylo ověřeno. Případ čeká na kontrolu; stejný příkaz ověří skutečná ACL před dalším výslovným potvrzením. Přístup může stále existovat.')
                 checked=await asyncio.wait_for(bot.fetch_channel(c.id),timeout=10)
@@ -339,7 +339,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         if not cid:
             if not create:raise ValueError('Archiv zatím není aktivován.')
             if any(c.name==ARCHIVE_NAME for c in await g.fetch_channels()):raise ValueError('Existující stejnojmenný archiv vyžaduje ruční kontrolu.')
-            c=await g.create_category(ARCHIVE_NAME,overwrites=expected,reason='POLYGON closed case archive')
+            c=await g.create_category(ARCHIVE_NAME,overwrites=expected,reason='CYLAB closed case archive')
             state.put('cases_archive',c.id)
             cid=c.id
         c=await bot.fetch_channel(cid)
@@ -369,7 +369,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 if await c.webhooks():raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
                 store.archive_begin(c.id,actor.id,destination)
                 try:
-                    await c.edit(category=target,sync_permissions=False,overwrites=closed,reason='POLYGON closed case move')
+                    await c.edit(category=target,sync_permissions=False,overwrites=closed,reason='CYLAB closed case move')
                     checked=await bot.fetch_channel(c.id)
                     if not isinstance(checked,discord.TextChannel) or checked.guild.id!=g.id or checked.id!=c.id or checked.category_id!=target.id or parse_ticket(checked.topic)!=(requester.id,m['kind']) or not detect_acl(checked.overwrites,opened,closed):
                         raise ValueError('Přesun nebyl ověřen.')

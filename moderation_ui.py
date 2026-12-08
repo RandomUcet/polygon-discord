@@ -76,7 +76,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         if i.response.is_done():await i.followup.send(*args,**kwargs)
         else:await i.response.send_message(*args,**kwargs)
     def case_card(r,private=False):
-        e=embed(f"Moderátorský případ #{r['id']}",'Záznam rozhodnutí Polygonu. Nejde o veřejné označení člena.',0xAB400D,'OPERATIONS / MODERATION')
+        e=embed(f"Moderátorský případ #{r['id']}",'Záznam rozhodnutí CYLAB. Nejde o veřejné označení člena.',0xAB400D,'OPERATIONS / MODERATION')
         e.add_field(name='Opatření',value=ACTIONS[r['kind']]+(f" · {r['minutes']} min" if r['minutes'] else ''))
         remedy=store.remedy(r['id'])
         e.add_field(name='Stav',value=REMEDIES[remedy['outcome']] if remedy else STATUS[r['status']])
@@ -128,7 +128,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             confirmed=False
             try:
                 until=discord.utils.utcnow()+datetime.timedelta(minutes=minuty)
-                await asyncio.wait_for(tm.timeout(until,reason=f"POLYGON case #{r['id']}"),timeout=15)
+                await asyncio.wait_for(tm.timeout(until,reason=f"CYLAB case #{r['id']}"),timeout=15)
                 checked=await asyncio.wait_for(j.guild.fetch_member(uid),timeout=10)
                 observed=checked.timed_out_until
                 confirmed=checked.id==uid and observed is not None and abs((observed-until).total_seconds())<=5

@@ -203,7 +203,7 @@ class Guard:
             # Do not create a sanction if its audit receipt cannot be queued.
             # The entire transaction includes the warning, case link and audit.
             if not self.audit._record('incidents','guard_auto_warning',r['subject'],cid,bot_id,now):return None
-            reason=text(f"Automatické varování Polygon Guard: {RULES[r['rule']][0]}, zjištěno {r['observed']} při limitu {r['threshold']}. Incident #{cid}. Pokud byl kontext vyhodnocen nesprávně, můžeš podat odvolání.")
+            reason=text(f"Automatické varování CYLAB Guard: {RULES[r['rule']][0]}, zjištěno {r['observed']} při limitu {r['threshold']}. Incident #{cid}. Pokud byl kontext vyhodnocen nesprávně, můžeš podat odvolání.")
             case=self.db.execute("INSERT INTO sanctions(target,actor,kind,minutes,reason,status,created,updated) VALUES(?,?,'warning',0,?,'applied',?,?)",(r['subject'],str(bot_id),reason,now,now)).lastrowid
             self.db.execute("INSERT INTO moderation_events(case_id,actor,event,created) VALUES(?,?,'warning_recorded',?)",(case,str(bot_id),now))
             self.db.execute("UPDATE guard_incidents SET state='linked',reviewer=?,case_id=?,resolved=? WHERE id=? AND state='open'",(str(bot_id),case,now,cid))

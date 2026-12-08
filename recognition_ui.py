@@ -39,7 +39,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def list_rows(i,mode,page):
         if not eligible(i) or (mode=='queue' and not staff(i)):return await respond(i,'Přehled není dostupný.')
         await ack(i)
-        e=embed({'public':'Polygon Starboard','mine':'Nominace tvých příspěvků','queue':'Fronta ocenění','votes':'Moje nominace'}[mode],
+        e=embed({'public':'CYLAB Starboard','mine':'Nominace tvých příspěvků','queue':'Fronta ocenění','votes':'Moje nominace'}[mode],
             'Ocenění za přínos, nikoli za počet zpráv. Zobrazuje se pouze odkaz na originál; žádné kopie textu, příloh nebo obrázků.',GOLD,'COMMUNITY / RECOGNITION')
         ch_cache={};visible=[]
         for r in store.listing(mode,i.user.id,page):

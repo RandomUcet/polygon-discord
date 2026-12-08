@@ -60,7 +60,7 @@ class AuditService:
                 cat=await self.bot.fetch_channel(cid);self.verify(g,cat,discord.CategoryChannel)
             else:
                 if any(c.name==CATEGORY for c in fresh):raise ValueError('Kolize názvu auditní kategorie; ruční kontrola.')
-                cat=await g.create_category(CATEGORY,overwrites=wanted,reason='POLYGON audit setup')
+                cat=await g.create_category(CATEGORY,overwrites=wanted,reason='CYLAB audit setup')
                 self.state.put('audit_category',cat.id)
                 self.verify(g,await self.bot.fetch_channel(cat.id),discord.CategoryChannel)
             avatar=None
@@ -73,13 +73,13 @@ class AuditService:
                     ch=await self.bot.fetch_channel(self.state.get(key));self.verify(g,ch,discord.TextChannel,cat.id)
                 else:
                     if any(c.name==name and c.category_id==cat.id for c in fresh):raise ValueError('Kolize názvu auditního kanálu; ruční kontrola.')
-                    ch=await g.create_text_channel(name,category=cat,overwrites=wanted,reason='POLYGON audit setup')
+                    ch=await g.create_text_channel(name,category=cat,overwrites=wanted,reason='CYLAB audit setup')
                     self.state.put(key,ch.id)
                     ch=await self.bot.fetch_channel(ch.id);self.verify(g,ch,discord.TextChannel,cat.id)
                 hk='audit_hook_'+stream
                 if not self.state.get(hk):
                     if await ch.webhooks():raise ValueError('Existující webhook vyžaduje ruční kontrolu.')
-                    w=await ch.create_webhook(name='POLYGON · '+STREAMS[stream][1],avatar=avatar,reason='POLYGON audit setup')
+                    w=await ch.create_webhook(name='CYLAB · '+STREAMS[stream][1],avatar=avatar,reason='CYLAB audit setup')
                     self.state.put(hk,w.id)
                 await self.objects(g,stream)
             self.store.start()
@@ -123,7 +123,7 @@ class AuditService:
                     blocked.add(key);continue
                 if not self.active() or not self.bot.is_ready() or g.unavailable:break
                 if not self.store.claim(r):continue
-                e=embed('Polygon | '+STREAMS[key][1],EVENT_LABELS.get(r['event'],'Auditní událost'),COLORS[key],'AUDIT / '+key.upper())
+                e=embed('CYLAB | '+STREAMS[key][1],EVENT_LABELS.get(r['event'],'Auditní událost'),COLORS[key],'AUDIT / '+key.upper())
                 e.add_field(name='Typ události',value=r['event'])
                 e.add_field(name='Záznam',value=f"#{r['id']} · <t:{r['created']}:F>",inline=False)
                 for k,label in [('subject','Člen / zdrojový kanál'),('object_id','Objekt / případ / počet'),('actor','Známý původce')]:
@@ -143,7 +143,7 @@ class AuditService:
         @group.command(name='audit',description='Vlastník: stav auditní fronty a spravovaných webhooků')
         async def status(i:discord.Interaction):
             if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
-            e=embed('Polygon | Audit Centre','Soukromá evidence metadat. Aktivace: **/system audit-aktivovat**. Stav evidence není důkazem živého doručování.',0xE15C19,'OPERATIONS / AUDIT')
+            e=embed('CYLAB | Audit Centre','Soukromá evidence metadat. Aktivace: **/system audit-aktivovat**. Stav evidence není důkazem živého doručování.',0xE15C19,'OPERATIONS / AUDIT')
             e.add_field(name='Aktivace',value='Zapsána' if self.active() else 'Neaktivováno')
             e.add_field(name='Legacy Flood Guard',value='Signály povoleny' if self.guard_enabled else 'Vypnuto konfigurací')
             for k,v in sorted(self.store.counts().items()):e.add_field(name=AUDIT_STATE_LABELS.get(k,k),value=str(v))

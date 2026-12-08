@@ -147,7 +147,7 @@ def register(bot,guild,mapped,channels,state,desk,embed,respond,check_guild):
         except (discord.HTTPException,ValueError,TypeError,AttributeError,KeyError) as exc:
             LOG.warning('Permission audit unavailable: %s',type(exc).__name__)
             return await respond(i,'Snímek oprávnění nelze spolehlivě vyhodnotit. Žádné změny nebyly provedeny.')
-        e=embed('Polygon | Permission Audit','Projekce stávajících rolí a ACL po odebrání bitu Administrator ze všech rolí bota. Nejde o změnu serveru ani garanci funkčnosti.',0xE15C19,'SYSTEM / PERMISSIONS')
+        e=embed('CYLAB | Permission Audit','Projekce stávajících rolí a ACL po odebrání bitu Administrator ze všech rolí bota. Nejde o změnu serveru ani garanci funkčnosti.',0xE15C19,'SYSTEM / PERMISSIONS')
         e.add_field(name='Administrator nyní',value='Ano' if report['administrator'] else 'Ne')
         e.add_field(name='Kontrolované spravované objekty',value=str(report['checked_channels']))
         e.add_field(name='Ověřené seznamy auditních webhooků',value=str(report['audit_webhook_lists_checked']))

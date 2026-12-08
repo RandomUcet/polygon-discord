@@ -57,7 +57,7 @@ class DynamicVoice:
         target=self.settings_acl(g,after)
         if shape(c.overwrites)==shape(target):
             self.store.reconcile_change(r['key'],after);return
-        await asyncio.wait_for(c.edit(overwrites=target,reason='POLYGON voice access settings'),15)
+        await asyncio.wait_for(c.edit(overwrites=target,reason='CYLAB voice access settings'),15)
         checked=await self.managed(g,r,allow_pending=True)
         if self.observed_settings(g,checked,self.store.pending(r['key']))!=after:raise ValueError('Změna práv čeká na ověření vlastníkem serveru.')
         self.store.reconcile_change(r['key'],after)
@@ -95,14 +95,14 @@ class DynamicVoice:
             cid=self.state.get('voice_category')
             if not cid:
                 if any(c.name==CATEGORY for c in channels):raise ValueError('Kategorie stejného názvu už existuje. Správce musí ověřit její původ.')
-                cat=await g.create_category(CATEGORY,overwrites=self.base_acl(g),reason='POLYGON Dynamic Voice')
+                cat=await g.create_category(CATEGORY,overwrites=self.base_acl(g),reason='CYLAB Dynamic Voice')
                 self.state.put('voice_category',cat.id)
             else:
                 cat=await self.bot.fetch_channel(cid)
                 if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id or self.locked(g,cat):raise ValueError('Spravovaná kategorie není dostupná.')
             if not self.state.get('voice_entry'):
                 if any(c.name==ENTRY and c.category_id==cat.id for c in channels):raise ValueError('Vstupní místnost stejného názvu už existuje. Nutná ruční kontrola.')
-                entry=await g.create_voice_channel(ENTRY,category=cat,overwrites=self.base_acl(g),reason='POLYGON Dynamic Voice entry')
+                entry=await g.create_voice_channel(ENTRY,category=cat,overwrites=self.base_acl(g),reason='CYLAB Dynamic Voice entry')
                 self.state.put('voice_entry',entry.id)
             return await self.objects(g)
     async def joined(self,member,before,after):
@@ -129,13 +129,13 @@ class DynamicVoice:
                     if not c.permissions_for(member).connect:return
                 else:
                     r=self.store.reserve(member.id)
-                    c=await g.create_voice_channel(r['name'],category=cat,overwrites=self.base_acl(g),user_limit=8,reason='POLYGON temporary voice room')
+                    c=await g.create_voice_channel(r['name'],category=cat,overwrites=self.base_acl(g),user_limit=8,reason='CYLAB temporary voice room')
                     self.store.attach(r['key'],c.id)
                     c=await self.managed(g,self.store.get(r['key']))
                 fresh=await g.fetch_member(member.id)
                 if (fresh.id in entry.voice_states and not fresh.bot and not fresh.pending and not fresh.is_timed_out()
                         and c.permissions_for(fresh).view_channel and c.permissions_for(fresh).connect):
-                    await fresh.move_to(c,reason='POLYGON temporary voice room')
+                    await fresh.move_to(c,reason='CYLAB temporary voice room')
             except (ValueError,discord.HTTPException,AttributeError,asyncio.TimeoutError,sqlite3.Error):
                 LOG.warning('Dynamic Voice entry could not be completed; pending reservation preserved')
     async def managed(self,g,r,allow_pending=False):
@@ -170,12 +170,12 @@ class DynamicVoice:
                 if c.voice_states:
                     self.store.observe(r['key'],True);continue
                 try:
-                    await c.delete(reason='POLYGON empty temporary voice room')
+                    await c.delete(reason='CYLAB empty temporary voice room')
                     self.store.forget(r['key'])
                 except discord.NotFound:self.store.forget(r['key'])
                 except discord.HTTPException:LOG.warning('Voice room cleanup unverified; will reconcile by known ID')
     def register(self):
-        group=app_commands.Group(name='voice',description='Dočasné hlasové místnosti Polygonu')
+        group=app_commands.Group(name='voice',description='Dočasné hlasové místnosti CYLAB')
         svc=self
         def eligible(i):
             return svc.check_guild(i) and svc.bot.installed and not i.user.bot and not i.user.pending and not i.user.is_timed_out()
@@ -213,7 +213,7 @@ class DynamicVoice:
                         if before==after:return await svc.respond(i,'Místnost již má požadované nastavení.')
                         svc.store.begin_change(r['key'],action,before,after)
                         kwargs={'name':after} if action=='name' else {'user_limit':after}
-                        await asyncio.wait_for(c.edit(**kwargs,reason='POLYGON room owner settings'),15)
+                        await asyncio.wait_for(c.edit(**kwargs,reason='CYLAB room owner settings'),15)
                         checked=await svc.managed(g,r,allow_pending=True)
                         if action=='name':observed=checked.name
                         elif action=='limit':observed=checked.user_limit
@@ -308,7 +308,7 @@ class DynamicVoice:
                         raise ValueError('Správce nebo vlastníka serveru nelze tímto příkazem omezit.')
                     if akce.value=='kick':
                         if target.id not in c.voice_states:raise ValueError('Člen není v tvé místnosti připojen.')
-                        await asyncio.wait_for(target.move_to(None,reason='POLYGON voice room owner disconnect'),10)
+                        await asyncio.wait_for(target.move_to(None,reason='CYLAB voice room owner disconnect'),10)
                         return await svc.respond(i,f'Člen <@{target.id}> byl odpojen z místnosti.')
                     cur_mode=svc.room_mode(g,c,r)
                     access=svc.store.propose_access(r['key'],target.id,None if akce.value=='remove' else akce.value)
