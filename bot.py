@@ -76,7 +76,7 @@ GUARD_LINKS=os.environ.get('POLYGON_GUARD_LINKS','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 
 
-class Polygon(discord.Client):
+class CYLAB(discord.Client):
     def __init__(self):
         intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True;intents.message_content=GUARD_LINKS
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
@@ -109,7 +109,7 @@ class Polygon(discord.Client):
         except Exception:
             LOG.exception('Inicializace selhala. Ukončuji; stav zůstává uložen.')
             await self.close();raise
-        LOG.info('POLYGON ONLINE / version %s / guild %s',VERSION,GUILD_ID)
+        LOG.info('CYLAB ONLINE / version %s / guild %s',VERSION,GUILD_ID)
     async def close(self):
         await stop_workers(WORKERS.values())
         await super().close()
@@ -151,7 +151,7 @@ class Polygon(discord.Client):
                 await ch.send(embed=welcome_embed(member),view=WelcomeView(),allowed_mentions=NO_MENTIONS)
         except discord.HTTPException: LOG.warning('Uvítání se nepodařilo odeslat.')
 
-bot=Polygon()
+bot=CYLAB()
 PUBLISHERS=PublicationHooks(bot,STATE,CHANNELS)
 
 async def sync_all_panels(g):
@@ -235,12 +235,12 @@ async def setup(g):
         if k not in ('feedback',) and not isinstance(g.get_channel(CHANNELS[k]),(discord.TextChannel,discord.ForumChannel)):raise RuntimeError('Chybí viditelný kanál '+k)
     feedback=g.get_channel(CHANNELS['feedback'])
     if not isinstance(feedback,discord.CategoryChannel):raise RuntimeError('Chybí Community Desk')
-    live_name='━━・📊 POLYGON LIVE・━━';live=await ensure(g,'live',discord.CategoryChannel,live_name,lambda:g.create_category(live_name,overwrites=public_ows(g),position=0,reason='POLYGON live'))
+    live_name='━━・📊 CYLAB LIVE・━━';live=await ensure(g,'live',discord.CategoryChannel,live_name,lambda:g.create_category(live_name,overwrites=public_ows(g),position=0,reason='CYLAB live'))
     for key,name in stat_names(None,None).items():
-        await ensure(g,key,discord.VoiceChannel,name,lambda:g.create_voice_channel(name,category=live,overwrites=public_ows(g,True),reason='POLYGON statistics'),live)
-    private_name='━━・🎫 COMMUNITY CASES・━━';cases=await ensure(g,'cases',discord.CategoryChannel,private_name,lambda:g.create_category(private_name,overwrites=private_ows(g),reason='POLYGON private cases'))
-    log_name='「📋」ticket-log';log=await ensure(g,'ticketlog',discord.TextChannel,log_name,lambda:g.create_text_channel(log_name,category=cases,overwrites=private_ows(g),reason='POLYGON case metadata'),cases)
-    panel_name='「🎫」otevřít-ticket';panel=await ensure(g,'panel',discord.TextChannel,panel_name,lambda:g.create_text_channel(panel_name,category=feedback,overwrites=public_ows(g),reason='POLYGON support desk'),feedback)
+        await ensure(g,key,discord.VoiceChannel,name,lambda:g.create_voice_channel(name,category=live,overwrites=public_ows(g,True),reason='CYLAB statistics'),live)
+    private_name='━━・🎫 COMMUNITY CASES・━━';cases=await ensure(g,'cases',discord.CategoryChannel,private_name,lambda:g.create_category(private_name,overwrites=private_ows(g),reason='CYLAB private cases'))
+    log_name='「📋」ticket-log';log=await ensure(g,'ticketlog',discord.TextChannel,log_name,lambda:g.create_text_channel(log_name,category=cases,overwrites=private_ows(g),reason='CYLAB case metadata'),cases)
+    panel_name='「🎫」otevřít-ticket';panel=await ensure(g,'panel',discord.TextChannel,panel_name,lambda:g.create_text_channel(panel_name,category=feedback,overwrites=public_ows(g),reason='CYLAB support desk'),feedback)
     # Refuse private-channel drift (extra role/member allows, public visibility).
     verify_private(g,cases);verify_private(g,log)
     if not panel.permissions_for(g.default_role).view_channel or panel.permissions_for(g.default_role).send_messages:raise RuntimeError('Panel musí být veřejný a pouze pro čtení.')
@@ -253,7 +253,7 @@ async def setup(g):
         def comparable(e):
             return {k:v for k,v in e.to_dict().items() if k not in ('type','flags')}
         known=[desk_embed(),*old_entry_embeds('desk')]
-        if safe_ticket_panel(m,g.me.id) and any(comparable(m.embeds[0])==comparable(e) for e in known):
+        if safe_ticket_panel(m,g.me.id) and any(comparable(m.embeds[0])==comparable(e) or comparable(m.embeds[0])==comparable(e.copy().set_footer(text=e.footer.text.replace('CYLAB','POLYGON',1))) for e in known):
             await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
             panel_result='updated'
         else:
@@ -282,7 +282,7 @@ async def update_stats():
     for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
         c=g.get_channel(STATE.get(k))
         if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):raise RuntimeError('Statistics channel unavailable')
-        if c.name!=name:await c.edit(name=name,reason='POLYGON statistics')
+        if c.name!=name:await c.edit(name=name,reason='CYLAB statistics')
 
 async def respond(i,text):
     if i.response.is_done():await i.followup.send(text,ephemeral=True)
@@ -332,7 +332,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
                 if kind!='safety' and existing_kind=='safety':continue
                 return await respond(i,f'Již máš otevřený ticket: {c.mention}')
         if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
-        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='POLYGON private support request')
+        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request')
         c=await bot.fetch_channel(c.id)
         if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
         if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise RuntimeError('Nový ticket není otevřený.')
@@ -416,13 +416,13 @@ def desk_embed():
 def welcome_embed(member):
     name=discord.utils.escape_markdown(member.display_name)
     copy=(
-        f'Ahoj, **{name}**! Polygon je otevřená technologická komunita pro Česko a Slovensko.\n\n'
+        f'Ahoj, **{name}**! CYLAB je otevřená technologická komunita pro Česko a Slovensko.\n\n'
         f'`01`　Přečti si <#{CHANNELS["rules"]}> a projdi <#{CHANNELS["directory"]}>.\n\n'
         '`02`　Vyber si zájmy v nabídce Kanály a role nebo přes /role.\n\n'
         f'`03`　Začni v <#{CHANNELS["general"]}> nebo se zeptej v <#{CHANNELS["help"]}>. Výzvy najdeš v rozcestníku.\n\n'
         '*Představení je dobrovolné. Nemusíš být expert ani sdílet osobní údaje.*'
     )
-    return validate_embed(embed('Vítej v Polygonu',copy,ACCENT,'WELCOME / COMMUNITY'))
+    return validate_embed(embed('Vítej v CYLAB',copy,ACCENT,'WELCOME / COMMUNITY'))
 
 def case_embed(cid,kind):
     service=SERVICES[kind];case=CASES.get(cid)
@@ -530,7 +530,11 @@ class ClosePanel(discord.ui.View):
     async def workflow(self,i,select):await case_action(i,select.values[0])
     async def on_error(self,i,error,item):LOG.error('Close panel: %s',type(error).__name__);await respond(i,'Operace selhala.')
 
-@bot.tree.command(name='polygon',description='Rozcestník a služby Polygonu',guild=GUILD_OBJ)
+@bot.tree.command(name='cylab',description='Rozcestník a služby CYLAB',guild=GUILD_OBJ)
+async def cylab(i:discord.Interaction):
+    await NAVIGATOR(i)
+
+@bot.tree.command(name='polygon',description='Starší alias rozcestníku CYLAB',guild=GUILD_OBJ)
 async def polygon(i:discord.Interaction):
     await NAVIGATOR(i)
 
@@ -560,7 +564,7 @@ async def publication_target(i,key):
 def legacy_article_embed(key,title,text,source):
     label,color,_=PUBLISH[key]
     e=embed(title,text,color,EDITORIAL[key][0].upper())
-    e.set_author(name='POLYGON / '+EDITORIAL[key][0]);e.timestamp=discord.utils.utcnow()
+    e.set_author(name='CYLAB / '+EDITORIAL[key][0]);e.timestamp=discord.utils.utcnow()
     if source:e.add_field(name='Zdroj / další informace',value=source,inline=False)
     return e
 
@@ -631,13 +635,13 @@ async def case_status_command(i:discord.Interaction,stav:app_commands.Choice[str
 async def help_command(i:discord.Interaction):
     await NAVIGATOR(i)
 
-@bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb Polygon Bota',guild=GUILD_OBJ)
+@bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb CYLAB Bota',guild=GUILD_OBJ)
 async def status_command(i:discord.Interaction):
-    if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
+    if not check_guild(i):return await respond(i,'Pouze na CYLAB.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('Polygon | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x313131,'SYSTEM / LIVE')
+    e=embed('CYLAB | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x313131,'SYSTEM / LIVE')
     e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
-    e.add_field(name='Platforma',value=f'Polygon 3.0 · jádro {VERSION}',inline=True)
+    e.add_field(name='Platforma',value=f'CYLAB 3.0 · jádro {VERSION}',inline=True)
     e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
     e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
     if bot.panel_checked_at:
@@ -1155,7 +1159,7 @@ class OpenLabPanel(discord.ui.View):
 
 from culture_ui import SEED_TEXT as IDEAS_SEED
 from challenge_ui import SEED_TEXT as CHALLENGE_SEED
-KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity Polygon. Použij tlačítka níže.'
+KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity CYLAB. Použij tlačítka níže.'
 def rules_embed():
     # Editorial composition: one reading column, stable numbering and meaningful emphasis.
     copy=(
@@ -1165,7 +1169,7 @@ def rules_embed():
         '`03`　**Chraň soukromí.** Bez oprávnění nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace.\n\n'
         '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří pouze do vlastních nebo výslovně povolených izolovaných prostředí, v dohodnutém rozsahu.\n\n'
         '`05`　**Pracuj se zdroji.** Respektuj licence a odlišuj ověřené informace od domněnek.\n\n'
-        '`06`　**Nezneužívej jméno Polygonu.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+        '`06`　**Nezneužívej jméno CYLAB.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
         '`07`　Dodržuj **platné právní předpisy** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
         '`08`　**Citlivá hlášení řeš neveřejně.** K oznámení problému slouží Community Desk, nikoliv veřejný spor v chatu.\n\n'
         '`09`　Moderátorská opatření musí být **přiměřená okolnostem**. Rozhodnutí lze nechat přezkoumat.\n\n'
@@ -1173,7 +1177,7 @@ def rules_embed():
         '*Při porušení pravidel se postupuje podle závažnosti případu; nikoli podle pevného počtu prohřešků.*'
     )
     e=embed('Pravidla serveru',copy,ACCENT,'ENTRY / RULES')
-    e.set_author(name='POLYGON  /  Community Safety')
+    e.set_author(name='CYLAB  /  Community Safety')
     return validate_embed(e)
 
 class RulesPanel(discord.ui.View):
@@ -1183,7 +1187,7 @@ class RulesPanel(discord.ui.View):
     @discord.ui.button(label='Moderování a odvolání',style=discord.ButtonStyle.secondary,custom_id='polygon:rules:moderation:v1')
     async def moderation(self,i,button):
         if not self.valid(i):return await respond(i,'Neověřený panel.')
-        e=embed('Moderování v Polygonu','Cílem je bezpečná komunita a přiměřená reakce na porušení pravidel.',ACCENT,'COMMUNITY / MODERATION')
+        e=embed('Moderování v CYLAB','Cílem je bezpečná komunita a přiměřená reakce na porušení pravidel.',ACCENT,'COMMUNITY / MODERATION')
         e.add_field(name='Jak se postupuje',value='Tým posuzuje okolnosti. Evidované varování nebo dočasný timeout má konkrétní důvod. Závažné porušení může vyžadovat další opatření správců.',inline=False)
         e.add_field(name='Přezkoumání rozhodnutí',value='Vlastní evidované případy najdeš přes **/moderace moje**. V detailu případu můžeš podat odvolání. Přezkoumání provádí oprávněný hodnotitel; při uznání se eviduje náprava.',inline=False)
         e.add_field(name='Kontakt',value=f'<#{STATE.get("panel")}> · soukromý ticket. Pokud nemáš přístup, kontaktuj vedení dostupným způsobem.',inline=False)
@@ -1204,7 +1208,7 @@ def public_entry(key):
     # a uniform collection of dashboard fields.
     link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
     entries={
-        'welcome':('Vítej v Polygonu',
+        'welcome':('Vítej v CYLAB',
             'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
             f'`01`　Přečti si {link("rules")}.\n\n'
             '`02`　Vyber si témata a oznámení pomocí tlačítka **Vybrat role**.\n\n'
@@ -1215,7 +1219,8 @@ def public_entry(key):
             f'**Chci vědět, co se děje**\n{link("brief")} · {link("security")} · {link("news")}\n\n'
             f'**Chci něco tvořit**\n{link("projects")} · {link("labaccess")} · {link("show")}\n\n'
             f'**Hledám příležitosti**\n{link("opportunities")} · {link("events")} · {link("schools")}\n\n'
-            f'**Potřebuji pomoc**\n{link("help")} · <#{STATE.get("panel")}>',ACCENT),
+            f'**Potřebuji pomoc**\n{link("help")} · <#{STATE.get("panel")}>\n\n'
+            '**Sleduj CYLAB**\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
         'ideas':('Co můžeme zlepšit?',
             'Popiš konkrétní problém, koho ovlivňuje a jak by se dal řešit.\n\n'
             '**Než přidáš návrh**, prohlédni si existující. Můžeš jej podpořit nebo doplnit. Citlivá hlášení patří do soukromého ticketu.',0x313131),
@@ -1228,7 +1233,7 @@ def public_entry(key):
             '*Pracuj pouze ve vlastním nebo výslovně povoleném izolovaném prostředí. Řešení odevzdávej neveřejně.*',ACCENT),
         'knowledge':('Znalostní báze',
             'Návody a ověřené zdroje k Linuxu, sítím, bezpečnosti, vývoji a kariéře v IT.\n\n'
-            'Hledej podle tématu nebo přidej vlastní materiál ke schválení. Kurzy a certifikační přípravu najdeš v Polygon Learning.',0x313131),
+            'Hledej podle tématu nebo přidej vlastní materiál ke schválení. Kurzy a certifikační přípravu najdeš v CYLAB Learning.',0x313131),
         'opportunities':('Příležitosti',
             'Soutěže, vzdělávací programy, stáže a open-source projekty.\n\n'
             '**Před přihlášením** si zkontroluj termín, cenu a podmínky pořadatele. Přihlášení probíhá u původního organizátora.',ACCENT),
@@ -1248,7 +1253,7 @@ class DirectoryPanel(discord.ui.View):
             ('Výzvy a trénink','training',lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i)),
             ('Příležitosti','opportunities',lambda i:OPEN_OPPORTUNITIES(i,'public',1)),
             ('Security Radar','radar',lambda i:OBSERVATORY.open_reader(i,'security')),
-            ('Můj Polygon','navigator',lambda i:NAVIGATOR(i)),
+            ('Můj CYLAB','navigator',lambda i:NAVIGATOR(i)),
         )
         for label,key,fn in actions:
             btn=discord.ui.Button(label=label,style=discord.ButtonStyle.primary if key in ('learning','training') else discord.ButtonStyle.secondary,custom_id='polygon:directory:'+key+':v1')
@@ -1291,7 +1296,7 @@ ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
      'knowledge':KnowledgePanel,'opportunities':OpportunitiesPanel,'labaccess':OpenLabPanel,'rules':RulesPanel,'directory':DirectoryPanel},
     {'desk':desk_embed,'rules':rules_embed,**{k:(lambda key=k:public_entry(key)) for k in ('welcome','ideas','events','challenges','knowledge','opportunities','labaccess','directory')}},
     {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED,'knowledge':KNOWLEDGE_SEED,
-     'opportunities':'Přehled ověřených příležitostí Polygonu.'},
+     'opportunities':'Přehled ověřených příležitostí CYLAB.'},
     brands={'welcome':'symbol','labaccess':'symbol','challenges':'symbol','rules':'symbol','directory':'symbol'},
     legacy_embeds=old_entry_embeds)
 CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
@@ -1320,7 +1325,7 @@ async def error(i,err):
     elif isinstance(err,app_commands.TransformerError):
         msg='Zadaná hodnota parametru není platná. Zkontroluj vstup a zkus to znovu.'
     else:
-        msg='Operace selhala. Zkus to znovu nebo otevři /polygon pro přehled dostupných služeb.'
+        msg='Operace selhala. Zkus to znovu nebo otevři /cylab pro přehled dostupných služeb.'
     try:await respond(i,msg)
     except discord.HTTPException:pass
 

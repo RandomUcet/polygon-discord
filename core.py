@@ -3,7 +3,7 @@ import json, os, re, sqlite3, tempfile
 from pathlib import Path
 
 def connect_sqlite(path,*,foreign_keys=True,secure_delete=False,wal=False,busy_timeout=5000):
-    """Consistent resilient SQLite connection defaults for local Polygon stores."""
+    """Consistent resilient SQLite connection defaults for local CYLAB stores."""
     p=Path(path);p.parent.mkdir(parents=True,exist_ok=True)
     db=sqlite3.connect(p)
     db.row_factory=sqlite3.Row
@@ -17,12 +17,12 @@ def connect_sqlite(path,*,foreign_keys=True,secure_delete=False,wal=False,busy_t
 GUILD = 1579192544305221632
 STAFF = ('Administrator', 'Moderator')
 PUBLISH = {
-    'brief': ('POLYGON / Brief', 0x313131, ('Media & Design','Community Manager','Administrator')),
-    'security': ('POLYGON / Security Radar', 0xAB400D, ('Research','Community Manager','Administrator')),
-    'journal': ('POLYGON / Lab Journal', 0x313131, ('Infrastructure','Engineering','Administrator')),
-    'events': ('POLYGON / Events', 0xE15C19, ('Events Team','Community Manager','Administrator')),
-    'news': ('POLYGON / Bulletin', 0xE15C19, ('Media & Design','Community Manager','Administrator')),
-    'labaccess': ('POLYGON / Open Lab', 0x313131, ('Infrastructure','Administrator')),
+    'brief': ('CYLAB / Brief', 0x313131, ('Media & Design','Community Manager','Administrator')),
+    'security': ('CYLAB / Security Radar', 0xAB400D, ('Research','Community Manager','Administrator')),
+    'journal': ('CYLAB / Lab Journal', 0x313131, ('Infrastructure','Engineering','Administrator')),
+    'events': ('CYLAB / Events', 0xE15C19, ('Events Team','Community Manager','Administrator')),
+    'news': ('CYLAB / Bulletin', 0xE15C19, ('Media & Design','Community Manager','Administrator')),
+    'labaccess': ('CYLAB / Open Lab', 0x313131, ('Infrastructure','Administrator')),
 }
 ROLE_KEYS = set(STAFF).union(*(set(x[2]) for x in PUBLISH.values()))
 CHANNEL_KEYS = {'feedback','general','rules','directory','help','support',*PUBLISH}

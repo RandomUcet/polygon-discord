@@ -7,7 +7,7 @@ from permission_audit import Role,effective,missing
 from permission_audit_ui import acl
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
-    group=app_commands.Group(name='akce',description='Bezplatné akce Polygonu a registrace účastníků')
+    group=app_commands.Group(name='akce',description='Bezplatné akce CYLAB a registrace účastníků')
     none=discord.AllowedMentions.none()
     team={roles[k] for k in ('Events Team','Community Manager','Administrator') if k in roles}
     def read(i):
@@ -94,7 +94,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def listing(i,mode,page):
         if not read(i) or (mode in ('draft','organizer') and not staff(i)):return await respond(i,'Přehled není dostupný.')
         rows=store.listing(mode,i.user.id,page)
-        e=embed({'public':'Kalendář Polygonu','mine':'Moje registrace','draft':'Koncepty ke schválení','organizer':'Moje připravené akce'}[mode],f'Strana {page} · Vyber akci níže pro program a registraci.',0xE15C19,'COMMUNITY / EVENTS')
+        e=embed({'public':'Kalendář CYLAB','mine':'Moje registrace','draft':'Koncepty ke schválení','organizer':'Moje připravené akce'}[mode],f'Strana {page} · Vyber akci níže pro program a registraci.',0xE15C19,'COMMUNITY / EVENTS')
         for r in rows:
             c=store.counts(r['id'])
             e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=f"<t:{r['starts']}:f> · {STATES[r['status']]} · {c['confirmed']}/{r['capacity']}"+('\nTvoje registrace: '+('místo' if store.registration(r['id'],i.user.id)=='confirmed' else 'čekací listina') if mode=='mine' else ''),inline=False)
@@ -194,7 +194,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             rows.sort(key=lambda r:(r[0],r[1]))
         except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError,KeyError):
             return await respond(i,'Nativní kalendář Discordu nelze ověřit. Nejde o potvrzení, že žádné akce nejsou.')
-        e=embed('Discord | Nativní akce',f'Strana {page} · události přímo z Discordu. Registrace, podmínky účasti a případná cena se řídí jejich pořadatelem. Polygon zde nevytváří rezervace.',0xE15C19,'COMMUNITY / NATIVE EVENTS')
+        e=embed('Discord | Nativní akce',f'Strana {page} · události přímo z Discordu. Registrace, podmínky účasti a případná cena se řídí jejich pořadatelem. CYLAB zde nevytváří rezervace.',0xE15C19,'COMMUNITY / NATIVE EVENTS')
         for starts,eid,name,kind,status in rows[(page-1)*10:page*10]:
             e.add_field(name=name or 'Událost',value=f"{'Probíhá' if status==discord.EventStatus.active else 'Naplánováno'} · {kind} · <t:{int(starts.timestamp())}:f>\n[Otevřít v Discordu](https://discord.com/events/{g.id}/{eid})",inline=False)
         if not e.fields:e.add_field(name='Žádné položky',value='Na této straně nejsou ověřené dostupné nativní události.',inline=False)
@@ -252,7 +252,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     return group,EventsPanel
 
 PANEL_IDS={'polygon:events:upcoming:v1','polygon:events:mine:v1','polygon:events:native:v1'}
-FOOTERS={'POLYGON / FOUNDATION / EVENTS','POLYGON / EVENTS'}
+FOOTERS={'POLYGON / FOUNDATION / EVENTS','POLYGON / EVENTS','CYLAB / FOUNDATION / EVENTS','CYLAB / EVENTS'}
 async def sync_events_panel(g,installer,channel_id,view_factory):
     """Only update components on the exact existing managed calendar message."""
     try:

@@ -1,4 +1,4 @@
-"""Shared Polygon / CYLAB visual identity system (CYLAB Graphic Manual v1.0, 09.2026).
+"""Shared CYLAB / CYLAB visual identity system (CYLAB Graphic Manual v1.0, 09.2026).
 
 Colors follow the approved specification in assets/brand/CYLAB_barvy_a_pismo.json:
 - Signal Orange (#E15C19): accent, active branch, featured action.
@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import discord
 
-# Official CYLAB / Polygon brand palette (sRGB, Graphic Manual v1.0)
+# Official CYLAB / CYLAB brand palette (sRGB, Graphic Manual v1.0)
 SIGNAL_ORANGE=0xE15C19
 DARK_ORANGE=0xAB400D
 GRAPHITE=0x313131
@@ -48,7 +48,13 @@ SIGNATURE='Technologie patří všem.'
 
 def footer(section):
     # Existing seed reconciliation relies on the exact historical footer format.
-    return 'POLYGON  /  '+section+'  •  '+SIGNATURE
+    return 'CYLAB  /  '+section+'  •  '+SIGNATURE
+
+def legacy_footer(section):
+    return footer(section).replace('CYLAB  /  ','POLYGON  /  ',1)
+
+def footer_matches(value,section):
+    return value in (footer(section),legacy_footer(section))
 
 def embed(title,description='',color=GRAPHITE,section='COMMUNITY'):
     return discord.Embed(title=title,description=description or None,color=color).set_footer(text=footer(section))

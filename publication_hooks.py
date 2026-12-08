@@ -5,12 +5,12 @@ from core import PUBLISH,snowflake
 from design import BRAND_DIR,BRAND_FILES
 
 IDENTITIES={
- 'news':'Polygon | Directorate',
- 'brief':'Polygon | Observatory',
- 'security':'Polygon | Security Radar',
- 'journal':'Polygon | Lab Journal',
- 'events':'Polygon | Events',
- 'labaccess':'Polygon | Open Lab',
+ 'news':'CYLAB | Directorate',
+ 'brief':'CYLAB | Observatory',
+ 'security':'CYLAB | Security Radar',
+ 'journal':'CYLAB | Lab Journal',
+ 'events':'CYLAB | Events',
+ 'labaccess':'CYLAB | Open Lab',
 }
 
 class PublicationHooks:
@@ -32,7 +32,7 @@ class PublicationHooks:
         c=self.target(g,service)
         hooks=await asyncio.wait_for(c.webhooks(),timeout=10)
         w=next((x for x in hooks if x.id==wid),None)
-        if not w or w.type!=discord.WebhookType.incoming or w.guild_id!=g.id or w.channel_id!=c.id or not w.user or w.user.id!=self.bot.user.id or not w.token or w.name!=IDENTITIES[service]:
+        if not w or w.type!=discord.WebhookType.incoming or w.guild_id!=g.id or w.channel_id!=c.id or not w.user or w.user.id!=self.bot.user.id or not w.token or w.name not in (IDENTITIES[service],IDENTITIES[service].replace('CYLAB','Polygon',1)):
             raise ValueError('Identita vydavatele nesouhlasí.')
         return w
     async def resolve(self,g,service,channel):
@@ -47,15 +47,18 @@ class PublicationHooks:
             c=self.target(g,service)
             wid=self.state.get(self.key(service))
             if wid:
-                await self.lookup(g,service,wid)
+                w=await self.lookup(g,service,wid)
+                if w.name!=IDENTITIES[service]:
+                    await w.edit(name=IDENTITIES[service],reason='CYLAB: schválené přejmenování vydavatele')
+                    await self.lookup(g,service,wid)
                 return 'Ověřeno'
             if self.state.get(self.pending(service)):return 'Přerušená inicializace; ověř ID'
             existing=await asyncio.wait_for(c.webhooks(),timeout=10)
-            if any(w.name==IDENTITIES[service] for w in existing):raise ValueError('Existuje stejnojmenný webhook; automatické převzetí zakázáno.')
+            if any(w.name in (IDENTITIES[service],IDENTITIES[service].replace('CYLAB','Polygon',1)) for w in existing):raise ValueError('Existuje stejnojmenný webhook; automatické převzetí zakázáno.')
             avatar=(BRAND_DIR/BRAND_FILES['avatar']).read_bytes()
             # Persist intent before Discord mutation. Never retry an uncertain create.
             self.state.put(self.pending(service),c.id)
-            w=await asyncio.wait_for(c.create_webhook(name=IDENTITIES[service],avatar=avatar,reason='POLYGON: vlastník schválil identitu vydavatele'),timeout=20)
+            w=await asyncio.wait_for(c.create_webhook(name=IDENTITIES[service],avatar=avatar,reason='CYLAB: vlastník schválil identitu vydavatele'),timeout=20)
             verified=await self.lookup(g,service,w.id)
             self.state.put(self.key(service),verified.id)
             return 'Vytvořeno a ověřeno'

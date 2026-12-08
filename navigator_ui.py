@@ -1,4 +1,4 @@
-"""Member dashboard (/polygon), task-oriented Control Centre and operator diagnostics."""
+"""Member dashboard (/cylab), task-oriented Control Centre and operator diagnostics."""
 import asyncio,discord,math,sqlite3
 from pathlib import Path
 from discord import app_commands
@@ -42,7 +42,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         sections,team,visible,objects,active=snapshot(i)
         if key not in sections:key='start'
         s=SECTIONS[key]
-        e=embed('Polygon | '+s.label,s.description,s.color,'NAVIGATOR')
+        e=embed('CYLAB | '+s.label,s.description,s.color,'NAVIGATOR')
         def field(name,value,links=''):
             e.add_field(name=name,value=command_links(value,getattr(bot,'command_ids',{}))+('\n'+links if links else ''),inline=False)
         if not bot.installed:field('Provozní stav','Služby se právě připravují. Zkus to prosím za chvíli.')
@@ -80,12 +80,12 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 sec=obs_store.latest('security',page=1,page_size=1)
                 if sec:highlights.append(f"Security Radar: **{safe_text(sec[0]['title'],85)}**")
             if highlights:
-                field('Aktuálně v Polygonu','\n'.join(highlights))
+                field('Aktuálně v CYLAB','\n'.join(highlights))
             field('První kroky a profil','**/zacni** · **/role** · **/profil**',link(objects,'rules','directory','general','show'))
         elif key=='learn':
             learning=content.get('learning')
             n_learn=learning.count_published() if learning is not None else 0
-            field('Polygon Learning',f"{n_learn} ověřených kurzů, laboratoří a certifikačních cest.\n**/uceni katalog** · **/uceni cesty** · **/uceni moje**")
+            field('CYLAB Learning',f"{n_learn} ověřených kurzů, laboratoří a certifikačních cest.\n**/uceni katalog** · **/uceni cesty** · **/uceni moje**")
             if 'archive' in visible:
                 field('Znalostní báze','**/znalosti hledat** — české návody a ověřené zdroje.\n**/znalosti pridat** — nabídni vlastní materiál.',link(objects,'archive'))
             if 'challenges' in visible:
@@ -132,7 +132,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         def __init__(self,uid,key,sections,team=()):
             super().__init__(timeout=300);self.uid=uid
             options=[discord.SelectOption(label=s.label,value=k,description=s.description[:100],emoji=s.icon,default=k==key) for k,s in SECTIONS.items() if k in sections]
-            select=discord.ui.Select(placeholder='Přejít do jiné části Polygonu',options=options)
+            select=discord.ui.Select(placeholder='Přejít do jiné části CYLAB',options=options)
             async def chosen(i):
                 if i.user.id!=self.uid or not eligible(i):return await respond(i,'Tento rozcestník není dostupný.')
                 e,current,available,t=render(i,select.values[0])
@@ -159,7 +159,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 add_action('Novinky a Radar','radar',discord.ButtonStyle.secondary,1)
                 add_action('Vybrat role','roles',discord.ButtonStyle.secondary,1)
             elif key=='learn':
-                add_action('Otevřít Polygon Learning','learning',discord.ButtonStyle.primary,1)
+                add_action('Otevřít CYLAB Learning','learning',discord.ButtonStyle.primary,1)
                 add_action('Doporučení pro mě','recommend',discord.ButtonStyle.secondary,1)
             elif key=='community':
                 add_action('Příležitosti','opportunities',discord.ButtonStyle.primary,1)
@@ -170,14 +170,14 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 add_action('Control Centre','control',discord.ButtonStyle.primary,1)
 
     async def open_nav(i):
-        if not eligible(i):return await respond(i,'Rozcestník je dostupný členům Polygonu po dokončení vstupu.')
+        if not eligible(i):return await respond(i,'Rozcestník je dostupný členům CYLAB po dokončení vstupu.')
         e,key,sections,team=render(i,'start')
         await i.response.send_message(embed=e,view=Navigation(i.user.id,key,sections,team),ephemeral=True,allowed_mentions=none)
 
     def admin(i):
         return eligible(i) and not i.user.is_timed_out() and (i.user.id==i.guild.owner_id or roles.get('Administrator') in {r.id for r in i.user.roles})
 
-    group=app_commands.Group(name='system',description='Správa a provoz Polygonu')
+    group=app_commands.Group(name='system',description='Správa a provoz CYLAB')
     @group.command(name='kontrola',description='Neveřejný přehled globálních práv bota a konfigurace')
     async def diagnostics(i:discord.Interaction):
         if not admin(i):return await respond(i,'Diagnostika je dostupná správci.')
@@ -188,7 +188,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         except discord.HTTPException:return await respond(i,'Aktuální členství nelze ověřit.')
         if member.bot or member.pending or member.is_timed_out() or (member.id!=i.guild.owner_id and roles.get('Administrator') not in {r.id for r in member.roles}):
             return await respond(i,'Oprávnění již není dostupné.')
-        e=embed('Polygon | Control Centre','Diagnostika globálních práv, nikoliv kompletní audit oprávnění kanálů a hierarchie rolí.',GRAPHITE,'SYSTEM / PREFLIGHT')
+        e=embed('CYLAB | Control Centre','Diagnostika globálních práv, nikoliv kompletní audit oprávnění kanálů a hierarchie rolí.',GRAPHITE,'SYSTEM / PREFLIGHT')
         p=me.guild_permissions
         if p.administrator:e.add_field(name='Administrator',value='Bot má Administrator. Výsledky níže nejsou důkazem provozu s minimálními oprávněními.',inline=False)
         for label,missing in missing_permissions(p).items():
@@ -209,7 +209,7 @@ def safe_ticket_panel(message,bot_id):
     if len(message.embeds)!=1:return False
     e=message.embeds[0]
     if e.title!='Community Desk | Jak ti můžeme pomoci?':return False
-    if e.footer.text!=footer('COMMUNITY SERVICES / 01'):return False
+    if e.footer.text not in (footer('COMMUNITY SERVICES / 01'),footer('COMMUNITY SERVICES / 01').replace('CYLAB  /  ','POLYGON  /  ',1)):return False
     if any(not getattr(row,'children',None) for row in message.components):return False
     children=[child for row in message.components for child in row.children]
     return len(children)<=1 and all(getattr(c,'custom_id',None)=='polygon:ticket:open:v1' for c in children)
@@ -219,7 +219,7 @@ CONTROL_TABS=(
     ('setup','Průvodce nastavením','Stav serveru, vstupní panely a rychlá kontrola připravenosti.'),
     ('content','Obsah a katalogy','Zavedení kurzů, znalostní báze, příležitostí a vizuální identity.'),
     ('news','Observatory a Security Radar','Zdroje novinek, automatické publikace, limity a klidový režim.'),
-    ('security','Bezpečnost, audit a retence','Pravidla Polygon Guard, Audit Centre a retence kopií.'),
+    ('security','Bezpečnost, audit a retence','Pravidla CYLAB Guard, Audit Centre a retence kopií.'),
     ('capacity','Služby a kapacita','Dynamic Voice, archiv ticketů, žádosti Open Lab a hlášení.'),
     ('workers','Pokročilá diagnostika','Pracovní smyčky, obnova neověřených operací a úložiště.'),
 )
@@ -261,7 +261,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         tab=norm_tab(tab)
         cmds=getattr(bot,'command_ids',{})
         if tab=='setup':
-            e=embed('Control Centre | Průvodce nastavením','Přehled připravenosti Polygonu pro běžnou správu serveru.',SIGNAL_ORANGE,'CONTROL CENTRE / SETUP')
+            e=embed('Control Centre | Průvodce nastavením','Přehled připravenosti CYLAB pro běžnou správu serveru.',SIGNAL_ORANGE,'CONTROL CENTRE / SETUP')
             if notice:e.add_field(name='Výsledek akce',value=notice[:1000],inline=False)
             e.add_field(name='Vstupní panely v kanálech',value=panel_lines(bot.panel_results),inline=False)
             learning=deps.get('learning')
@@ -276,7 +276,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
             n_feeds=len(obs.store.enabled_feeds()) if obs else 0
             voice_on=bool(st and st.get('voice_category') and st.get('voice_entry'))
             checklist=(
-                f"{'●' if n_learn>=30 else '○'} **Polygon Learning:** {n_learn} zveřejněných kurzů\n"
+                f"{'●' if n_learn>=30 else '○'} **CYLAB Learning:** {n_learn} zveřejněných kurzů\n"
                 f"{'●' if n_know>=10 else '○'} **Znalostní báze:** {n_know} schválených článků\n"
                 f"{'●' if n_opp>=5 else '○'} **Příležitosti:** {n_opp}+ aktivních nabídek\n"
                 f"{'●' if n_ch>0 else '○'} **Výzvy:** {n_ch}+ otevřených výzev\n"
@@ -293,7 +293,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
             e=embed('Control Centre | Obsah a katalogy','Jednorázové a opakovatelné zavedení ověřeného obsahu bez mazání existujících záznamů.',SIGNAL_ORANGE,'CONTROL CENTRE / CONTENT')
             if notice:e.add_field(name='Výsledek akce',value=notice[:1000],inline=False)
             learning=deps.get('learning');knowledge=deps.get('knowledge');opps=deps.get('opportunities')
-            e.add_field(name='Polygon Learning',value=f"Aktuálně zveřejněno: **{learning.count_published() if learning else 0}** zdrojů (startovní sada obsahuje 34 ověřených kurzů).",inline=False)
+            e.add_field(name='CYLAB Learning',value=f"Aktuálně zveřejněno: **{learning.count_published() if learning else 0}** zdrojů (startovní sada obsahuje 34 ověřených kurzů).",inline=False)
             if deps.get('publishers'):
                 from publication_hooks import IDENTITIES
                 pub=deps['publishers']
@@ -333,13 +333,13 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
 
         if tab=='security':
             from guard import RULES,REACTION_LABELS
-            e=embed('Control Centre | Bezpečnost, audit a retence','Přímá správa pravidel Polygon Guard, auditního streamu a retence kopií.',DARK_ORANGE,'CONTROL CENTRE / SECURITY')
+            e=embed('Control Centre | Bezpečnost, audit a retence','Přímá správa pravidel CYLAB Guard, auditního streamu a retence kopií.',DARK_ORANGE,'CONTROL CENTRE / SECURITY')
             if notice:e.add_field(name='Výsledek akce',value=notice[:1000],inline=False)
             rlines=[]
             for k,r in deps['guard_store'].rules().items():
                 react=REACTION_LABELS.get(r.get('reaction','signal'),'Pouze signál')
                 rlines.append(f"{'●' if r['enabled'] else '○'} **{RULES[k][0]}** — {r['threshold']}/{r['window']} s · {react}")
-            e.add_field(name='Polygon Guard pravidla',value='\n'.join(rlines),inline=False)
+            e.add_field(name='CYLAB Guard pravidla',value='\n'.join(rlines),inline=False)
             e.add_field(name='Audit Centre',value=status_badge('ok' if deps['audit'].active() else 'off','Aktivní' if deps['audit'].active() else 'Neaktivováno / pozastaveno'))
             pol=deps['retention'].policy()
             e.add_field(name='Retence auditních kopií',value=(f"Aktivní · běžné {pol['routine']} d / bezpečnostní {pol['security']} d" if pol['enabled'] else f"Vypnuto (konzervativní režim · {pol['routine']}/{pol['security']} d)"),inline=False)
@@ -444,7 +444,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         from guard import RULES,REACTION_LABELS
         r=deps['guard_store'].rules()[rule_key]
         label,_,_,lo,hi,wlo,whi=RULES[rule_key]
-        e=embed(f'Polygon Guard | {label}','Přímá konfigurace ochranného pravidla.',DARK_ORANGE,'CONTROL CENTRE / GUARD')
+        e=embed(f'CYLAB Guard | {label}','Přímá konfigurace ochranného pravidla.',DARK_ORANGE,'CONTROL CENTRE / GUARD')
         if notice:e.add_field(name='Stav změny',value=notice[:1000],inline=False)
         e.add_field(name='Stav',value=status_badge('ok' if r['enabled'] else 'off','Zapnuto' if r['enabled'] else 'Vypnuto'))
         e.add_field(name='Práh / okno',value=f"**{r['threshold']}** za **{r['window']} s** (rozsah {lo}–{hi} / {wlo}–{whi} s)")
@@ -553,7 +553,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
             e=embed(f'Zdroj | {name}',url,GRAPHITE,'CONTROL CENTRE / NEWS')
             e.add_field(name='Stav',value='Zapnuto' if st['enabled'] else 'Vypnuto')
             e.add_field(name='Režim publikace',value='Automatické ověřené odkazy' if st['mode']=='auto' else 'Kurátorská fronta (schválení redakcí)')
-            e.add_field(name='Cílová služba',value='Security Radar' if service=='security' else 'Polygon Observatory (Brief)')
+            e.add_field(name='Cílová služba',value='Security Radar' if service=='security' else 'CYLAB Observatory (Brief)')
             return validate_embed(e)
 
     class RetentionModal(discord.ui.Modal,title='Retence auditních kopií'):
@@ -691,7 +691,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                         if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
                         from learning_catalog import install as inst_l,ITEMS as L_ITEMS
                         self.stop()
-                        e=embed('Zavedení Polygon Learning',f'Idempotentně zavede {len(L_ITEMS)} ověřených kurzů (Cisco NetAcad, TryHackMe, HTB, PortSwigger, Microsoft, AWS, Linux Foundation, CS50, NÚKIB aj.). Existující položky nepřepíše.',SIGNAL_ORANGE,'CONTROL CENTRE / CONTENT')
+                        e=embed('Zavedení CYLAB Learning',f'Idempotentně zavede {len(L_ITEMS)} ověřených kurzů (Cisco NetAcad, TryHackMe, HTB, PortSwigger, Microsoft, AWS, Linux Foundation, CS50, NÚKIB aj.). Existující položky nepřepíše.',SIGNAL_ORANGE,'CONTROL CENTRE / CONTENT')
                         async def do_l(ev):
                             n=inst_l(deps['learning'],bot.user.id,ev.user.id)
                             return f'Zavedeno {n} nových vzdělávacích zdrojů.' if n else 'Všechny startovní zdroje již v katalogu existují.'
@@ -903,7 +903,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                     await i.response.send_modal(RetentionModal(self.uid,deps['retention'].policy()))
                 retb.callback=retb_cb;self.add_item(retb)
                 from guard import RULES,REACTION_LABELS
-                rsel=discord.ui.Select(placeholder='Upravit pravidlo Polygon Guard…',row=2,options=[
+                rsel=discord.ui.Select(placeholder='Upravit pravidlo CYLAB Guard…',row=2,options=[
                     discord.SelectOption(
                         label=f"{'●' if r['enabled'] else '○'} {RULES[k][0]}"[:100],
                         value=k,
@@ -981,7 +981,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         t=norm_tab(tab)
         await i.followup.send(embed=render_tab(t,lvl),view=ControlView(i.user.id,t,lvl),ephemeral=True,allowed_mentions=none)
 
-    @group.command(name='centrum',description='Jednotné Control Centre pro vlastníka a správce Polygonu')
+    @group.command(name='centrum',description='Jednotné Control Centre pro vlastníka a správce CYLAB')
     @app_commands.choices(sekce=[app_commands.Choice(name=lbl,value=k) for k,lbl,_ in CONTROL_TABS])
     async def control_centre(i:discord.Interaction,sekce:app_commands.Choice[str]|None=None):
         await open_centre(i,sekce.value if sekce else 'setup')

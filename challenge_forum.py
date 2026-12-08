@@ -36,7 +36,7 @@ class ChallengeForum:
         r=self.store.db.execute("SELECT challenge FROM challenge_forum WHERE thread=? AND state='published'",(str(thread_id),)).fetchone()
         return r[0] if r else None
     def marker(self,cid):
-        return f'POLYGON · Výzva #{cid} · Řešení odevzdávej neveřejně pomocí tlačítka.'
+        return f'CYLAB · Výzva #{cid} · Řešení odevzdávej neveřejně pomocí tlačítka.'
     def post_embed(self,r):
         return self.card(r,False)
     async def verify(self,g,cid,thread_id):
@@ -46,7 +46,7 @@ class ChallengeForum:
         thread=await asyncio.wait_for(self.bot.fetch_channel(snowflake(thread_id)),timeout=15)
         if not isinstance(thread,discord.Thread) or thread.guild.id!=g.id or thread.parent_id!=ch.id or thread.owner_id!=self.bot.user.id:raise ValueError('Identita příspěvku nesouhlasí.')
         m=await asyncio.wait_for(thread.fetch_message(thread.id),timeout=15)
-        if m.author.id!=self.bot.user.id or m.webhook_id is not None or m.content!=self.marker(cid) or len(m.embeds)!=1:raise ValueError('Příspěvek není spravovanou výzvou.')
+        if m.author.id!=self.bot.user.id or m.webhook_id is not None or m.content not in (self.marker(cid),self.marker(cid).replace('CYLAB','POLYGON',1)) or len(m.embeds)!=1:raise ValueError('Příspěvek není spravovanou výzvou.')
         actual=m.embeds[0];expected=self.post_embed(r)
         if (actual.title,actual.description,[(f.name,f.value,f.inline) for f in actual.fields])!=(expected.title,expected.description,[(f.name,f.value,f.inline) for f in expected.fields]):
             raise ValueError('Obsah příspěvku neodpovídá schválenému zadání.')

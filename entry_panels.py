@@ -1,7 +1,7 @@
 """Owner-approved migration of missing entry panels into mapped channels."""
 import asyncio,logging
 import discord
-from design import footer
+from design import footer,footer_matches,legacy_footer
 
 LOG=logging.getLogger('polygon.panels')
 NONE=discord.AllowedMentions.none()
@@ -24,11 +24,11 @@ class EntryPanels:
             if not isinstance(thread,discord.Thread) or thread.guild.id!=g.id or thread.parent_id!=ch.id or thread.owner_id!=self.bot.user.id:return 'unmanaged-thread'
             if thread.archived or thread.locked:return 'archived-or-locked'
             m=await thread.fetch_message(thread.id)
-            if m.content!=self.seeds[key]:return 'unmanaged-message'
+            if m.content not in (self.seeds[key],self.seeds[key].replace('CYLAB','Polygon')):return 'unmanaged-message'
         else:
             m=await ch.fetch_message(mid)
             if m.content:return 'unmanaged-message'
-        if m.author.id!=self.bot.user.id or m.webhook_id is not None or len(m.embeds)!=1 or m.embeds[0].footer.text!=footer('ENTRY / '+key.upper()):return 'unmanaged-message'
+        if m.author.id!=self.bot.user.id or m.webhook_id is not None or len(m.embeds)!=1 or not footer_matches(m.embeds[0].footer.text,'ENTRY / '+key.upper()):return 'unmanaged-message'
         if any(not getattr(row,'children',None) for row in m.components):return 'custom-components-preserved'
         ids=[getattr(c,'custom_id',None) for row in m.components for c in row.children]
         expected={c.custom_id for c in self.views[key]().children if getattr(c,'custom_id',None)}
@@ -63,7 +63,7 @@ class EntryPanels:
             if await asyncio.wait_for(attachment.read(),timeout=8)!=(BRAND_DIR/name).read_bytes():return 'custom-components-preserved'
             actual.pop('thumbnail',None)
         if actual==comparable(new.to_dict()):return 'already-current'
-        known=[x.copy().set_footer(text=footer('ENTRY / '+key.upper())) for x in self.legacy_embeds(key)]
+        known=[x.copy().set_footer(text=stamp('ENTRY / '+key.upper())) for x in [new,*self.legacy_embeds(key)] for stamp in (footer,legacy_footer)]
         if not any(actual==comparable(old.to_dict()) for old in known):
             return 'custom-components-preserved'
         attachments=[]
@@ -72,7 +72,9 @@ class EntryPanels:
             from design import brand_attachment
             file,url=brand_attachment(variant)
             if file and url:new.set_thumbnail(url=url);attachments.append(file)
-        await m.edit(embed=new,view=self.views[key](),attachments=attachments,allowed_mentions=NONE)
+        kwargs={'embed':new,'view':self.views[key](),'attachments':attachments,'allowed_mentions':NONE}
+        if key in self.seeds:kwargs['content']=self.seeds[key]
+        await m.edit(**kwargs)
         return 'updated' if await self.verify(g,key,mid)=='already-current' else 'unavailable'
     async def existing(self,g,key):
         mid=self.state.get('entry_'+key)
