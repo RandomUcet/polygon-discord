@@ -11,7 +11,8 @@ def period(year,month=0,now=None):
     return int(start.timestamp()),min(int(end.timestamp()),int(now.timestamp())+1)
 
 class Intelligence:
-    def __init__(self,desk,articles,knowledge,culture,events,challenges,voice):
+    def __init__(self,desk,articles,knowledge,culture,events,challenges,voice,moderation=None):
+        self.moderation=moderation
         self.desk,self.articles,self.knowledge,self.culture,self.events,self.challenges,self.voice=desk,articles,knowledge,culture,events,challenges,voice
     @staticmethod
     def scalar(store,sql,args=()):
@@ -58,4 +59,39 @@ class Intelligence:
             'event_drafts':q(self.events,"SELECT COUNT(*) FROM events WHERE status='draft'"),
             'solutions_pending':q(self.challenges,"SELECT COUNT(*) FROM attempts WHERE status='pending'"),
             'voice_reservations':q(self.voice,"SELECT COUNT(*) FROM voice_rooms WHERE channel IS NULL"),
+        }
+
+    def moderation_backlog(self,viewer=None):
+        """Counts only; no case links, reporter identifiers or message content."""
+        if self.moderation is None:raise ValueError('Moderátorská evidence není dostupná.')
+        q=self.scalar;m=self.moderation
+        # A moderator does not count their own cases or appeals they cannot
+        # independently adjudicate. The owner overview is global.
+        subject='' if viewer is None else ' AND s.target<>?'
+        independent='' if viewer is None else ' AND s.target<>? AND s.actor<>?'
+        args=() if viewer is None else (str(snowflake(viewer)),)
+        own_guard='' if viewer is None else ' AND (subject IS NULL OR subject<>?)'
+        return {
+            'incidents':q(m,"SELECT COUNT(*) FROM guard_incidents WHERE state='open'"+own_guard,args),
+            'uncertain':q(m,"SELECT COUNT(*) FROM sanctions s WHERE s.status IN ('executing','uncertain')"+subject,args),
+            'appeals':q(m,"SELECT COUNT(*) FROM appeals a JOIN sanctions s ON s.id=a.case_id WHERE a.status='pending'"+independent,args*2),
+            'remedies':q(m,"SELECT COUNT(*) FROM appeals a JOIN sanctions s ON s.id=a.case_id LEFT JOIN moderation_remedies r ON r.case_id=s.id WHERE a.status='accepted' AND s.status='applied' AND r.case_id IS NULL"+independent,args*2),
+        }
+    def operations_detail(self):
+        """Owner-only caller. Existing digest contract stays unchanged."""
+        base=self.operations();q=self.scalar;m=self.moderation
+        moderation=self.moderation_backlog()
+        return {
+            'desk':{'open':base['desk_open'],'acl':base['desk_uncertain'],
+                'moves':q(self.desk,'SELECT COUNT(*) FROM desk_archive WHERE pending IS NOT NULL'),
+                'consent':q(self.desk,'SELECT COUNT(*) FROM desk_routing WHERE revoking=1')},
+            'moderation':moderation,
+            'content':{'editorial':base['editorial_pending'],'blocked':base['editorial_blocked'],
+                'knowledge':base['knowledge_pending'],'ideas':base['ideas_pending']},
+            'learning':{'events':base['event_drafts'],'solutions':base['solutions_pending'],
+                'opportunities':q(self.events,"SELECT COUNT(*) FROM opportunities WHERE status='pending' AND deadline>?",(int(datetime.now(timezone.utc).timestamp()),))},
+            'operations':{'voice':base['voice_reservations'],
+                'containment':q(m,"SELECT COUNT(*) FROM guard_containment WHERE state IN ('applying','active','restoring','uncertain_apply','uncertain_restore')"),
+                'audit_pending':q(m,"SELECT COUNT(*) FROM audit_outbox WHERE state IN ('pending','sending')"),
+                'audit_uncertain':q(m,"SELECT COUNT(*) FROM audit_outbox WHERE state='uncertain'")},
         }

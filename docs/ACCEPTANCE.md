@@ -63,3 +63,5 @@ Guard increment: exercise cached public message edit adding a listed URL, repeat
 Guard history: verify open/default and filtered closed records, page 200 in a synthetic full queue, older-ID cursor, saturation count and private role access. No historical content fetched.
 
 First-look UX increment: old welcome panel upgrades in place with Navigator button; personal guide hides inaccessible mapped channels, role picker supports back/cancel/repeat without bypassing explicit confirmation, other member cannot operate its private view. Verify on desktop/mobile.
+
+Workload UI: verify owner grouped counts against synthetic pending moves, appeals, remedies, Guard and audit rows; moderator gets only scoped moderation counts, no own target or own-decision appeals, no Desk/other team totals. Revoke moderator role and change ownership; deny access. Unavailable schema must not appear as zero. Check desktop/mobile and synced command links.

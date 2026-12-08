@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as tmp:
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
-        assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz','digest'}
+        assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz','moderace','digest'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
         assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','minimalizovat','uzavrit','zpomalenit','obnovit','omezeni-overit','omezeni'}
         guard=bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ)

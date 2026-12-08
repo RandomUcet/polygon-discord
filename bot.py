@@ -818,8 +818,8 @@ register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond
 RECOGNITION=Recognition(CULTURE)
 register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_guild)
 
-INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS)
-register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_guild)
+INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
+register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_guild,ROLES)
 DIGESTS=Digests(CULTURE)
 DIGESTS.recover()
 DIGEST_SERVICE=DigestService(bot,GUILD_OBJ,DIGESTS,INTELLIGENCE,embed,respond,check_guild)

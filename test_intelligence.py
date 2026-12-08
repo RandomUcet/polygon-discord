@@ -73,3 +73,44 @@ class IntelligenceTests(unittest.TestCase):
         import sqlite3
         with self.ch.db:self.ch.db.execute('DROP TABLE attempts')
         with self.assertRaises(sqlite3.Error):self.s.aggregate(0,200)
+
+    def detailed_fixture(self):
+        from moderation import Moderation
+        from audit_stream import AuditStream
+        from guard import Guard
+        from guard_containment import Containment
+        from opportunities import Opportunities
+        m=Moderation(Path(self.tmp.name)/'moderation.db');self.stores.append(m)
+        a=AuditStream(m,self.d);a.start()
+        g=Guard(a);Containment(g);Opportunities(self.e)
+        self.s.moderation=m
+        return m,g
+    def test_expanded_backlog_and_legacy_digest_contract(self):
+        m,g=self.detailed_fixture()
+        self.assertTrue(all(v==0 for group in self.s.operations_detail().values() for v in group.values()))
+        self.assertEqual(len(self.s.operations()),9)
+        r=m.create(A,B,'warning',0,'Test')
+        m.appeal(r['id'],A,'Test')
+        m.create(C,B,'timeout',5,'Test')
+        self.assertEqual(self.s.operations_detail()['moderation']['appeals'],1)
+        self.assertEqual(self.s.operations_detail()['moderation']['uncertain'],1)
+        self.assertEqual(self.s.moderation_backlog(B)['appeals'],0)
+        self.assertEqual(self.s.moderation_backlog(A)['appeals'],0)
+        self.assertEqual(self.s.moderation_backlog(G+9)['appeals'],1)
+        m.decide(r['id'],C,True,'Oprava')
+        self.assertEqual(self.s.operations_detail()['moderation']['remedies'],1)
+        self.assertEqual(self.s.moderation_backlog(B)['remedies'],0)
+        m.complete_remedy(r['id'],C,'warning_invalidated','Oprava')
+        self.assertEqual(self.s.operations_detail()['moderation']['remedies'],0)
+    def test_guard_counts_exclude_own_signal(self):
+        m,g=self.detailed_fixture()
+        g.configure('mentions',True,3,1,B)
+        g.message(A,G+8,G+10,[],3)
+        g.message(C,G+8,G+11,[],3)
+        self.assertEqual(self.s.moderation_backlog()['incidents'],2)
+        self.assertEqual(self.s.moderation_backlog(A)['incidents'],1)
+    def test_missing_extended_schema_not_zero(self):
+        import sqlite3
+        m,g=self.detailed_fixture()
+        with m.db:m.db.execute('DROP TABLE guard_containment')
+        with self.assertRaises(sqlite3.Error):self.s.operations_detail()

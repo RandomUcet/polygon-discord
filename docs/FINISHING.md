@@ -75,3 +75,5 @@ First-look Preview: separate exact-commit staging artifact containing matching f
 Onboarding polish: persistent Navigator entry from existing welcome message, permission-filtered guide links, real command mentions, role-picker back/cancel/result navigation and accurate profile privacy copy. Existing message IDs and custom controls preserved; live visual QA remains open.
 
 First-look readiness UX: explicit per-panel startup results and observation timestamp in /stav; Preview branch distinguished from historical runtime version. Bounded optional panel reconciliation, no false global all-panel readiness and no automatic overwrite of custom controls. Actual live panel QA still outstanding.
+
+Control Centre workload increment: expanded owner backlog, separate scoped moderator count-only workbench, fresh ownership and moderator raw-role checks; old digest schema stable. Live role and mobile/desktop acceptance remains open.

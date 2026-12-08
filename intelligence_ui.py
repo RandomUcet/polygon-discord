@@ -1,24 +1,57 @@
 """Private personal recognition and owner-only aggregate reports."""
 from datetime import datetime,timezone
-import io,json,sqlite3
+import asyncio,io,json,sqlite3
 import discord
 from discord import app_commands
 from intelligence import period
+from design import command_links,validate_embed
 
 PERSONAL={'solutions':'Uznaná řešení (datum hodnocení)','resources':'Schválené zachované zdroje','articles':'Články založené v období, nyní publikované','ideas':'Realizované návrhy (poslední změna)','registrations':'Potvrzené registrace na ukončené akce'}
 AGG={'registered_cases':'Evidované nové případy','closed_actions':'Potvrzené akce uzavření (i opakované)','articles_created_published':'Založené články, nyní publikované','resources_approved_retained':'Schválené zachované zdroje','implemented_ideas_retained':'Realizované návrhy (poslední změna)','accepted_solutions':'Uznaná řešení (datum hodnocení)','finished_events_started':'Ukončené akce zahájené v období','confirmed_registrations_finished':'Potvrzené registrace na tyto akce'}
 OPS={'desk_open':'Otevřené evidované případy','desk_uncertain':'Případy čekající na ověření ACL','editorial_pending':'Redakční koncepty k posouzení','editorial_blocked':'Neověřené redakční odeslání','knowledge_pending':'Zdroje ke kontrole','ideas_pending':'Návrhy ke kontrole','event_drafts':'Koncepty akcí','solutions_pending':'Řešení k hodnocení','voice_reservations':'Neověřené hlasové rezervace'}
 LIMITS='Výpočet z aktuálně zachovaných záznamů, nikoli neměnný historický snímek. Registrace nejsou docházka. Neobsahuje zprávy, hlasovou aktivitu ani infrastrukturu.'
-def register(bot,guild,store,embed,respond,check_guild):
+MOD_TASKS=(
+    ('incidents','Guard · otevřené incidenty','**/guard fronta**'),
+    ('uncertain','Zásahy k ověření','**/moderace fronta**'),
+    ('appeals','Odvolání k posouzení','**/moderace fronta**'),
+    ('remedies','Uznaná odvolání · náprava','**/moderace fronta** · **/moderace naprava**'),
+)
+WORK_GROUPS={
+    'desk':('Community Desk',(('open','Otevřené případy'),('acl','Neověřené ACL'),('moves','Přesuny k ověření'),('consent','Odvolání souhlasu k ověření')),'**/desk prehled** · **/ticket-fronta**'),
+    'moderation':('Moderation & Guard',tuple((k,label) for k,label,_ in MOD_TASKS),'**/prehledy moderace** · **/guard fronta**'),
+    'content':('Redakce a komunita',(('editorial','Koncepty k posouzení'),('blocked','Neověřená odeslání'),('knowledge','Zdroje ke kontrole'),('ideas','Návrhy ke kontrole')),'**/redakcni-fronta** · **/znalosti fronta** · **/napady fronta**'),
+    'learning':('Vzdělávání a akce',(('events','Koncepty akcí'),('solutions','Řešení k hodnocení'),('opportunities','Aktuální příležitosti ke kontrole')),'**/akce fronta** · **/vyzvy fronta**'),
+    'operations':('Provoz a audit',(('voice','Neověřené hlasové rezervace'),('containment','Evidovaná aktivní či neověřená opatření'),('audit_pending','Auditní doručení čekající / probíhající'),('audit_uncertain','Neověřená auditní doručení')),'**/voice diagnostika** · **/guard omezeni** · **/system audit**'),
+}
+def register(bot,guild,store,embed,respond,check_guild,roles=None):
+    staff={roles[k] for k in ('Administrator','Moderator') if roles and k in roles}
     group=app_commands.Group(name='prehledy',description='Osobní pokrok a provozní souhrny Polygonu')
     none=discord.AllowedMentions.none()
     def eligible(i):return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
     def owner(i):return eligible(i) and i.user.id==i.guild.owner_id and not i.user.is_timed_out()
     async def verify_owner(i):
         if not owner(i):return False
-        try:m=await i.guild.fetch_member(i.user.id)
-        except discord.HTTPException:return False
-        return m.id==i.guild.owner_id and not m.bot and not m.pending and not m.is_timed_out()
+        try:
+            fresh=await asyncio.wait_for(bot.fetch_guild(i.guild.id),timeout=10)
+            m=await asyncio.wait_for(i.guild.fetch_member(i.user.id),timeout=10)
+        except (discord.HTTPException,asyncio.TimeoutError):return False
+        return fresh.id==guild.id and fresh.owner_id==i.guild.owner_id==i.user.id==m.id and not m.bot and not m.pending and not m.is_timed_out()
+    async def verify_moderator(i):
+        if not eligible(i) or i.user.is_timed_out():return False
+        if owner(i):return await verify_owner(i)
+        if not staff or not staff&{r.id for r in i.user.roles}:return False
+        try:
+            fresh=await asyncio.wait_for(bot.fetch_guild(i.guild.id),timeout=10)
+            m=await asyncio.wait_for(i.guild.fetch_member(i.user.id),timeout=10)
+            rs={r.id:r for r in await asyncio.wait_for(i.guild.fetch_roles(),timeout=10)}
+            raw=getattr(m,'_roles',None)
+            if fresh.id!=guild.id or fresh.owner_id!=i.guild.owner_id or m.id!=i.user.id or m.bot or m.pending or m.is_timed_out() or raw is None:return False
+            if not ({guild.id}|staff|set(raw))<=rs.keys() or not staff&set(raw):return False
+            bits=rs[guild.id].permissions.value
+            for rid in raw:bits|=rs[rid].permissions.value
+            p=discord.Permissions(bits)
+            return p.moderate_members or p.administrator
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError):return False
     def fields(e,labels,values):
         for k,label in labels.items():e.add_field(name=label,value=str(values[k]),inline=True)
     async def report(i,year,month,aggregate=False):
@@ -54,10 +87,25 @@ def register(bot,guild,store,embed,respond,check_guild):
         if not owner(i):return await respond(i,'Přehled není dostupný.')
         await i.response.defer(ephemeral=True,thinking=True)
         if not await verify_owner(i):return await respond(i,'Oprávnění nelze ověřit.')
-        try:values=store.operations()
-        except sqlite3.Error:return await respond(i,'Evidence není dostupná.')
-        e=embed('Polygon | Provoz','Aktuální počty z databází. Nula ve frontě není důkazem funkčnosti služby ani zdraví infrastruktury.',0xE6C57C,'OPERATIONS / INTELLIGENCE')
-        fields(e,OPS,values)
-        await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+        try:values=store.operations_detail()
+        except (ValueError,sqlite3.Error):return await respond(i,'Evidence není dostupná. Chybějící údaje nelze nahradit nulami.')
+        e=embed('Polygon | Control Centre','Pracovní fronty z místní evidence. Nula není důkazem funkčnosti služby. Počty dílčích operací se mohou překrývat; nejsou součtem unikátních případů.',0xE6C57C,'OPERATIONS / INTELLIGENCE')
+        for key,(title,metrics,links) in WORK_GROUPS.items():
+            body='\n'.join(f"**{values[key][metric]}** · {label}" for metric,label in metrics)
+            e.add_field(name=title,value=body+'\n'+command_links(links,getattr(bot,'command_ids',{})),inline=False)
+        e.timestamp=discord.utils.utcnow()
+        await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+    @group.command(name='moderace',description='Neveřejný přehled pracovních front pro moderátory')
+    async def moderation(i:discord.Interaction):
+        if not eligible(i) or i.user.is_timed_out() or (not owner(i) and not staff&{r.id for r in i.user.roles}):return await respond(i,'Přehled není dostupný.')
+        await i.response.defer(ephemeral=True,thinking=True)
+        if not await verify_moderator(i):return await respond(i,'Oprávnění nelze ověřit.')
+        try:values=store.moderation_backlog(i.user.id)
+        except (ValueError,sqlite3.Error):return await respond(i,'Evidence není dostupná. Chybějící údaje nelze nahradit nulami.')
+        e=embed('Polygon | Moderation Centre','Pracovní fronty bez identit a obsahu případů. Vlastní incidenty a sankce nejsou započtené; odvolání k vlastnímu zásahu vyžaduje jiného posuzovatele. Počty nejsou oprávněním k zásahu.',0xE18484,'OPERATIONS / MODERATION')
+        for key,label,links in MOD_TASKS:
+            e.add_field(name=label,value=f"**{values[key]}**\n"+command_links(links,getattr(bot,'command_ids',{})),inline=False)
+        e.timestamp=discord.utils.utcnow()
+        await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
     bot.tree.add_command(group,guild=guild)
     return group
