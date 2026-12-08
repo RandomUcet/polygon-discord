@@ -11,7 +11,7 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         self.guild=discord.Object(id=123)
         self.bot=SimpleNamespace(tree=self.tree,installed=True,is_ready=lambda:True,fetch_guild=AsyncMock())
         self.audit=MagicMock();self.audit.active.return_value=True;self.audit.visible_public.return_value=True
-        self.store=MagicMock();self.store.rules.return_value={k:{'enabled':False,'threshold':v[1],'window':v[2]} for k,v in RULES.items()}
+        self.store=MagicMock();self.store.summary.return_value={'counts':{'open':0},'open_limit':2000,'dropped':0};self.store.rules.return_value={k:{'enabled':False,'threshold':v[1],'window':v[2]} for k,v in RULES.items()}
         self.g=SimpleNamespace(id=123,owner_id=99,fetch_member=AsyncMock(),fetch_roles=AsyncMock())
         self.bot.fetch_guild.return_value=self.g
         self.s=GuardService(self.bot,self.guild,self.audit,self.store,{'Moderator':5},False)
@@ -137,3 +137,11 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         self.audit.visible_public.return_value=True;self.s.content_events=False;self.s.edited(before,after)
         self.s.content_events=True;after.id=201;self.s.edited(before,after)
         self.store.link_message.assert_not_called()
+
+    async def test_history_filters_ephemeral(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        self.store.list.return_value=[{'id':21,'rule':'links','state':'dismissed','observed':1,'threshold':1,'created':100}]
+        await self.group.get_command('fronta').callback(i,1,app_commands.Choice(name='Nepotvrzeno',value='dismissed'),app_commands.Choice(name='Odkazy',value='links'),30)
+        self.store.list.assert_called_once_with(1,'dismissed','links',30)
+        self.assertTrue(i.followup.send.call_args.kwargs['ephemeral'])
+        self.assertIn('Nepotvrzeno',str(i.followup.send.call_args.kwargs['embed'].to_dict()))

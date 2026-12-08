@@ -59,3 +59,5 @@ Do not mark any of these complete based on this protocol, CI alone, or a zero-fi
 Staging startup guard: see [STAGING.md](STAGING.md). Record the positive launch on the explicitly confirmed test guild and negative launch against production/missing or mismatched guild before marking PL-01 complete.
 
 Guard increment: exercise cached public message edit adding a listed URL, repeated edit/reconnect deduplication and ignored private/uncached edits; verify automatic warning denied for changed ownership, wrong source identity and unavailable/full audit queue. No link sanction.
+
+Guard history: verify open/default and filtered closed records, page 200 in a synthetic full queue, older-ID cursor, saturation count and private role access. No historical content fetched.

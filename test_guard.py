@@ -192,3 +192,25 @@ class GuardTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):self.g.automatic_warning(cid,C,[],CH)
         self.assertEqual(self.g.get(cid)['state'],'open')
         self.assertFalse(any(r['event']=='guard_auto_warning' for r in self.a.due()))
+
+    def test_incident_history_filters_and_cursor(self):
+        first=self.hit();self.g.resolve(first,B,'dismissed')
+        self.mono=61;second=self.g.message(A,CH,M+1,[],3)[0]
+        self.g.resolve(second,B,'confirmed')
+        self.mono=122;third=self.g.message(A,CH,M+2,[],3)[0]
+        self.assertEqual([r['id'] for r in self.g.list()],[third])
+        self.assertEqual([r['id'] for r in self.g.list(state='all',rule='mentions')],[third,second,first])
+        self.assertEqual([r['id'] for r in self.g.list(state='all',before=third)],[second,first])
+        self.assertEqual([r['id'] for r in self.g.list(state='dismissed')],[first])
+        self.assertEqual(self.g.list(state='all',rule='flood'),[])
+        self.assertEqual(self.g.summary()['counts'],{'open':1,'dismissed':1,'confirmed':1,'linked':0})
+    def test_open_queue_full_page_range_and_invalid_filters(self):
+        r=self.g.rules()['mentions']
+        with self.g.db:
+            self.g.db.executemany("INSERT INTO guard_incidents(rule,observed,threshold,window,created,rule_revision) VALUES('mentions',3,3,1,?,?)",[(self.now,r['revision'])]*2000)
+        self.assertEqual(len(self.g.list(200)),10)
+        self.assertEqual(self.g.summary()['counts']['open'],2000)
+        self.assertIsNone(self.g.signal('mentions',A,CH,M,3,r))
+        self.assertEqual(self.g.summary()['dropped'],1)
+        for kwargs in ({'page':201},{'state':'unknown'},{'rule':'unknown'},{'before':0}):
+            with self.assertRaises(ValueError):self.g.list(**kwargs)

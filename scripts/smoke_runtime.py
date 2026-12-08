@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','minimalizovat','uzavrit','zpomalenit','obnovit','omezeni-overit','omezeni'}
         guard=bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ)
         assert {p.name for p in guard.get_command('minimalizovat').parameters}=={'cislo','potvrdit'}
+        assert {p.name for p in guard.get_command('fronta').parameters}=={'strana','stav','pravidlo','pred'}
         assert {p.name for p in guard.get_command('omezeni-overit').parameters}=={'cislo','potvrdit','ponechat'}
         assert not any(r['enabled'] for r in bot.GUARD_STORE.rules().values())
         assert not bot.GUARD_LINKS

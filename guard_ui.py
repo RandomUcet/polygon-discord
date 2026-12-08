@@ -2,7 +2,7 @@
 import asyncio
 import discord
 from discord import app_commands
-from guard import RULES
+from guard import RULES,INCIDENT_STATES
 
 class GuardService:
     def __init__(self,bot,guild,audit,store,roles,member_events,content_events=False):
@@ -65,6 +65,9 @@ class GuardService:
                 available=self.audit.active() and (k!='raid' or self.member_events) and (k!='links' or self.content_events)
                 e.add_field(name=RULES[k][0],value=f"{'Povoleno' if r['enabled'] else 'Vypnuto'} · {'příjem událostí dostupný' if available else 'příjem neaktivní'}\nLimit {r['threshold']} / {r['window']} s · {r.get('reaction','signal')}",inline=False)
             e.add_field(name='Výjimky',value=str(len(self.store.exemptions())))
+            totals=self.store.summary()
+            e.add_field(name='Kapacita fronty',value=f"{totals['counts']['open']} / {totals['open_limit']} otevřených",inline=False)
+            e.add_field(name='Signály nezapsané kvůli plné frontě',value=str(totals['dropped'])+' · kumulativní čítač',inline=False)
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
         @group.command(name='nastavit',description='Vlastník: nastavit pravidlo v režimu detekce')
         @app_commands.choices(pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items() if k!='links'])
@@ -125,13 +128,20 @@ class GuardService:
                 for pos in range(0,len(ids),30):e.add_field(name=kind,value='\n'.join(ids[pos:pos+30]),inline=False)
             if not rows:e.add_field(name='Výjimky',value='Žádné.')
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
-        @group.command(name='fronta',description='Neveřejný přehled nevyřízených incidentů')
-        async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):
+        @group.command(name='fronta',description='Neveřejná fronta a historie incidentů s filtry')
+        @app_commands.choices(stav=[app_commands.Choice(name='Všechny stavy',value='all'),*[app_commands.Choice(name=v,value=k) for k,v in INCIDENT_STATES.items()]],pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items()])
+        async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,200]=1,stav:app_commands.Choice[str]|None=None,pravidlo:app_commands.Choice[str]|None=None,pred:int|None=None):
             if not await verify(i):return
-            e=embed('Polygon | Incident Centre','Signál vyžaduje kontrolu kontextu. Není důkazem porušení pravidel.',0xE18484,'OPERATIONS / GUARD')
-            for r in self.store.list(strana):
-                e.add_field(name=f"#{r['id']} · {RULES[r['rule']][0]}",value=f"{r['observed']} / {r['threshold']} · <t:{r['created']}:R>",inline=False)
-            if not e.fields:e.add_field(name='Fronta',value='Žádné položky na této straně.')
+            state=stav.value if stav else 'open';rule=pravidlo.value if pravidlo else None
+            try:rows=self.store.list(strana,state,rule,pred)
+            except ValueError as exc:return await respond(i,str(exc))
+            totals=self.store.summary()
+            e=embed('Polygon | Incident Centre',f"{INCIDENT_STATES.get(state,'Všechny stavy')} · {RULES[rule][0] if rule else 'Všechna pravidla'} · strana {strana}. Signál není důkazem porušení pravidel.",0xE18484,'OPERATIONS / GUARD')
+            e.add_field(name='Celková fronta',value=f"{totals['counts']['open']} / {totals['open_limit']} · nezapsáno při plné frontě: {totals['dropped']}",inline=False)
+            for r in rows:
+                e.add_field(name=f"#{r['id']} · {RULES[r['rule']][0]}",value=f"{INCIDENT_STATES[r['state']]} · {r['observed']} / {r['threshold']} · <t:{r['created']}:R>",inline=False)
+            if not rows:e.add_field(name='Fronta',value='Žádné položky pro tento filtr.')
+            elif len(rows)==10:e.add_field(name='Pokračování',value=f"Pro starší záznamy použij stejné filtry, strana:1 a pred:{rows[-1]['id']}.",inline=False)
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
         @group.command(name='detail',description='Neveřejný detail signálu bez kopie obsahu zprávy')
         async def detail(i:discord.Interaction,cislo:int):
@@ -140,7 +150,9 @@ class GuardService:
             except ValueError as exc:return await respond(i,str(exc))
             e=embed(f"Polygon | Incident #{cislo}",RULES[r['rule']][0],0xE18484,'OPERATIONS / GUARD')
             e.add_field(name='Měření',value=f"{r['observed']} / {r['threshold']} · {r['window']} s")
-            e.add_field(name='Stav',value=r['state'])
+            e.add_field(name='Stav',value=INCIDENT_STATES[r['state']])
+            e.add_field(name='Zachyceno',value=f"<t:{r['created']}:F>")
+            if r.get('resolved'):e.add_field(name='Posouzeno',value=f"<t:{r['resolved']}:F>")
             if r['subject']:e.add_field(name='Člen ID',value=r['subject'])
             if r['channel']:e.add_field(name='Kanál ID',value=r['channel'])
             if r['message']:e.add_field(name='Zpráva ID',value=r['message'])

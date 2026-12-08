@@ -67,3 +67,5 @@ Desk capacity and local note retention: common all-child category limit, current
 Offline retention inventory: all eight verified snapshot stores, fixed allowlisted table counts and age bands, missing/unknown schema and known holds, no row values/IDs or writes to source. Supports owner decision, does not substitute for approved policy or live QA.
 
 Guard hardened command ownership/identity, automatic warning audit atomicity and source identity, cached edited-link detection with durable source deduplication. No additional content intent, history fetch or automatic punishment for links. External reputation and full raid controls remain open.
+
+Incident Centre: full open capacity pagination, filtered history and exclusive older-ID cursor, translated statuses and queue saturation counters. No claim of live review or complete signal delivery.

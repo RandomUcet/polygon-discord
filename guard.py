@@ -11,6 +11,8 @@ RULES={
  'links':('Rizikové domény',1,1,1,1,1,1),
 }
 OPEN_LIMIT=2000
+INCIDENT_STATES={'open':'Čeká na posouzení','dismissed':'Nepotvrzeno','confirmed':'Potvrzeno bez sankce','linked':'Propojený případ'}
+PAGE_SIZE=10
 MINIMIZE_AGE=90*86400
 class Guard:
     def __init__(self,audit,clock=time.time,monotonic=time.monotonic):
@@ -33,6 +35,7 @@ class Guard:
           resolved INTEGER
         );
         CREATE INDEX IF NOT EXISTS guard_open ON guard_incidents(state,id);
+        CREATE INDEX IF NOT EXISTS guard_history_lookup ON guard_incidents(state,rule,id);
         CREATE INDEX IF NOT EXISTS guard_message_lookup ON guard_incidents(rule,channel,message);
         """)
         if 'reaction' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}:
@@ -175,9 +178,25 @@ class Guard:
         r=self.db.execute('SELECT * FROM guard_incidents WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Incident není dostupný.')
         return dict(r)
-    def list(self,page=1):
-        if not 1<=page<=100:raise ValueError('Neplatná strana.')
-        return [dict(r) for r in self.db.execute("SELECT * FROM guard_incidents WHERE state='open' ORDER BY id DESC LIMIT 10 OFFSET ?",((page-1)*10,))]
+    def summary(self):
+        counts={key:0 for key in INCIDENT_STATES}
+        for row in self.db.execute('SELECT state,COUNT(*) n FROM guard_incidents GROUP BY state'):
+            if row['state'] in counts:counts[row['state']]=row['n']
+        dropped=self.db.execute("SELECT value FROM audit_metrics WHERE key='guard_dropped'").fetchone()
+        return {'counts':counts,'open_limit':OPEN_LIMIT,'dropped':dropped[0] if dropped else 0}
+    def list(self,page=1,state='open',rule=None,before=None):
+        # Page range covers the complete bounded open queue. Older history can
+        # be reached via the exact ID cursor, without an unbounded page offset.
+        if type(page) is not int or not 1<=page<=200 or state not in (*INCIDENT_STATES,'all') or (rule is not None and rule not in RULES):
+            raise ValueError('Neplatný filtr nebo strana.')
+        if before is not None and (type(before) is not int or before<=0):
+            raise ValueError('Neplatné číslo předchozího incidentu.')
+        clauses=[];params=[]
+        if state!='all':clauses.append('state=?');params.append(state)
+        if rule is not None:clauses.append('rule=?');params.append(rule)
+        if before is not None:clauses.append('id<?');params.append(before)
+        where=' WHERE '+' AND '.join(clauses) if clauses else ''
+        return [dict(r) for r in self.db.execute('SELECT * FROM guard_incidents'+where+' ORDER BY id DESC LIMIT ? OFFSET ?',params+[PAGE_SIZE,(page-1)*PAGE_SIZE])]
     def _minimization_where(self):
         # Containment is initialized separately. Refuse rather than assume that
         # its absence means no measures exist.
