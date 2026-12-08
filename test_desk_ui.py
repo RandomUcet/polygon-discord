@@ -32,7 +32,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.c.edit=AsyncMock(side_effect=edit)
         self.g.fetch_channels=AsyncMock(return_value=[self.c])
         self.g.fetch_roles=AsyncMock(return_value=[self.g.default_role,*self.roles])
-        self.bot=SimpleNamespace(tree=self.tree,installed=True,lock=asyncio.Lock(),fetch_channel=AsyncMock(return_value=self.c))
+        self.bot=SimpleNamespace(tree=self.tree,installed=True,lock=asyncio.Lock(),fetch_channel=AsyncMock(return_value=self.c),fetch_guild=AsyncMock(return_value=self.g))
         self.state=SimpleNamespace(get=lambda k:400 if k=='cases' else None)
         self.refresh=AsyncMock()
         async def respond(i,text):
@@ -414,3 +414,24 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('0 nesrovnalostí',card)
         j=self.interaction(self.moderator);await self.cmd('prehled',j)
         self.assertNotIn('2/40 kanálů',str(j.followup.send.call_args.kwargs['embed'].to_dict()))
+
+    async def test_context_owner_drift_denies_lifecycle(self):
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=12)
+        i=self.interaction();await self.cmd('uzavrit',i,'Hotovo')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.c.edit.assert_not_awaited()
+    async def test_context_wrong_channel_identity_denies_history(self):
+        self.c.id=301
+        i=self.interaction();await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_context_rest_timeout_denies_lifecycle(self):
+        self.g.fetch_roles.side_effect=asyncio.TimeoutError()
+        i=self.interaction();await self.cmd('uzavrit',i,'Hotovo')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.c.edit.assert_not_awaited()
+    async def test_fresh_roles_not_cached_team_definitions(self):
+        self.roles.clear()
+        # A missing mapped role must fail closed even if channel ACL is known.
+        self.g.fetch_roles.return_value=[self.g.default_role]
+        i=self.interaction();await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)

@@ -58,7 +58,7 @@ class Cases:
         self.db.execute('INSERT INTO cases VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,assignee=excluded.assignee,intro=COALESCE(excluded.intro,cases.intro)',(str(cid),status,str(assignee) if assignee else None,str(intro) if intro else None));self.db.commit()
     def remove(self,cid):
         self.db.execute('DELETE FROM cases WHERE id=?',(str(cid),));self.db.commit()
-    def change(self,cid,action,actor,override=False):
+    def transition(self,cid,action,actor,override=False):
         cur=self.get(cid);state=cur['status'];assigned=cur['assignee'];actor=str(actor)
         if action=='claim':
             if assigned and assigned!=actor:raise ValueError('Ticket už převzal jiný moderátor.')
@@ -70,4 +70,7 @@ class Cases:
             new={'release':'open','waiting':'waiting','review':'review','active':'active'}.get(action)
             if new not in TRANSITIONS[state]:raise ValueError('Tato změna stavu není dostupná.')
             who=None if new=='open' else assigned
+        return new,who
+    def change(self,cid,action,actor,override=False):
+        new,who=self.transition(cid,action,actor,override)
         self.save(cid,new,who);return self.get(cid)

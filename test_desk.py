@@ -151,3 +151,29 @@ class DeskTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.d.minimize_notes(1,99,None,now)
         self.d.archive_begin(1,99,'active');self.d.archive_finish(1,'active')
         with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)
+
+    def test_workflow_and_history_atomic_on_failure(self):
+        import sqlite3
+        before=self.d.get(1);meta=self.d.meta(1)
+        with self.d.db:self.d.db.execute("CREATE TRIGGER fail_event BEFORE INSERT ON desk_events BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.d.change(1,'waiting',10)
+        self.assertEqual(self.d.get(1),before)
+        self.assertEqual(self.d.meta(1),meta)
+        self.assertEqual(len(self.d.history(1)),1)
+        with self.d.db:self.d.db.execute('DROP TRIGGER fail_event')
+        self.d.change(1,'waiting',10)
+        self.assertEqual(self.d.get(1)['status'],'waiting')
+        self.assertEqual(self.d.history(1)[0]['action'],'workflow:waiting')
+    def test_untracked_workflow_and_unclaimed_priority_denied(self):
+        self.d.save(2,'open')
+        with self.assertRaises(ValueError):self.d.change(2,'claim',10)
+        self.d.change(1,'release',10)
+        with self.assertRaises(ValueError):self.d.triage(1,99,'urgent','Důvod',True)
+        self.assertEqual(self.d.get(2)['status'],'open')
+    def test_transfer_and_priority_rollback_on_event_failure(self):
+        import sqlite3
+        with self.d.db:self.d.db.execute("CREATE TRIGGER fail_event BEFORE INSERT ON desk_events BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        for op in (lambda:self.d.transfer(1,10,40,'Důvod'),lambda:self.d.triage(1,10,'high','Důvod')):
+            with self.assertRaises(sqlite3.IntegrityError):op()
+        self.assertEqual(self.d.get(1)['assignee'],'10')
+        self.assertEqual(self.d.meta(1)['priority'],'normal')

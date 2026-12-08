@@ -126,24 +126,37 @@ class Desk(Cases):
         if not r or r['phase']!=phase or self.route_pending(cid):raise ValueError('Případ není v požadovaném stavu.')
         return r
     def change(self,cid,action,actor,override=False):
-        if self.phase(cid)!='open' or self.route_pending(cid):raise ValueError('Uzavřený nebo neověřený případ nelze měnit.')
-        cur=super().change(cid,action,actor,override)
-        if self.meta(cid):
-            with self.db:self.event(cid,actor,'workflow:'+action)
-        return cur
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.require(cid)
+            placement=self.archive_state(cid)
+            if placement['pending'] or placement['location']!='active':
+                raise ValueError('Umístění případu není ověřeno.')
+            new,who=self.transition(cid,action,actor,override)
+            if self.db.execute('UPDATE cases SET status=?,assignee=? WHERE id=?',(new,who,str(cid))).rowcount!=1:
+                raise ValueError('Případ není dostupný.')
+            self.db.execute('UPDATE desk_cases SET updated=? WHERE id=?',(int(time.time()),str(cid)))
+            self.event(cid,actor,'workflow:'+action)
+        return self.get(cid)
     def triage(self,cid,actor,priority,note,override=False):
         note=reason(note)
         if priority not in PRIORITIES:raise ValueError('Neplatná priorita.')
-        self.require(cid)
-        if self.get(cid)['assignee']!=str(actor) and not override:raise ValueError('Prioritu mění řešitel nebo správce.')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.require(cid)
+            if self.archive_state(cid)!= {'location':'active','pending':None}:raise ValueError('Umístění případu není ověřeno.')
+            cur=self.get(cid)
+            if not cur['assignee'] or (cur['assignee']!=str(actor) and not override):raise ValueError('Prioritu mění řešitel nebo správce již převzatého případu.')
             self.db.execute('UPDATE desk_cases SET priority=?,updated=? WHERE id=?',(priority,int(time.time()),str(cid)))
             self.event(cid,actor,'priority:'+priority,note)
     def transfer(self,cid,actor,target,note,override=False):
-        note=reason(note);self.require(cid);cur=self.get(cid)
-        if cur['assignee']!=str(actor) and not override:raise ValueError('Předání provádí řešitel nebo správce.')
-        if not cur['assignee'] or cur['assignee']==str(target):raise ValueError('Vyber jiného řešitele již převzatého případu.')
+        note=reason(note)
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.require(cid);cur=self.get(cid)
+            if self.archive_state(cid)!= {'location':'active','pending':None}:raise ValueError('Umístění případu není ověřeno.')
+            if cur['assignee']!=str(actor) and not override:raise ValueError('Předání provádí řešitel nebo správce.')
+            if not cur['assignee'] or cur['assignee']==str(target):raise ValueError('Vyber jiného řešitele již převzatého případu.')
             self.db.execute("UPDATE cases SET status='active',assignee=? WHERE id=?",(str(target),str(cid)))
             self.db.execute('UPDATE desk_cases SET updated=? WHERE id=?',(int(time.time()),str(cid)))
             self.event(cid,actor,'transfer:'+str(target),note)

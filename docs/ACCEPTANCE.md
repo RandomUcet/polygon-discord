@@ -73,3 +73,5 @@ Guard interactive UX: check own-subject exclusion versus global capacity, aggreg
 Gateway contract evidence: run standalone check with no configured endpoint (exit 1, no network), approved endpoints (redacted result), known CYLAB 503 without timestamp (explicit degraded), stale positive source timestamps, and owner drift denial. No private student data or credentials in report; live endpoints still require operator-approved routes.
 
 Gateway Preview opt-in: with approved test routes, launch --gateway and confirm exact staging guild. Verify only the three allowlisted settings pass to runtime, no integration values reach installer, default wizard remains disabled and cancelled confirmation does not prompt for token or launch.
+
+Desk regression: simulate history insert failure during claim/state/transfer/priority; verify no partial update. Deny unregistered transition and unclaimed priority even with override; deny wrong fetched channel identity, ownership drift and REST timeout. Actual live workflow still requires staging.

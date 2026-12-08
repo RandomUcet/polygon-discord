@@ -85,3 +85,5 @@ Guard workbench follow-through: interactive scoped incident selection, refresh, 
 Gateway contract recheck against actual CYRIS/CYLAB main: fixed observed timestamp-less CYLAB 503 handling, explicit source timestamps/age, standalone redacted one-batch diagnostic and fresh owner authorization. CTF API requires session RBAC; CloudStack/event contracts remain unverified, not simulated or scraped. Live endpoint validation remains required.
 
 Preview Gateway opt-in: only the three existing fixed adapter settings reach runtime after additional staging-guild confirmation; installer remains disconnected from integration config and other optional features stay disabled. No change to production guard.
+
+Desk workflow consistency: atomic transition/history, assigned priority, transactional transfer/triage checks, fresh owner and exact channel identity, bounded lifecycle REST. No new commands or changes to Discord retention policy.
