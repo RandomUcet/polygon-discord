@@ -49,7 +49,7 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 from core import *
-from experience import VERSION, SERVICES, STATUS, EDITORIAL, Cases, valid_source
+from experience import VERSION, SERVICES, STATUS, EDITORIAL, valid_source
 LOG=logging.getLogger('polygon')
 GUILD_ID=int(os.environ.get('POLYGON_GUILD', GUILD))
 GUILD_OBJ=discord.Object(id=GUILD_ID)
@@ -492,20 +492,14 @@ async def ticket_close(i:discord.Interaction):
     if not closable(i):return await respond(i,'Tento ticket nemůžeš uzavřít.')
     await close_ticket(i)
 
-@bot.tree.command(name='publikovat',description='Připravit zprávu k nezávislému redakčnímu schválení',guild=GUILD_OBJ)
+@bot.tree.command(name='publikovat',description='Připravit příspěvek k nezávislému redakčnímu schválení',guild=GUILD_OBJ)
 @app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items()])
-async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str):
+async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str,zdroj:str=''):
     if not check_guild(i) or not bot.installed:return await respond(i,'Služba není dostupná.')
     key=kanal.value
     if key not in PUBLISH:return await respond(i,'Neplatná služba.')
-    label,color,roles=PUBLISH[key]
-    if not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,roles):return await respond(i,'Nemáš redakční oprávnění pro tuto službu.')
-    if not (1<=len(nadpis)<=200 and 1<=len(text)<=3500):return await respond(i,'Nadpis 1–200 znaků, text 1–3500 znaků.')
-    c=i.guild.get_channel(CHANNELS[key])
-    if not isinstance(c,discord.TextChannel):return await respond(i,'Cílový kanál neexistuje.')
-    if not c.permissions_for(i.user).send_messages:return await respond(i,'Nemáš právo publikovat v cílovém kanálu.')
-    if not c.permissions_for(i.guild.me).send_messages:return await respond(i,'Bot nemá právo publikovat v cílovém kanálu. Využij existující webhook nebo nastav botovi lokální přístup.')
-    await preview_article(i,key,nadpis,text,'')
+    if not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Nemáš redakční oprávnění pro tuto službu.')
+    await preview_article(i,key,nadpis,text,zdroj)
 
 async def publication_target(i,key):
     if not check_guild(i) or not bot.installed or key not in PUBLISH:return None
@@ -649,6 +643,112 @@ def editorial_services(i):
 
 ARTICLE_STATUS={'pending':'Čeká na posouzení','approved':'Schváleno / naplánováno','rejected':'Vráceno','sending':'Odesílá se','published':'Publikováno','blocked':'Pozastaveno — nutná kontrola','withdrawn':'Staženo'}
 
+def article_detail_view(uid,r):
+    v=discord.ui.View(timeout=300)
+    is_author=str(uid)==r['author']
+    if r['status']=='pending' and not is_author:
+        app_b=discord.ui.Button(label='Schválit ihned',style=discord.ButtonStyle.success)
+        async def app_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            await i.response.defer(ephemeral=True,thinking=True)
+            try:cur=ARTICLES.get(r['id'])
+            except ValueError:return await respond(i,'Článek není dostupný.')
+            if cur['status']!='pending' or str(i.user.id)==cur['author'] or await publication_target(i,cur['service']) is None:
+                return await respond(i,'Článek už nelze posoudit.')
+            await i.followup.send('**Nezávislé posouzení — schválit ihned**\nOvěř fakta, zdroj, soukromí a vhodnost pro veřejnou komunitu. Potvrzením uložíš rozhodnutí.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(i.user.id,cur['id'],True,'',0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+        app_b.callback=app_cb;v.add_item(app_b)
+        sch_b=discord.ui.Button(label='Naplánovat',style=discord.ButtonStyle.primary)
+        async def sch_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            m=discord.ui.Modal(title=f'Naplánovat článek #{r["id"]}',timeout=300)
+            mins=discord.ui.TextInput(label='Odklad publikace v minutách (1–43200)',default='60',max_length=5)
+            note=discord.ui.TextInput(label='Poznámka (volitelná)',required=False,max_length=300)
+            m.add_item(mins);m.add_item(note)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                try:
+                    delay=int(str(mins).strip())
+                    if not 1<=delay<=43200:raise ValueError('Odklad musí být 1–43200 minut.')
+                    cur=ARTICLES.get(r['id'])
+                except ValueError as exc:return await respond(j,str(exc))
+                await j.response.defer(ephemeral=True,thinking=True)
+                if cur['status']!='pending' or str(j.user.id)==cur['author'] or await publication_target(j,cur['service']) is None:
+                    return await respond(j,'Článek už nelze posoudit.')
+                await j.followup.send(f'**Nezávislé posouzení — naplánovat (+{delay} min)**\nOvěř fakta, zdroj a vhodnost pro veřejnou komunitu.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],True,str(note).strip(),delay,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        sch_b.callback=sch_cb;v.add_item(sch_b)
+        ret_b=discord.ui.Button(label='Vrátit autorovi',style=discord.ButtonStyle.danger)
+        async def ret_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            m=discord.ui.Modal(title=f'Vrátit článek #{r["id"]}',timeout=300)
+            note=discord.ui.TextInput(label='Důvod vrácení autorovi',style=discord.TextStyle.paragraph,min_length=3,max_length=400)
+            m.add_item(note)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                await j.response.defer(ephemeral=True,thinking=True)
+                try:cur=ARTICLES.get(r['id'])
+                except ValueError:return await respond(j,'Článek není dostupný.')
+                if cur['status']!='pending' or str(j.user.id)==cur['author'] or await publication_target(j,cur['service']) is None:
+                    return await respond(j,'Článek už nelze posoudit.')
+                await j.followup.send('**Nezávislé posouzení — vrátit autorovi**\nČlánek nebude zveřejněn; autor uvidí důvod vrácení.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],False,str(note).strip(),0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        ret_b.callback=ret_cb;v.add_item(ret_b)
+    if is_author and r['status'] in ('rejected','withdrawn'):
+        rev_b=discord.ui.Button(label='Upravit a předat znovu',style=discord.ButtonStyle.primary)
+        async def rev_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            try:cur=ARTICLES.get(r['id'])
+            except ValueError:return await respond(i,'Článek není dostupný.')
+            if cur['status'] not in ('rejected','withdrawn') or str(i.user.id)!=cur['author']:
+                return await respond(i,'Koncept už nelze upravit.')
+            marker='\n\n**Výběr ze zdroje — nikoli úplný soupis**'
+            is_digest=marker in cur['body']
+            m=discord.ui.Modal(title=f'Upravit koncept #{cur["id"]}',timeout=600)
+            head=None;src=None
+            if not is_digest:
+                head=discord.ui.TextInput(label='Nadpis',max_length=200,default=cur['title'][:200])
+                m.add_item(head)
+            body=discord.ui.TextInput(label='Český kontext' if is_digest else 'Text a kontext',style=discord.TextStyle.paragraph,max_length=1200 if is_digest else 3500,default=(cur['body'].partition(marker)[0] if is_digest else cur['body'])[:1200 if is_digest else 3500])
+            m.add_item(body)
+            if not is_digest:
+                src=discord.ui.TextInput(label='Veřejný HTTPS zdroj (volitelný)',required=False,max_length=500,default=(cur['source'] or '')[:500])
+                m.add_item(src)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                await j.response.defer(ephemeral=True,thinking=True)
+                t_val=None if is_digest else str(head)
+                s_val=None if is_digest else str(src)
+                try:
+                    fresh,title,btxt,source=ARTICLES.revision_content(cur['id'],j.user.id,str(body),t_val,s_val)
+                    if await publication_target(j,fresh['service']) is None:return await respond(j,'Oprávnění není dostupné.')
+                except ValueError as exc:return await respond(j,str(exc))
+                await j.followup.send('Náhled nové revize. Potvrzením se koncept vrátí do fronty ke schválení.',embed=article_embed(fresh['service'],title,btxt,source),view=RevisionDecision(j.user.id,cur['id'],fresh['revision'],str(body),t_val,s_val),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        rev_b.callback=rev_cb;v.add_item(rev_b)
+    if is_author and r['status'] in ('pending','approved'):
+        wd_b=discord.ui.Button(label='Stáhnout koncept',style=discord.ButtonStyle.danger)
+        async def wd_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            m=discord.ui.Modal(title=f'Stáhnout koncept #{r["id"]}',timeout=300)
+            why=discord.ui.TextInput(label='Důvod stažení',min_length=3,max_length=400)
+            m.add_item(why)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                await j.response.defer(ephemeral=True,thinking=True)
+                try:
+                    cur=ARTICLES.get(r['id'])
+                    access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+                    snapshot=await access.snapshot(j.guild,[j.user.id])
+                    await access.target(j.guild,cur['service'],[j.user.id],snapshot)
+                    override=j.user.id==snapshot[0] or ROLES['Administrator'] in snapshot[2][j.user.id]
+                    ARTICLES.withdraw(cur['id'],j.user.id,str(why),override)
+                except ValueError as exc:return await respond(j,str(exc))
+                except (discord.HTTPException,TypeError,KeyError,AttributeError):return await respond(j,'Aktuální oprávnění nelze ověřit.')
+                await respond(j,f'Koncept #{cur["id"]} byl stažen. Bot jej nezveřejní.')
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        wd_b.callback=wd_cb;v.add_item(wd_b)
+    return v if v.children else None
+
 async def article_listing(i,own):
     services=editorial_services(i)
     if not services:return await respond(i,'Redakce je dostupná jen oprávněným týmům.')
@@ -664,14 +764,14 @@ async def article_listing(i,own):
     if not verified:return await respond(i,'Redakce není dostupná.')
     services=verified
     rows=ARTICLES.list(services,author=i.user.id if own else None,pending_only=not own)
-    e=embed('Redakce | Moje články' if own else 'Redakce | Fronta ke schválení','Pouze soukromý přehled. Vyber koncept níže pro náhled, nebo použij `/redakcni-rozhodnuti`.',ACCENT,'EDITORIAL / QUEUE')
+    e=embed('Redakce | Moje články' if own else 'Redakce | Fronta ke schválení','Vyber koncept níže pro náhled a přímé redakční akce.',ACCENT,'EDITORIAL / QUEUE')
     for r in rows:
         e.add_field(name=f'#{r["id"]} · {r["title"][:100]}',value=f'{EDITORIAL[r["service"]][0]} · {ARTICLE_STATUS[r["status"]]}',inline=False)
     if not rows:e.add_field(name='Žádné položky',value='V této frontě nyní nic není.',inline=False)
     v=discord.ui.View(timeout=300)
     if rows:
         uid=i.user.id
-        pick=discord.ui.Select(placeholder='Otevřít detail konceptu',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{EDITORIAL[r['service']][0]} · {ARTICLE_STATUS[r['status']]}"[:100],value=str(r['id'])) for r in rows])
+        pick=discord.ui.Select(placeholder='Otevřít detail a akce konceptu',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{EDITORIAL[r['service']][0]} · {ARTICLE_STATUS[r['status']]}"[:100],value=str(r['id'])) for r in rows])
         async def open_art(j):
             if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
             await j.response.defer(ephemeral=True,thinking=True)
@@ -681,7 +781,10 @@ async def article_listing(i,own):
             ae=article_embed(r['service'],r['title'],r['body'],r['source'])
             ae.add_field(name='Stav konceptu',value=f'#{r["id"]} · revize {r["revision"]} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
             if r['reason']:ae.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
-            await j.followup.send(embed=validate_embed(ae),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            dv=article_detail_view(j.user.id,r)
+            dkw=dict(embed=validate_embed(ae),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            if dv is not None:dkw['view']=dv
+            await j.followup.send(**dkw)
         pick.callback=open_art;v.add_item(pick)
     kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
     if v.children:kw['view']=v
@@ -706,7 +809,10 @@ async def editorial_detail(i:discord.Interaction,cislo:int):
     if r['reason']:e.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
     if r['publish_at']:e.add_field(name='Termín publikace',value=f'<t:{r["publish_at"]}:F>',inline=False)
     if r['message_id']:e.add_field(name='Publikace',value=f'https://discord.com/channels/{GUILD_ID}/{r["channel_id"]}/{r["message_id"]}',inline=False)
-    await i.followup.send(embed=e,ephemeral=True,allowed_mentions=NO_MENTIONS)
+    dv=article_detail_view(i.user.id,r)
+    dkw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    if dv is not None:dkw['view']=dv
+    await i.followup.send(**dkw)
 
 @bot.tree.command(name='redakcni-rozhodnuti',description='Schválit nebo vrátit cizí koncept po kontrole obsahu',guild=GUILD_OBJ)
 @app_commands.describe(cislo='Číslo konceptu z fronty',schvalit='Ano = schválit, ne = vrátit',poznamka='U vrácení povinné vysvětlení',za_minut='Odklad publikace v minutách, 0 = co nejdříve')
@@ -864,7 +970,12 @@ async def observatory_worker():
 
 CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
 
-NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled)
+NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled,actions={
+    'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
+    'profile':lambda i:bot.tree.get_command('profil',guild=GUILD_OBJ).callback(i),
+    'tickets':lambda i:DESK_GROUP.get_command('moje').callback(i),
+    'control':lambda i:CONTROL_CENTRE(i),
+})
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
@@ -938,10 +1049,10 @@ for name,interval,enabled in (
     ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
-register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
-    'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'audit_store':AUDIT_STORE,'audit':AUDIT,
-    'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,'guard_store':GUARD_STORE,
-    'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
+CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
+    'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,
+    'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
+    'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
     'flags':lambda:{
         'Uvítání nových členů (POLYGON_WELCOME)':WELCOME,
         'Audit členů a raid detekce (POLYGON_AUDIT_MEMBERS)':AUDIT_MEMBERS,
@@ -949,7 +1060,7 @@ register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
         'Legacy Flood Guard (POLYGON_MOD_GUARD)':MOD_GUARD,
         'Observatory sběr zdrojů (POLYGON_OBSERVATORY)':OBSERVATORY.enabled,
         'DM upozornění akcí (POLYGON_EVENT_DM)':NOTIFICATIONS.enabled,
-        'Infrastructure Gateway':any(e.url for e in GATEWAY.endpoints.values()),
+        'Externí Gateway adaptéry (vypnuto pro samostatný provoz)':any(e.url for e in GATEWAY.endpoints.values()),
     },
 },embed,respond,check_guild,sync_all_panels)
 

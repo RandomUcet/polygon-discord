@@ -4,7 +4,6 @@ import logging
 import json
 from pathlib import Path
 import discord
-from discord import app_commands
 from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_change
 from design import command_links,validate_embed
 
@@ -120,8 +119,8 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             return 'Role byla přidána.' if desired else 'Role byla odebrána.'
 
     class RoleConfirm(discord.ui.View):
-        def __init__(self,uid,key,desired):
-            super().__init__(timeout=180);self.uid=uid;self.key=key;self.desired=desired;self.used=False
+        def __init__(self,uid,key,desired,category=None):
+            super().__init__(timeout=180);self.uid=uid;self.key=key;self.desired=desired;self.category=category;self.used=False
         @discord.ui.button(label='Potvrdit změnu',style=discord.ButtonStyle.primary)
         async def confirm(self,i,button):
             if self.used or i.user.id!=self.uid or not eligible(i):return await respond(i,'Toto potvrzení není dostupné.')
@@ -132,8 +131,26 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             except discord.HTTPException:
                 LOG.warning('Role mutation could not be verified')
                 msg='Změnu se nepodařilo ověřit. Zkontroluj profil; neopakuj akci naslepo.'
-            v=discord.ui.View(timeout=180);v.add_item(back_button(self.uid))
-            await i.followup.send(msg+' Můžeš pokračovat dalším výběrem nebo otevřít /profil.',view=v,ephemeral=True,allowed_mentions=none)
+            v=discord.ui.View(timeout=180)
+            v.add_item(back_button(self.uid))
+            if self.category and self.category in GROUPS:
+                same=discord.ui.Button(label='Další role v této oblasti',style=discord.ButtonStyle.primary,row=1)
+                async def same_cb(ev):
+                    if ev.user.id!=self.uid or not eligible(ev):return await respond(ev,'Tento výběr není dostupný.')
+                    try:fresh_m=await ev.guild.fetch_member(ev.user.id);owned=current_ids(fresh_m)
+                    except (discord.HTTPException,ValueError):owned=current_ids(ev.user)
+                    e2=embed(GROUPS[self.category][0],'Vyber další roli v této oblasti.',COLOR,'COMMUNITY / ROLES')
+                    v2=discord.ui.View(timeout=180);v2.add_item(RoleSelect(self.uid,self.category,owned));v2.add_item(back_button(self.uid))
+                    v.stop();await ev.response.edit_message(content=None,embed=validate_embed(e2),view=v2,allowed_mentions=none)
+                same.callback=same_cb;v.add_item(same)
+            prof=discord.ui.Button(label='Můj profil',style=discord.ButtonStyle.secondary,row=1)
+            async def prof_cb(ev):
+                if ev.user.id!=self.uid or not eligible(ev):return await respond(ev,'Profil není dostupný.')
+                try:fresh_m=await ev.guild.fetch_member(ev.user.id)
+                except discord.HTTPException:fresh_m=ev.user
+                await ev.response.send_message(embed=profile(fresh_m),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
+            prof.callback=prof_cb;v.add_item(prof)
+            await i.followup.send(msg,view=v,ephemeral=True,allowed_mentions=none)
         @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
         async def cancel(self,i,button):
             if self.used or i.user.id!=self.uid:return await respond(i,'Toto potvrzení není dostupné.')
@@ -143,7 +160,7 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
 
     class RoleSelect(discord.ui.Select):
         def __init__(self,uid,category,owned):
-            self.uid=uid;self.keys=tuple(k for k in GROUPS[category][1] if k in available)
+            self.uid=uid;self.category=category;self.keys=tuple(k for k in GROUPS[category][1] if k in available)
             super().__init__(placeholder='Vyber jednu roli',min_values=1,max_values=1,
                 options=[discord.SelectOption(label=label(k),value=k,description='Máš tuto roli · nabídne odebrání' if available[k] in owned else 'Nemáš tuto roli · nabídne přidání') for k in self.keys])
         async def callback(self,i):
@@ -152,7 +169,7 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             e=embed('Potvrzení změny',('Přidat' if desired else 'Odebrat')+' roli **'+label(key)+'**?',COLOR,'COMMUNITY / ROLES')
             e.add_field(name='Dopad',value='Změní se pouze tato dobrovolná role. Ostatní role a oprávnění zůstanou beze změny. Bot ještě ověří bezpečnost role přímo v Discordu.',inline=False)
             if self.view:self.view.stop()
-            await i.response.edit_message(content=None,embed=validate_embed(e),view=RoleConfirm(self.uid,key,desired))
+            await i.response.edit_message(content=None,embed=validate_embed(e),view=RoleConfirm(self.uid,key,desired,self.category))
 
     class CategorySelect(discord.ui.Select):
         def __init__(self,uid):

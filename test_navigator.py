@@ -153,3 +153,102 @@ class TicketPanelTests(unittest.TestCase):
 
     def test_unknown_footer_preserved(self):
         m=self.message();m.embeds[0].set_footer(text='POLYGON / custom');self.assertFalse(safe_ticket_panel(m,900))
+
+
+class ControlCentreTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import tempfile
+        from pathlib import Path
+        from audit_stream import AuditStream
+        from audit_retention import Retention
+        from challenges import Challenges
+        from culture import Culture
+        from desk import Desk
+        from digests import Digests
+        from editorial import Editorial
+        from event_notifications import Notices
+        from events import Events
+        from gateway import Gateway,config as gateway_config
+        from guard import Guard
+        from intelligence import Intelligence
+        from knowledge import Knowledge
+        from moderation import Moderation
+        from navigator_ui import register_control_centre
+        from voice import VoiceRooms
+        from worker_health import WorkerHealth
+        self.tmp=tempfile.TemporaryDirectory();root=Path(self.tmp.name)
+        self.cases=Desk(root/'cases.sqlite3')
+        self.articles=Editorial(root/'editorial.sqlite3')
+        self.knowledge=Knowledge(root/'knowledge.sqlite3')
+        self.moderation=Moderation(root/'moderation.sqlite3')
+        self.culture=Culture(root/'culture.sqlite3')
+        self.voice=VoiceRooms(root/'voice.sqlite3')
+        self.events=Events(root/'events.sqlite3')
+        self.challenges=Challenges(root/'challenges.sqlite3')
+        self.audit_store=AuditStream(self.moderation,self.cases)
+        self.retention=Retention(self.audit_store)
+        self.guard_store=Guard(self.audit_store)
+        self.notices=Notices(self.events)
+        self.digests=Digests(self.culture)
+        self.intel=Intelligence(self.cases,self.articles,self.knowledge,self.culture,self.events,self.challenges,self.voice,self.moderation)
+        self.health=WorkerHealth();self.health.add('editorial',60,True)
+        self.worker=SimpleNamespace(running=False,is_running=lambda:self.worker.running,start=lambda:setattr(self.worker,'running',True))
+        self.client=discord.Client(intents=discord.Intents.none());self.tree=app_commands.CommandTree(self.client)
+        self.gobj=discord.Object(id=123)
+        self.owner_id=100000000000000099
+        self.g=SimpleNamespace(id=123,owner_id=self.owner_id,me=SimpleNamespace(id=900))
+        self.g.fetch_member=AsyncMock()
+        self.g.fetch_roles=AsyncMock(return_value=[SimpleNamespace(id=123),SimpleNamespace(id=1)])
+        self.bot=SimpleNamespace(tree=self.tree,installed=True,user=SimpleNamespace(id=900),is_ready=lambda:True,latency=.02,panel_results={'desk':'already-current'},command_ids={},fetch_guild=AsyncMock(return_value=self.g))
+        self.group=app_commands.Group(name='system',description='sys')
+        self.tree.add_command(self.group,guild=self.gobj)
+        async def respond(i,text):
+            if i.response.is_done():await i.followup.send(text,ephemeral=True)
+            else:await i.response.send_message(text,ephemeral=True)
+        self.resync=AsyncMock(return_value={'desk':'updated'})
+        self.audit_svc=SimpleNamespace(active=lambda:False,provision=AsyncMock())
+        self.state=SimpleNamespace(get=lambda k:None)
+        self.open_cc=register_control_centre(self.bot,self.gobj,{'Administrator':1},root,{
+            'intelligence':self.intel,'desk':self.cases,'voice':self.voice,'state':self.state,'articles':self.articles,
+            'audit_store':self.audit_store,'audit':self.audit_svc,'notices':self.notices,'digests':self.digests,
+            'health':self.health,'workers':{'editorial':self.worker},'guard_store':self.guard_store,
+            'retention':self.retention,'gateway':Gateway(gateway_config({})),'challenges':self.challenges,
+            'flags':lambda:{'Uvítání':False},
+        },lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==123,self.resync)
+    async def asyncTearDown(self):
+        for s in (self.cases,self.articles,self.knowledge,self.moderation,self.culture,self.voice,self.events,self.challenges):s.db.close()
+        await self.client.close();self.tmp.cleanup()
+    def user(self,uid=99,roles=()):
+        return SimpleNamespace(id=uid,roles=[discord.Object(id=r) for r in roles],_roles=list(roles),bot=False,pending=False,is_timed_out=lambda:False,guild_permissions=discord.Permissions.none())
+    def interaction(self,u):
+        resp=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),defer=AsyncMock(),send_modal=AsyncMock())
+        resp.is_done=lambda:bool(resp.defer.await_count or resp.send_message.await_count)
+        return SimpleNamespace(guild=self.g,user=u,response=resp,followup=SimpleNamespace(send=AsyncMock()),edit_original_response=AsyncMock())
+    async def test_owner_guard_toggle_worker_restart_and_open_lab_tab(self):
+        owner=self.user(self.owner_id);self.g.fetch_member.return_value=owner
+        # Security tab -> open flood rule -> toggle on
+        i=self.interaction(owner);await self.open_cc(i,'security')
+        view=i.followup.send.call_args.kwargs['view']
+        rsel=[c for c in view.children if isinstance(c,discord.ui.Select) and c.row==2][0]
+        rsel._values=['flood']
+        j=self.interaction(owner);await rsel.callback(j)
+        rview=j.edit_original_response.call_args.kwargs['view']
+        k=self.interaction(owner);await rview.children[0].callback(k)
+        self.assertEqual(self.guard_store.rules()['flood']['enabled'],1)
+        # Workers tab -> start stopped loop
+        w_i=self.interaction(owner);await self.open_cc(w_i,'workers')
+        wview=w_i.followup.send.call_args.kwargs['view']
+        btn=[c for c in wview.children if isinstance(c,discord.ui.Button) and 'Spustit' in c.label][0]
+        w_j=self.interaction(owner);await btn.callback(w_j)
+        self.assertTrue(self.worker.running)
+        # Integrations / Open Lab tab renders pending lab requests using env_type
+        self.challenges.create_lab_request(100000000000000010,'sandbox','Testování izolovaného Linux prostředí pro výuku.',4)
+        l_i=self.interaction(owner);await self.open_cc(l_i,'integrations')
+        emb=str(l_i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertIn('Čekající žádosti Open Lab (1)',emb)
+    async def test_admin_is_read_only_on_security_and_workers(self):
+        adm=self.user(50,roles=(1,));self.g.fetch_member.return_value=adm
+        i=self.interaction(adm);await self.open_cc(i,'security')
+        view=i.followup.send.call_args.kwargs['view']
+        # Admin only gets section selector + refresh button on security tab (no owner mutation controls)
+        self.assertEqual(len(view.children),2)

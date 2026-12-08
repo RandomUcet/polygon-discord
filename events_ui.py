@@ -111,8 +111,46 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 kw={'embed':card(r,j.user.id),'ephemeral':True,'allowed_mentions':none}
                 if r['status']=='open' and r['starts']>time.time() and eligible(j):
                     kw.update(view=RSVP(j.user.id,r['id']),content='Registrací souhlasíš s evidencí svého Discord ID a stavu registrace pro pořadatele. Účast je dobrovolná a zdarma.')
+                elif staff(j) and r['status']=='draft':
+                    dv=discord.ui.View(timeout=180)
+                    if r['author']!=str(j.user.id) and r['starts']>time.time():
+                        ab=discord.ui.Button(label='Schválit a zveřejnit',style=discord.ButtonStyle.success)
+                        async def app_cb(ev,eid=r['id']):
+                            if ev.user.id!=uid or not staff(ev):return await respond(ev,'Akce není dostupná.')
+                            try:cur=store.get(eid)
+                            except ValueError:return await respond(ev,'Akce není dostupná.')
+                            if cur['status']!='draft' or cur['author']==str(ev.user.id) or cur['starts']<=time.time():return await respond(ev,'Koncept už nelze schválit.')
+                            def op(x):store.publish(eid,x.user.id);return 'Akce je dostupná v /akce prehled. Registrace je otevřena.'
+                            await ev.response.send_message('Ověř termín, kapacitu, bezpečnost místa a bezplatnost programu.',embed=card(cur,ev.user.id),view=Confirm(ev.user.id,op),ephemeral=True,allowed_mentions=none)
+                        ab.callback=app_cb;dv.add_item(ab)
+                    if r['author']==str(j.user.id) or admin(j):
+                        cb=discord.ui.Button(label='Zrušit koncept',style=discord.ButtonStyle.danger)
+                        async def can_cb(ev,eid=r['id']):
+                            if ev.user.id!=uid or not staff(ev):return await respond(ev,'Akce není dostupná.')
+                            m=discord.ui.Modal(title=f'Zrušit akci #{eid}',timeout=300)
+                            why=discord.ui.TextInput(label='Důvod zrušení',style=discord.TextStyle.paragraph,min_length=3,max_length=500)
+                            m.add_item(why)
+                            async def on_sub(s):
+                                if s.user.id!=uid or not staff(s):return await respond(s,'Akce není dostupná.')
+                                def op(x):res=store.close(eid,x.user.id,'cancelled',str(why).strip(),admin(x));return 'Stav akce: '+STATES[res['status']]
+                                await s.response.send_message('Potvrdit zrušení konceptu akce?',view=Confirm(s.user.id,op),ephemeral=True,allowed_mentions=none)
+                            m.on_submit=on_sub;await ev.response.send_modal(m)
+                        cb.callback=can_cb;dv.add_item(cb)
+                    if dv.children:kw['view']=dv
                 await j.response.send_message(**kw)
             pick.callback=opened;v.add_item(pick)
+        if page>1:
+            pb=discord.ui.Button(label='Předchozí',style=discord.ButtonStyle.secondary,row=1)
+            async def prev_cb(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+                await listing(j,mode,page-1)
+            pb.callback=prev_cb;v.add_item(pb)
+        if len(rows)==10 and page<100:
+            nb=discord.ui.Button(label='Další',style=discord.ButtonStyle.secondary,row=1)
+            async def next_cb(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+                await listing(j,mode,page+1)
+            nb.callback=next_cb;v.add_item(nb)
         kw=dict(embed=e,ephemeral=True,allowed_mentions=none)
         if v.children:kw['view']=v
         await i.response.send_message(**kw)

@@ -96,17 +96,65 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Položka není dostupná.')
         if r['author']!=str(i.user.id) or r['status']!='returned':return await respond(i,'Upravit lze pouze vlastní vrácený návrh.')
         await i.response.send_message('Upravíš stejný návrh a znovu jej odešleš k nezávislé kontrole. Potvrď souhlas se zveřejněním upraveného názvu, shrnutí, odkazu, kreditu a licence. Předchozí posouzení už nebude platit.',embed=resource(r,True),view=Consent(i.user.id,r['topic'],r['language'],r['kind'],r),ephemeral=True,allowed_mentions=none)
+    def detail_view(j,r):
+        v=discord.ui.View(timeout=300)
+        uid=j.user.id;own=r['author']==str(uid)
+        if r['status']=='pending' and can_review(j) and not own:
+            app_b=discord.ui.Button(label='Schválit do katalogu',style=discord.ButtonStyle.success)
+            async def app_cb(ev):
+                if ev.user.id!=uid or not can_review(ev):return await respond(ev,'Redakce znalostí není dostupná.')
+                try:cur=store.get(r['id'])
+                except ValueError:return await respond(ev,'Položka není dostupná.')
+                if cur['status']!='pending' or cur['author']==str(ev.user.id):return await respond(ev,'Položku již nelze posoudit.')
+                await ev.response.send_message('**Potvrzení odborného posouzení**\nPotvrzením výslovně zaznamenáš, že jsi ověřil veřejnost, bezpečnost, přínos a deklarovanou licenci/oprávnění. Po potvrzení bude návrh dohledatelný v katalogu.',embed=validate_embed(resource(cur,True)),view=Confirm(ev.user.id,cur['id'],'approve','',cur['revision']),ephemeral=True,allowed_mentions=none)
+            app_b.callback=app_cb;v.add_item(app_b)
+            ret_b=discord.ui.Button(label='Vrátit autorovi',style=discord.ButtonStyle.danger)
+            async def ret_cb(ev):
+                if ev.user.id!=uid or not can_review(ev):return await respond(ev,'Redakce znalostí není dostupná.')
+                m=discord.ui.Modal(title=f'Vrátit návrh #{r["id"]}',timeout=300)
+                why=discord.ui.TextInput(label='Důvod vrácení autorovi',style=discord.TextStyle.paragraph,min_length=3,max_length=500)
+                m.add_item(why)
+                async def on_sub(s):
+                    if s.user.id!=uid or not can_review(s):return await respond(s,'Redakce znalostí není dostupná.')
+                    try:cur=store.get(r['id'])
+                    except ValueError:return await respond(s,'Položka není dostupná.')
+                    if cur['status']!='pending' or cur['author']==str(s.user.id):return await respond(s,'Položku již nelze posoudit.')
+                    await s.response.send_message('**Potvrzení vrácení návrhu**\nNávrh zůstane neveřejný a autor uvidí důvod vrácení.',embed=validate_embed(resource(cur,True)),view=Confirm(s.user.id,cur['id'],'return',str(why).strip(),cur['revision']),ephemeral=True,allowed_mentions=none)
+                m.on_submit=on_sub;await ev.response.send_modal(m)
+            ret_b.callback=ret_cb;v.add_item(ret_b)
+        if r['status']=='returned' and own:
+            rev_b=discord.ui.Button(label='Upravit a předat znovu',style=discord.ButtonStyle.primary)
+            async def rev_cb(ev):
+                if ev.user.id!=uid or not can_read(ev):return await respond(ev,'Znalostní katalog není dostupný.')
+                try:cur=store.get(r['id'])
+                except ValueError:return await respond(ev,'Položka není dostupná.')
+                if cur['author']!=str(ev.user.id) or cur['status']!='returned':return await respond(ev,'Upravit lze pouze vlastní vrácený návrh.')
+                await ev.response.send_message('Upravíš stejný návrh a znovu jej odešleš k nezávislé kontrole. Potvrď souhlas se zveřejněním upraveného názvu, shrnutí, odkazu, kreditu a licence.',embed=validate_embed(resource(cur,True)),view=Consent(ev.user.id,cur['topic'],cur['language'],cur['kind'],cur),ephemeral=True,allowed_mentions=none)
+            rev_b.callback=rev_cb;v.add_item(rev_b)
+        can_del=own or (r['status']=='published' and can_remove(j)) or (r['status']!='published' and can_review(j))
+        if can_del:
+            del_b=discord.ui.Button(label='Odstranit záznam',style=discord.ButtonStyle.secondary)
+            async def del_cb(ev):
+                if ev.user.id!=uid or not can_read(ev):return await respond(ev,'Znalostní katalog není dostupný.')
+                try:cur=store.get(r['id'])
+                except ValueError:return await respond(ev,'Položka není dostupná.')
+                await ev.response.send_message('**Odstranit záznam z katalogu?**\nZměna je nevratná. Originální materiál ani případné zálohy tím nemažeme.',embed=validate_embed(resource(cur,True)),view=Confirm(ev.user.id,cur['id'],'remove',revision=cur['revision']),ephemeral=True,allowed_mentions=none)
+            del_b.callback=del_cb;v.add_item(del_b)
+        return v if v.children else None
     def list_view(uid,rows,page,page_size,fetcher):
         v=discord.ui.View(timeout=300)
         if rows:
-            pick=discord.ui.Select(placeholder='Otevřít detail zdroje',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{TOPICS[r['topic']]} · {STATES[r['status']]}"[:100],value=str(r['id'])) for r in rows])
+            pick=discord.ui.Select(placeholder='Otevřít detail a akce zdroje',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{TOPICS[r['topic']]} · {STATES[r['status']]}"[:100],value=str(r['id'])) for r in rows])
             async def opened(j):
                 if j.user.id!=uid or not can_read(j):return await respond(j,'Znalostní katalog není dostupný.')
                 try:r=store.get(int(pick.values[0]))
                 except ValueError:return await respond(j,'Položka není dostupná.')
                 own=r['author']==str(j.user.id)
                 if r['status']!='published' and not (own or can_review(j)):return await respond(j,'Položka není dostupná.')
-                await j.response.send_message(embed=validate_embed(resource(r,own or can_review(j))),ephemeral=True,allowed_mentions=none)
+                dv=detail_view(j,r)
+                dkw=dict(embed=validate_embed(resource(r,own or can_review(j))),ephemeral=True,allowed_mentions=none)
+                if dv is not None:dkw['view']=dv
+                await j.response.send_message(**dkw)
             pick.callback=opened;v.add_item(pick)
         if page>1:
             pb=discord.ui.Button(label='Předchozí',style=discord.ButtonStyle.secondary,row=1)
@@ -143,7 +191,10 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Položka není dostupná.')
         own=r['author']==str(i.user.id)
         if r['status']!='published' and not (own or can_review(i)):return await respond(i,'Položka není dostupná.')
-        await i.response.send_message(embed=validate_embed(resource(r,own or can_review(i))),ephemeral=True,allowed_mentions=none)
+        dv=detail_view(i,r)
+        dkw=dict(embed=validate_embed(resource(r,own or can_review(i))),ephemeral=True,allowed_mentions=none)
+        if dv is not None:dkw['view']=dv
+        await i.response.send_message(**dkw)
     async def listing(i,review,page):
         if not can_read(i) or (review and not can_review(i)):return await respond(i,'Tento přehled není dostupný.')
         rows=store.listing(author=i.user.id,pending=review,page=page)

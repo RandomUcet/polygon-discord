@@ -84,7 +84,29 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 if not await authorized(j,mode!='public'):return await respond(j,'Příležitost není dostupná.')
                 try:r=store.get(int(pick.values[0]))
                 except ValueError:return await respond(j,'Příležitost není dostupná.')
-                await j.followup.send(embed=card(r,mode!='public'),ephemeral=True,allowed_mentions=none)
+                dkw=dict(embed=card(r,mode!='public'),ephemeral=True,allowed_mentions=none)
+                if mode=='pending' and r['status']=='pending' and r['author']!=str(j.user.id) and r['deadline']>time.time():
+                    rv=discord.ui.View(timeout=180)
+                    for lbl,ok,sty in (('Schválit příležitost',True,discord.ButtonStyle.success),('Zamítnout',False,discord.ButtonStyle.danger)):
+                        b=discord.ui.Button(label=lbl,style=sty)
+                        async def rev_cb(ev,approve=ok,oid=r['id'],title_lbl=lbl):
+                            if ev.user.id!=uid:return await respond(ev,'Tento panel není dostupný.')
+                            m=discord.ui.Modal(title=f'{title_lbl} #{oid}'[:45],timeout=300)
+                            note=discord.ui.TextInput(label='Poznámka' if approve else 'Důvod zamítnutí',style=discord.TextStyle.paragraph,required=not approve,max_length=500)
+                            m.add_item(note)
+                            async def on_sub(s):
+                                if s.user.id!=uid:return await respond(s,'Formulář není dostupný.')
+                                await ack(s)
+                                if not await authorized(s,True):return await respond(s,'Redakce není dostupná.')
+                                try:cur=store.get(oid)
+                                except ValueError:return await respond(s,'Návrh není dostupný.')
+                                if cur['author']==str(s.user.id) or cur['status']!='pending' or cur['deadline']<=time.time():
+                                    return await respond(s,'Návrh již nelze posoudit.')
+                                await s.followup.send('Před potvrzením ověř skutečného pořadatele, veřejnou HTTPS stránku, termín, uzávěrku a bezplatnost.',embed=card(cur,True),view=Confirm(s.user.id,oid,approve,str(note).strip()),ephemeral=True,allowed_mentions=none)
+                            m.on_submit=on_sub;await ev.response.send_modal(m)
+                        b.callback=rev_cb;rv.add_item(b)
+                    dkw['view']=rv
+                await j.followup.send(**dkw)
             pick.callback=opened;v.add_item(pick)
         kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
         if v.children:kw['view']=v

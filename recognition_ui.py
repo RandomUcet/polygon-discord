@@ -77,6 +77,38 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                     b.callback=set_c;cv.add_item(b)
                 await j.response.send_message(f'Nominace #{hid}: povolit nebo odmítnout zveřejnění odkazu ve Starboardu?',view=cv,ephemeral=True,allowed_mentions=none)
             pick.callback=pick_consent;v.add_item(pick)
+        if mode=='queue' and visible:
+            uid=i.user.id
+            st_lbl={'pending':'Čeká','published':'Zveřejněno','hidden':'Skryto'}
+            qpick=discord.ui.Select(placeholder='Posoudit nominaci z fronty…',options=[discord.SelectOption(label=f"#{r['id']} · {r['n']} nominací",description=f"{st_lbl.get(r['status'],r['status'])} · souhlas {'ano' if r['consent']==1 else 'ne'}",value=str(r['id'])) for r in visible])
+            async def pick_review(j):
+                if j.user.id!=uid or not staff(j):return await respond(j,'Fronta není dostupná.')
+                hid=int(qpick.values[0])
+                try:row=store.get(hid)
+                except ValueError:return await respond(j,'Nominace není dostupná.')
+                rv=discord.ui.View(timeout=180)
+                ab=discord.ui.Button(label='Schválit do Starboardu',style=discord.ButtonStyle.success)
+                async def app_cb(k):
+                    if k.user.id!=uid or not staff(k):return await respond(k,'Nominace není dostupná.')
+                    await ack(k)
+                    try:
+                        cur=store.get(hid);m=await checked(k,cur)
+                        if not await current_staff(k):raise ValueError('Oprávnění již není dostupné.')
+                        store.approve(hid,k.user.id,revision(m))
+                    except (ValueError,discord.HTTPException) as exc:return await respond(k,str(exc) if isinstance(exc,ValueError) else 'Zdroj nelze ověřit.')
+                    rv.stop();await respond(k,f'Nominace #{hid} byla zveřejněna v /oceneni prehled.')
+                hb=discord.ui.Button(label='Skrýt nominaci',style=discord.ButtonStyle.danger)
+                async def hide_cb(k):
+                    if k.user.id!=uid or not staff(k):return await respond(k,'Nominace není dostupná.')
+                    await ack(k)
+                    try:
+                        if not await current_staff(k):raise ValueError('Oprávnění již není dostupné.')
+                        store.hide(hid)
+                    except (ValueError,discord.HTTPException):return await respond(k,'Nominace není dostupná.')
+                    rv.stop();await respond(k,f'Nominace #{hid} skryta. Původní zpráva zůstala beze změny.')
+                ab.callback=app_cb;hb.callback=hide_cb;rv.add_item(ab);rv.add_item(hb)
+                await j.response.send_message(f"Nominace #{hid} · [Otevřít původní příspěvek]({link(row)})\nPřed schválením ověř originál v Discordu.",view=rv,ephemeral=True,allowed_mentions=none)
+            qpick.callback=pick_review;v.add_item(qpick)
         kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
         if v.children:kw['view']=v
         await i.followup.send(**kw)
