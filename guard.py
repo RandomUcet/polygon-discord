@@ -1,23 +1,77 @@
 """Local configurable moderation signals and durable human-reviewed incidents."""
-import time
+import hashlib,json,time
 from collections import OrderedDict,deque
 from core import snowflake
-from guard_links import domain,matches,MAX_DOMAINS
+from guard_links import domain,matches,classify_links,MAX_DOMAINS
 
 RULES={
  'flood':('Zahlcení zprávami',8,8,3,30,2,60),
+ 'spam':('Opakované zprávy',3,30,2,20,5,120),
  'mentions':('Hromadné zmínky',6,1,3,50,1,1),
  'raid':('Nárazový příchod členů',8,60,3,50,10,300),
  'links':('Rizikové domény',1,1,1,1,1,1),
+ 'invites':('Discord pozvánky',1,1,1,1,1,1),
 }
 OPEN_LIMIT=2000
-INCIDENT_STATES={'open':'Čeká na posouzení','dismissed':'Nepotvrzeno','confirmed':'Potvrzeno bez sankce','linked':'Propojený případ'}
+INCIDENT_STATES={'open':'Čeká na posouzení','dismissed':'Nepotvrzeno','confirmed':'Potvrzeno bez sankce','linked':'Propojený případ','false_positive':'Falešně pozitivní'}
+REACTION_LABELS={'signal':'Pouze signál','warning':'Evidované varování'}
 PAGE_SIZE=10
 MINIMIZE_AGE=90*86400
+
+class InviteTracker:
+    """Bounded in-memory guild invite delta tracker. Never stores invite URLs or guesses attribution."""
+    def __init__(self,capacity=500):
+        self.capacity=capacity
+        self.invites={}
+        self.ready=False
+    def seed(self,items):
+        self.invites={}
+        for inv in list(items)[:self.capacity]:
+            code=getattr(inv,'code',None)
+            uses=getattr(inv,'uses',None)
+            if not isinstance(code,str) or type(uses) is not int or uses<0:continue
+            inviter=getattr(getattr(inv,'inviter',None),'id',None)
+            channel=getattr(getattr(inv,'channel',None),'id',None)
+            self.invites[code]=(uses,inviter,channel)
+        self.ready=True
+    def created(self,inv):
+        code=getattr(inv,'code',None);uses=getattr(inv,'uses',0)
+        if not isinstance(code,str) or len(self.invites)>=self.capacity:return
+        inviter=getattr(getattr(inv,'inviter',None),'id',None)
+        channel=getattr(getattr(inv,'channel',None),'id',None)
+        self.invites[code]=(uses if type(uses) is int and uses>=0 else 0,inviter,channel)
+    def deleted(self,inv):
+        code=getattr(inv,'code',None)
+        if isinstance(code,str):self.invites.pop(code,None)
+    def reset(self):
+        self.invites.clear();self.ready=False
+    def attribute(self,current_items):
+        """Compare fresh guild invites against cached uses; attribute ONLY on exact single +1 delta."""
+        if not self.ready:
+            self.seed(current_items)
+            return {'status':'unavailable'}
+        fresh={};deltas=[]
+        for inv in list(current_items)[:self.capacity]:
+            code=getattr(inv,'code',None);uses=getattr(inv,'uses',None)
+            if not isinstance(code,str) or type(uses) is not int or uses<0:continue
+            inviter=getattr(getattr(inv,'inviter',None),'id',None)
+            channel=getattr(getattr(inv,'channel',None),'id',None)
+            fresh[code]=(uses,inviter,channel)
+            prev=self.invites.get(code)
+            if prev is not None and uses>prev[0]:
+                deltas.append((uses-prev[0],inviter,channel))
+        self.invites=fresh
+        if len(deltas)==1 and deltas[0][0]==1:
+            return {'status':'attributed','inviter':deltas[0][1],'channel':deltas[0][2]}
+        if deltas:
+            return {'status':'ambiguous'}
+        return {'status':'unknown'}
+
 class Guard:
     def __init__(self,audit,clock=time.time,monotonic=time.monotonic):
         self.audit=audit;self.db=audit.db;self.clock=clock;self.monotonic=monotonic
         self.windows=OrderedDict();self.joins=deque(maxlen=50);self.raid_last=None
+        self.spam_windows=OrderedDict()
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS guard_rules(
           rule TEXT PRIMARY KEY, enabled INTEGER NOT NULL, threshold INTEGER NOT NULL,
@@ -38,21 +92,25 @@ class Guard:
         CREATE INDEX IF NOT EXISTS guard_history_lookup ON guard_incidents(state,rule,id);
         CREATE INDEX IF NOT EXISTS guard_message_lookup ON guard_incidents(rule,channel,message);
         """)
-        if 'reaction' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}:
+        rule_cols={r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}
+        if 'reaction' not in rule_cols:
             self.db.execute("ALTER TABLE guard_rules ADD COLUMN reaction TEXT NOT NULL DEFAULT 'signal'")
-        if 'revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}:
+        if 'revision' not in rule_cols:
             self.db.execute('ALTER TABLE guard_rules ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
-        if 'rule_revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_incidents)')}:
+        inc_cols={r['name'] for r in self.db.execute('PRAGMA table_info(guard_incidents)')}
+        if 'rule_revision' not in inc_cols:
             self.db.execute('ALTER TABLE guard_incidents ADD COLUMN rule_revision INTEGER NOT NULL DEFAULT -1')
-        if 'minimized' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_incidents)')}:
+        if 'minimized' not in inc_cols:
             self.db.execute('ALTER TABLE guard_incidents ADD COLUMN minimized INTEGER')
+        if 'meta' not in inc_cols:
+            self.db.execute('ALTER TABLE guard_incidents ADD COLUMN meta TEXT')
         with self.db:
             for k,(_,n,w,*_) in RULES.items():
                 self.db.execute('INSERT OR IGNORE INTO guard_rules(rule,enabled,threshold,window,changed_by,changed) VALUES(?,?,?, ?,NULL,?)',(k,0,n,w,int(self.clock())))
     def rules(self):
         return {r['rule']:dict(r) for r in self.db.execute('SELECT * FROM guard_rules')}
     def reset(self):
-        self.windows.clear();self.joins.clear();self.raid_last=None
+        self.windows.clear();self.spam_windows.clear();self.joins.clear();self.raid_last=None
     def configure(self,key,enabled,n,w,actor):
         if key not in RULES:raise ValueError('Neznámé pravidlo.')
         _,_,_,lo,hi,wlo,whi=RULES[key]
@@ -79,7 +137,8 @@ class Guard:
         if not self.audit.ready() or self.excluded(roles,channel):return None
         rule=self.rules()['links']
         if not rule['enabled']:return None
-        count=len(matches(content,self.domains()))
+        info=classify_links(content,self.domains(),include_bare_blocked=False,check_suspicious=True)
+        count=len(info['blocked'])
         if not count:return None
         # A message already represented by a link incident is not a new report,
         # even after a gateway reconnect or a later edit.
@@ -89,9 +148,41 @@ class Guard:
         hit=last is None or now-last>=60
         self.windows[key]=(q,now if hit else last)
         if len(self.windows)>5000:self.windows.popitem(last=False)
-        return self.signal('links',uid,channel,message,count,rule) if hit else None
+        meta={'flags':sorted(info['suspicious'])} if info['suspicious'] else None
+        return self.signal('links',uid,channel,message,count,rule,meta=meta) if hit else None
+    def invite_message(self,uid,channel,message,roles,content):
+        """Signal on external/unauthorized Discord invite links when explicitly enabled."""
+        if not self.audit.ready() or self.excluded(roles,channel):return None
+        rule=self.rules()['invites']
+        if not rule['enabled']:return None
+        info=classify_links(content,(),check_invites=True)
+        count=info['invites']
+        if not count:return None
+        if self.db.execute("SELECT 1 FROM guard_incidents WHERE rule='invites' AND channel=? AND message=? LIMIT 1",(str(channel),str(message))).fetchone():return None
+        now=self.monotonic();key=(uid,'invites')
+        q,last=self.windows.pop(key,(deque(maxlen=1),None))
+        hit=last is None or now-last>=60
+        self.windows[key]=(q,now if hit else last)
+        if len(self.windows)>5000:self.windows.popitem(last=False)
+        return self.signal('invites',uid,channel,message,count,rule) if hit else None
+    def spam_message(self,uid,channel,message,roles,content):
+        """Duplicate-message spam detection using in-memory SHA-256 hash only; never persists text."""
+        if not self.audit.ready() or self.excluded(roles,channel):return None
+        rule=self.rules()['spam']
+        if not rule['enabled'] or not isinstance(content,str):return None
+        normalized=' '.join(content.lower().split())
+        if len(normalized)<6:return None
+        digest=hashlib.sha256(normalized.encode('utf-8')).hexdigest()[:16]
+        now=self.monotonic();key=(uid,digest)
+        q,last=self.spam_windows.pop(key,(deque(maxlen=25),None))
+        while q and now-q[0]>rule['window']:q.popleft()
+        q.append(now)
+        hit=len(q)>=rule['threshold'] and (last is None or now-last>=60)
+        self.spam_windows[key]=(q,now if hit else last)
+        if len(self.spam_windows)>5000:self.spam_windows.popitem(last=False)
+        return self.signal('spam',uid,channel,message,len(q),rule) if hit else None
     def reaction(self,key,mode,actor):
-        if key not in ('flood','mentions') or mode not in ('signal','warning'):raise ValueError('Automatické varování je dostupné pouze pro zprávy.')
+        if key not in ('flood','mentions','spam') or mode not in ('signal','warning'):raise ValueError('Automatické varování je dostupné pouze pro zprávy.')
         with self.db:
             self.db.execute('UPDATE guard_rules SET reaction=?,changed_by=?,changed=?,revision=revision+1 WHERE rule=?',(mode,str(snowflake(actor)),int(self.clock()),key))
             if self.audit.ready():self.audit._record('updates','guard_reaction_changed',object_id=key,actor=actor)
@@ -101,12 +192,12 @@ class Guard:
         now=int(self.clock())
         with self.db:
             r=self.get(cid)
-            if not self.audit.ready() or r['state']!='open' or r['rule'] not in ('flood','mentions') or r['subject'] in (None,str(bot_id)) or r['channel']!=str(channel):
+            if not self.audit.ready() or r['state']!='open' or r['rule'] not in ('flood','mentions','spam') or r['subject'] in (None,str(bot_id)) or r['channel']!=str(channel):
                 return None
             rule=self.rules()[r['rule']]
             if not rule['enabled'] or rule['reaction']!='warning' or r['rule_revision']!=rule['revision'] or r['threshold']!=rule['threshold'] or r['window']!=rule['window'] or self.excluded(roles,channel) or not 0<=now-r['created']<=30:
                 return None
-            # One automatic warning per person per 24 hours, across both rules.
+            # One automatic warning per person per 24 hours, across all message rules.
             if self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND actor=? AND kind='warning' AND created>? LIMIT 1",(r['subject'],str(bot_id),now-86400)).fetchone():return None
             if self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND status IN ('executing','uncertain')",(r['subject'],)).fetchone():return None
             # Do not create a sanction if its audit receipt cannot be queued.
@@ -117,6 +208,31 @@ class Guard:
             self.db.execute("INSERT INTO moderation_events(case_id,actor,event,created) VALUES(?,?,'warning_recorded',?)",(case,str(bot_id),now))
             self.db.execute("UPDATE guard_incidents SET state='linked',reviewer=?,case_id=?,resolved=? WHERE id=? AND state='open'",(str(bot_id),case,now,cid))
             return case
+    def retract_false_positive(self,cid,reviewer,note):
+        """Independent moderator marks incident as false positive and invalidates any linked warning."""
+        from moderation import text
+        note=text(note,500);reviewer_s=str(snowflake(reviewer));now=int(self.clock())
+        with self.db:
+            r=self.get(cid)
+            if r['state'] not in ('open','linked') or r['subject']==reviewer_s:
+                raise ValueError('Falešně pozitivní označení vyžaduje otevřený nebo propojený incident jiného člena.')
+            invalidated_case=None
+            if r['case_id'] is not None:
+                c=self.db.execute('SELECT * FROM sanctions WHERE id=?',(r['case_id'],)).fetchone()
+                if not c or c['kind']!='warning' or c['status']!='applied':
+                    raise ValueError('Přímo lze zrušit pouze propojené evidované varování. U timeoutu použij odvolání a nápravu.')
+                if c['actor']==reviewer_s:
+                    raise ValueError('Vlastní zásah musí jako falešně pozitivní zneplatnit jiný moderátor.')
+                if self.db.execute('SELECT 1 FROM moderation_remedies WHERE case_id=?',(c['id'],)).fetchone():
+                    raise ValueError('Propojený případ už má dokončenou nápravu.')
+                self.db.execute("INSERT INTO moderation_remedies(case_id,actor,outcome,note,created) VALUES(?,?,'warning_invalidated',?,?)",
+                    (c['id'],reviewer_s,f'Falešně pozitivní incident #{cid}: {note}'[:500],now))
+                self.db.execute("INSERT INTO moderation_events(case_id,actor,event,note,created) VALUES(?,?,'false_positive_retracted',?,?)",
+                    (c['id'],reviewer_s,note,now))
+                invalidated_case=c['id']
+            self.db.execute("UPDATE guard_incidents SET state='false_positive',reviewer=?,resolved=? WHERE id=?",(reviewer_s,now,cid))
+            if self.audit.ready():self.audit._record('incidents','guard_false_positive',r['subject'],cid,reviewer,now)
+        return invalidated_case
     def exemptions(self):
         return {(r['kind'],r['target']) for r in self.db.execute('SELECT * FROM guard_exemptions')}
     def exempt(self,kind,target,enabled,actor):
@@ -133,15 +249,16 @@ class Guard:
     def excluded(self,roles,channel=None):
         ex=self.exemptions()
         return any(('role',str(r)) in ex for r in roles) or (channel is not None and ('channel',str(channel)) in ex)
-    def signal(self,key,subject,channel,message,count,rule):
+    def signal(self,key,subject,channel,message,count,rule,meta=None):
         if not self.audit.ready():return None
         now=int(self.clock())
+        meta_json=json.dumps(meta,ensure_ascii=False,separators=(',',':'))[:500] if meta else None
         with self.db:
             if self.db.execute("SELECT COUNT(*) FROM guard_incidents WHERE state='open'").fetchone()[0]>=OPEN_LIMIT:
                 self.db.execute("INSERT INTO audit_metrics VALUES('guard_dropped',1) ON CONFLICT(key) DO UPDATE SET value=value+1")
                 return None
-            cid=self.db.execute('INSERT INTO guard_incidents(rule,subject,channel,message,observed,threshold,window,created,rule_revision) VALUES(?,?,?,?,?,?,?,?,?)',
-                (key,str(subject) if subject is not None else None,str(channel) if channel is not None else None,str(message) if message is not None else None,count,rule['threshold'],rule['window'],now,rule['revision'])).lastrowid
+            cid=self.db.execute('INSERT INTO guard_incidents(rule,subject,channel,message,observed,threshold,window,created,rule_revision,meta) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                (key,str(subject) if subject is not None else None,str(channel) if channel is not None else None,str(message) if message is not None else None,count,rule['threshold'],rule['window'],now,rule['revision'],meta_json)).lastrowid
             self.audit._record('reports','guard_'+key,subject,cid,created=now)
             return cid
     def message(self,uid,channel,message,roles,mentions):
@@ -163,17 +280,24 @@ class Guard:
                 cid=self.signal(key,uid,channel,message,count,r)
                 if cid is not None:result.append(cid)
         return result
-    def join(self,uid,roles):
+    def join(self,uid,roles,*,account_age_days=None,invite_attr=None):
         if not self.audit.ready() or self.excluded(roles):return None
         r=self.rules()['raid']
         if not r['enabled']:return None
         now=self.monotonic()
         while self.joins and now-self.joins[0][0]>r['window']:self.joins.popleft()
         if any(x[1]==uid for x in self.joins):return None
-        self.joins.append((now,uid))
+        is_new=account_age_days is not None and account_age_days<7
+        self.joins.append((now,uid,is_new,invite_attr))
         if len(self.joins)>=r['threshold'] and (self.raid_last is None or now-self.raid_last>=max(60,r['window'])):
             self.raid_last=now
-            return self.signal('raid',None,None,None,len(self.joins),r)
+            new_accounts=sum(1 for x in self.joins if x[2])
+            inviters={x[3]['inviter'] for x in self.joins if isinstance(x[3],dict) and x[3].get('status')=='attributed' and x[3].get('inviter')}
+            meta={}
+            if new_accounts:meta['new_accounts']=new_accounts
+            if len(inviters)==1:meta['attributed_inviter']=str(next(iter(inviters)))
+            elif len(inviters)>1:meta['attributed_inviter']='multiple'
+            return self.signal('raid',None,None,None,len(self.joins),r,meta=meta or None)
     def get(self,cid):
         r=self.db.execute('SELECT * FROM guard_incidents WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Incident není dostupný.')
@@ -205,12 +329,12 @@ class Guard:
         # its absence means no measures exist.
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='guard_containment'").fetchone():
             raise ValueError('Evidence opatření není dostupná.')
-        return """id=? AND state='dismissed' AND case_id IS NULL
+        return """id=? AND state IN ('dismissed','false_positive') AND case_id IS NULL
           AND minimized IS NULL AND resolved IS NOT NULL AND resolved>=created AND resolved<=?
           AND NOT EXISTS (SELECT 1 FROM guard_containment c WHERE c.incident=guard_incidents.id)
           AND NOT EXISTS (SELECT 1 FROM audit_outbox a WHERE a.object_id=CAST(guard_incidents.id AS TEXT)
-            AND ((a.stream='reports' AND a.event IN ('guard_flood','guard_mentions','guard_raid','guard_links'))
-              OR (a.stream='incidents' AND a.event='guard_dismissed')) AND a.retention_hold=1)"""
+            AND ((a.stream='reports' AND a.event IN ('guard_flood','guard_spam','guard_mentions','guard_raid','guard_links','guard_invites'))
+              OR (a.stream='incidents' AND a.event IN ('guard_dismissed','guard_false_positive'))) AND a.retention_hold=1)"""
     def can_minimize(self,cid):
         return bool(self.db.execute('SELECT 1 FROM guard_incidents WHERE '+self._minimization_where(),
             (cid,int(self.clock())-MINIMIZE_AGE)).fetchone())
@@ -220,7 +344,7 @@ class Guard:
         if not self.audit.ready():raise ValueError('Audit musí být aktivní.')
         now=int(self.clock())
         with self.db:
-            changed=self.db.execute('UPDATE guard_incidents SET subject=NULL,channel=NULL,message=NULL,reviewer=NULL,minimized=? WHERE '+self._minimization_where(),
+            changed=self.db.execute('UPDATE guard_incidents SET subject=NULL,channel=NULL,message=NULL,reviewer=NULL,meta=NULL,minimized=? WHERE '+self._minimization_where(),
                 (now,cid,now-MINIMIZE_AGE)).rowcount
             if changed!=1:raise ValueError('Incident nesplňuje podmínky minimalizace.')
             if not self.audit._record('incidents','guard_minimized',object_id=cid,actor=actor,created=now):

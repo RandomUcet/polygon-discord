@@ -100,6 +100,16 @@ class AuditStream:
         row=self.db.execute("SELECT value FROM audit_metrics WHERE key='dropped'").fetchone()
         result['dropped']=row[0] if row else 0
         return result
+    def uncertain_rows(self,limit=20):
+        return [dict(r) for r in self.db.execute("SELECT id,stream,event,object_id,created,finished FROM audit_outbox WHERE state='uncertain' ORDER BY id ASC LIMIT ?",(limit,))]
+    def resolve_uncertain(self,row_id,actor,outcome):
+        """Explicit owner reconciliation of an uncertain webhook delivery; never resends automatically."""
+        if outcome not in ('sent','expired'):raise ValueError('Neplatný stav ověření.')
+        with self.db:
+            cur=self.db.execute("UPDATE audit_outbox SET state=?,finished=? WHERE id=? AND state='uncertain'",(outcome,self.now(),row_id))
+            if cur.rowcount!=1:raise ValueError('Neověřený auditní záznam nebyl nalezen.')
+            if self.ready():self._record('updates','audit_uncertain_resolved',object_id=row_id,actor=actor)
+        return outcome
 
 class FloodGuard:
     """Bounded in-memory rate signal, never a punishment; no message text."""

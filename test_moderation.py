@@ -117,6 +117,12 @@ class ModerationTests(unittest.TestCase):
         self.m.finish(cid,True)
         for ticket in range(300,320):self.m.ticket_link(cid,ticket,4,20)
         with self.assertRaises(ValueError):self.m.ticket_link(cid,320,4,20)
+    def test_member_history_lookup_excludes_self(self):
+        c1=self.m.create(2,1,'warning',0,'První')['id']
+        c2=self.m.create(2,4,'timeout',10,'Druhý')['id']
+        self.assertEqual([r['id'] for r in self.m.member_history(2,4)],[c2,c1])
+        self.assertEqual([r['id'] for r in self.m.member_history(2,4,before=c2)],[c1])
+        with self.assertRaises(ValueError):self.m.member_history(2,2)
 
     def test_scoped_queue_and_cursor_match_workload(self):
         own=self.m.create(4,1,'warning',0,'Test')['id']

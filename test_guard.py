@@ -203,7 +203,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual([r['id'] for r in self.g.list(state='all',before=third)],[second,first])
         self.assertEqual([r['id'] for r in self.g.list(state='dismissed')],[first])
         self.assertEqual(self.g.list(state='all',rule='flood'),[])
-        self.assertEqual(self.g.summary()['counts'],{'open':1,'dismissed':1,'confirmed':1,'linked':0})
+        self.assertEqual(self.g.summary()['counts'],{'open':1,'dismissed':1,'confirmed':1,'linked':0,'false_positive':0})
     def test_open_queue_full_page_range_and_invalid_filters(self):
         r=self.g.rules()['mentions']
         with self.g.db:
@@ -227,3 +227,43 @@ class GuardTests(unittest.TestCase):
         self.m.appeal(case,A,'Nesouhlas');self.m.decide(case,C,True,'Oprava')
         with self.assertRaises(ValueError):self.g.resolve(cid,B,'linked',case)
         self.assertEqual(self.g.get(cid)['state'],'open')
+    def test_duplicate_spam_hashes_without_persisting_content(self):
+        self.g.configure('spam',True,3,30,B)
+        self.assertIsNone(self.g.spam_message(A,CH,M,[],'SECRET duplicate payload'))
+        self.assertIsNone(self.g.spam_message(A,CH,M+1,[],'secret   DUPLICATE payload'))
+        cid=self.g.spam_message(A,CH,M+2,[],'secret duplicate payload')
+        self.assertIsNotNone(cid)
+        row=self.g.get(cid)
+        self.assertEqual((row['rule'],row['observed']),('spam',3))
+        self.assertNotIn('SECRET',str(row))
+    def test_false_positive_retracts_auto_warning_atomically(self):
+        self.g.reaction('mentions','warning',B);cid=self.hit()
+        case=self.g.automatic_warning(cid,C,[],CH)
+        self.assertIsNotNone(case)
+        with self.assertRaises(ValueError):self.g.retract_false_positive(cid,A,'Sám sobě')
+        inv=self.g.retract_false_positive(cid,B,'Běžná diskuse v kontextu')
+        self.assertEqual(inv,case)
+        self.assertEqual(self.g.get(cid)['state'],'false_positive')
+        self.assertEqual(self.m.remedy(case)['outcome'],'warning_invalidated')
+        self.assertEqual(self.m.history(case)[0]['event'],'false_positive_retracted')
+    def test_invite_tracker_exact_attribution_and_ambiguity(self):
+        from types import SimpleNamespace
+        from guard import InviteTracker
+        tr=InviteTracker()
+        inv1=SimpleNamespace(code='abc',uses=2,inviter=SimpleNamespace(id=B),channel=SimpleNamespace(id=CH))
+        inv2=SimpleNamespace(code='def',uses=5,inviter=SimpleNamespace(id=C),channel=SimpleNamespace(id=CH))
+        tr.seed([inv1,inv2])
+        inv1_after=SimpleNamespace(code='abc',uses=3,inviter=SimpleNamespace(id=B),channel=SimpleNamespace(id=CH))
+        self.assertEqual(tr.attribute([inv1_after,inv2]),{'status':'attributed','inviter':B,'channel':CH})
+        both1=SimpleNamespace(code='abc',uses=4,inviter=SimpleNamespace(id=B),channel=SimpleNamespace(id=CH))
+        both2=SimpleNamespace(code='def',uses=6,inviter=SimpleNamespace(id=C),channel=SimpleNamespace(id=CH))
+        self.assertEqual(tr.attribute([both1,both2]),{'status':'ambiguous'})
+    def test_raid_metadata_records_new_accounts_and_inviter(self):
+        import json
+        self.configure('raid',3,60)
+        attr={'status':'attributed','inviter':B,'channel':CH}
+        self.g.join(A,[],account_age_days=2,invite_attr=attr)
+        self.g.join(B,[],account_age_days=1,invite_attr=attr)
+        cid=self.g.join(C,[],account_age_days=30,invite_attr=attr)
+        meta=json.loads(self.g.get(cid)['meta'])
+        self.assertEqual(meta,{'new_accounts':2,'attributed_inviter':str(B)})

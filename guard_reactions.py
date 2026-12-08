@@ -12,7 +12,7 @@ class Reactions:
         if self.lock.locked() or not self.bot.is_ready() or g.id!=self.guild.id or g.unavailable or not self.audit.active():return None
         async with self.lock:
             r=self.store.get(cid)
-            if r['rule'] not in ('flood','mentions') or r['state']!='open' or not r['subject'] or not r['channel']:return None
+            if r['rule'] not in ('flood','mentions','spam') or r['state']!='open' or not r['subject'] or not r['channel']:return None
             rule=self.store.rules()[r['rule']]
             if not rule['enabled'] or rule['reaction']!='warning':return None
             uid=int(r['subject'])

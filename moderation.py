@@ -201,5 +201,13 @@ class Moderation:
         if case_id is not None:where.append('s.id=?');params.append(case_id)
         if where:sql+=' WHERE '+' AND '.join(where)
         return [dict(r) for r in self.db.execute(sql+' ORDER BY s.id DESC LIMIT 10 OFFSET ?',params+[(page-1)*10])]
+    def member_history(self,target,viewer,page=1,before=None):
+        """Moderator lookup of another member's moderation cases; never exposes viewer's own target cases."""
+        if type(page) is not int or not 1<=page<=100:raise ValueError('Neplatná strana.')
+        if before is not None and (type(before) is not int or before<=0):raise ValueError('Neplatné číslo případu.')
+        if str(target)==str(viewer):raise ValueError('Pro vlastní případy použij /moderace moje.')
+        clauses=['target=?'];params=[str(target)]
+        if before is not None:clauses.append('id<?');params.append(before)
+        return [dict(r) for r in self.db.execute('SELECT * FROM sanctions WHERE '+' AND '.join(clauses)+' ORDER BY id DESC LIMIT 10 OFFSET ?',params+[(page-1)*10])]
     def history(self,cid):
         return [dict(r) for r in self.db.execute('SELECT * FROM moderation_events WHERE case_id=? ORDER BY id DESC LIMIT 20',(cid,))]

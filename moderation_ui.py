@@ -6,6 +6,23 @@ from moderation import ACTIONS,STATUS,APPEALS,REMEDIES,Actor,validate,text
 from design import command_links,validate_embed
 
 LOG=logging.getLogger('polygon.moderation')
+EVENT_NAMES={
+    'warning_recorded':'Varování evidováno',
+    'timeout_requested':'Timeout připraven',
+    'timeout_confirmed':'Timeout potvrzen',
+    'timeout_uncertain':'Timeout neověřen',
+    'restart_uncertain':'Přerušeno restartem',
+    'manual_verified':'Ručně potvrzeno',
+    'manual_not_applied':'Ručně označeno jako neprovedené',
+    'appeal_submitted':'Podáno odvolání',
+    'appeal_accepted':'Odvolání uznáno',
+    'appeal_upheld':'Rozhodnutí potvrzeno',
+    'safety_ticket_linked':'Propojeno s bezpečnostním ticketem',
+    'safety_ticket_unlinked':'Odpojeno od bezpečnostního ticketu',
+    'remedy_warning_invalidated':'Náprava: varování zneplatněno',
+    'remedy_timeout_inactive':'Náprava: timeout neaktivní',
+    'false_positive_retracted':'Zrušeno jako falešně pozitivní',
+}
 def register(bot,guild,roles,store,embed,respond,check_guild):
     group=app_commands.Group(name='moderace',description='Moderátorské případy, evidence a odvolání')
     none=discord.AllowedMentions.none();lock=asyncio.Lock()
@@ -171,13 +188,8 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
                         card=detail_card(matches[0],queue is not None,i.user.id)
                     except (ValueError,sqlite3.Error,IndexError):return await respond(i,'Případ nelze ověřit.')
                     self.used=True;self.stop()
-                    back=discord.ui.View(timeout=300)
-                    button=discord.ui.Button(label='Zpět do přehledu',style=discord.ButtonStyle.secondary)
-                    async def return_queue(j):
-                        if j.user.id!=uid or not member(j):return await respond(j,'Tento přehled není dostupný.')
-                        back.stop();await show_queue(j,queue,page,before)
-                    button.callback=return_queue;back.add_item(button)
-                    await send_private(i,embed=card,view=back)
+                    v=detail_view(matches[0],queue is not None,i.user.id,back_args=(queue,page,before))
+                    await send_private(i,embed=card,view=v)
                 pick.callback=selected;self.add_item(pick)
             refresh=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.secondary,row=1)
             async def reload(i):
@@ -197,6 +209,20 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
     @app_commands.choices(typ=[app_commands.Choice(name=v,value=k) for k,v in QUEUES.items()])
     async def queue(i:discord.Interaction,typ:app_commands.Choice[str],strana:app_commands.Range[int,1,100]=1,pred:int|None=None):
         await show_queue(i,typ.value,strana,pred)
+    @group.command(name='historie',description='Neveřejná historie moderátorských případů vybraného člena')
+    async def member_history_cmd(i:discord.Interaction,clen:discord.Member,strana:app_commands.Range[int,1,100]=1,pred:int|None=None):
+        if not await verified(i):return await respond(i,'Přehled není dostupný.')
+        try:rows=store.member_history(clen.id,i.user.id,strana,pred)
+        except (ValueError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Evidenci nelze ověřit.')
+        e=embed('Moderátorské centrum | Historie člena',f'Člen <@{clen.id}> (`{clen.id}`) · strana {strana}.',0xE18484,'OPERATIONS / MODERATION')
+        for r in rows:
+            remedy=store.remedy(r['id'])
+            a=store.get_appeal(r['id'])
+            state=REMEDIES[remedy['outcome']] if remedy else APPEALS[a['status']] if a else STATUS[r['status']]
+            if a and a['status']=='accepted' and not remedy:state='Uznané odvolání · čeká na nápravu'
+            e.add_field(name=f"#{r['id']} · {ACTIONS[r['kind']]}",value=f"{state} · <t:{r['created']}:R>",inline=False)
+        if not rows:e.add_field(name='Historie',value='Žádné evidované případy.')
+        await send_private(i,embed=validate_embed(e))
     def detail_card(r,staff_view,uid):
         own=r['target']==str(uid)
         e=case_card(r,staff_view and not own)
@@ -204,16 +230,94 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             n=store.linked_ticket_count(r['id'])
             if n:e.add_field(name='Propojená bezpečnostní hlášení',value=f'{n} · identita oznamovatelů a ID ticketů nejsou v tomto detailu zveřejněny.',inline=False)
             history=store.history(r['id'])
-            e.add_field(name='Audit (poslední události)',value='\n'.join(f"<t:{x['created']}:R> · {x['event']} · {x['actor']}" for x in history[:10])[:1024] or 'Bez záznamů',inline=False)
+            e.add_field(name='Audit (poslední události)',value='\n'.join(f"<t:{x['created']}:R> · {EVENT_NAMES.get(x['event'],x['event'])} · {x['actor']}" for x in history[:10])[:1024] or 'Bez záznamů',inline=False)
             a=store.get_appeal(r['id'])
-            if a and a['status']=='pending' and str(uid)!=r['actor']:action='**/moderace posoudit**'
-            elif a and a['status']=='accepted' and not store.remedy(r['id']) and str(uid)!=r['actor']:action='**/moderace naprava**'
+            if a and a['status']=='pending' and str(uid)!=r['actor']:action='Použij tlačítka níže nebo **/moderace posoudit**.'
+            elif a and a['status']=='accepted' and not store.remedy(r['id']) and str(uid)!=r['actor']:action='Použij tlačítko níže nebo **/moderace naprava**.'
             elif r['status']=='uncertain':action='**/moderace overit** — pouze správce po kontrole auditu.'
             elif r['status']=='executing':action='Probíhá zásah. Neopakuj jej.'
             else:action='Evidence je dostupná k nahlédnutí.'
             e.add_field(name='Další postup',value=command_links(action,getattr(bot,'command_ids',{})),inline=False)
-        else:e.add_field(name='Nesouhlasíš?',value='Použij /moderace odvolani. Vysvětli, co má tým znovu posoudit. Při omezení přístupu můžeš kontaktovat vedení nebo využít ticket po skončení timeoutu.',inline=False)
+        else:e.add_field(name='Nesouhlasíš?',value='Použij tlačítko Podat odvolání nebo /moderace odvolani. Vysvětli, co má tým znovu posoudit. Při omezení přístupu můžeš kontaktovat vedení nebo využít ticket po skončení timeoutu.',inline=False)
         return validate_embed(e)
+    def detail_view(r,staff_view,uid,back_args=None):
+        v=discord.ui.View(timeout=300)
+        if back_args is not None:
+            q,p,b=back_args
+            button=discord.ui.Button(label='Zpět do přehledu',style=discord.ButtonStyle.secondary,row=1)
+            async def return_queue(j):
+                if j.user.id!=uid or not member(j):return await respond(j,'Tento přehled není dostupný.')
+                v.stop();await show_queue(j,q,p,b)
+            button.callback=return_queue;v.add_item(button)
+        own=r['target']==str(uid)
+        a=store.get_appeal(r['id'])
+        if own and r['status']=='applied' and not a:
+            btn=discord.ui.Button(label='Podat odvolání',style=discord.ButtonStyle.primary,row=0)
+            async def open_appeal(j):
+                if j.user.id!=uid or not member(j):return await respond(j,'Tento přehled není dostupný.')
+                modal=discord.ui.Modal(title=f"Odvolání k případu #{r['id']}")
+                reason_in=discord.ui.TextInput(label='Odůvodnění odvolání',style=discord.TextStyle.paragraph,min_length=5,max_length=1000,placeholder='Vysvětli, co má nezávislý moderátor znovu posoudit.')
+                modal.add_item(reason_in)
+                async def submitted(k):
+                    try:reason=text(reason_in.value,1000)
+                    except ValueError as exc:return await respond(k,str(exc))
+                    async def op(m_i):
+                        store.appeal(r['id'],m_i.user.id,reason)
+                        return 'Odvolání uloženo. Posoudí je jiný moderátor. Stav zjistíš přes /moderace detail.'
+                    pe=embed(f"Odvolání k případu #{r['id']}",safe(reason),0x92B6DA,'COMMUNITY / APPEAL')
+                    await k.response.send_message(embed=pe,view=Confirm(uid,op),ephemeral=True,allowed_mentions=none)
+                modal.on_submit=submitted
+                await j.response.send_modal(modal)
+            btn.callback=open_appeal;v.add_item(btn)
+        elif staff_view and not own and a and a['status']=='pending' and str(uid)!=r['actor']:
+            for lbl,accept,style in (('Uznat odvolání',True,discord.ButtonStyle.success),('Potvrdit opatření',False,discord.ButtonStyle.danger)):
+                btn=discord.ui.Button(label=lbl,style=style,row=0)
+                async def review_modal(j,acc=accept,title=lbl):
+                    if j.user.id!=uid or not permitted(j):return await respond(j,'Tento přehled není dostupný.')
+                    modal=discord.ui.Modal(title=f"{title} (#{r['id']})")
+                    note_in=discord.ui.TextInput(label='Odůvodnění rozhodnutí pro člena',style=discord.TextStyle.paragraph,min_length=5,max_length=1000)
+                    modal.add_item(note_in)
+                    async def submitted(k):
+                        try:note=text(note_in.value,1000)
+                        except ValueError as exc:return await respond(k,str(exc))
+                        async def op(m_i):
+                            await fresh_staff(m_i);store.decide(r['id'],m_i.user.id,acc,note)
+                            return 'Rozhodnutí uloženo. Dokonči nápravu přes /moderace naprava.' if acc else 'Rozhodnutí uloženo; člen jej uvidí v detailu případu.'
+                        pe=case_card(r,True);pe.add_field(name='Připravované rozhodnutí',value=title+'\n'+safe(note),inline=False)
+                        await send_private(k,'Potvrzením uložíš odůvodnění viditelné členovi.',embed=pe,view=Confirm(uid,op))
+                    modal.on_submit=submitted
+                    await j.response.send_modal(modal)
+                btn.callback=review_modal;v.add_item(btn)
+        elif staff_view and not own and a and a['status']=='accepted' and not store.remedy(r['id']) and str(uid)!=r['actor']:
+            btn=discord.ui.Button(label='Dokončit nápravu',style=discord.ButtonStyle.primary,row=0)
+            async def remedy_modal(j):
+                if j.user.id!=uid or not permitted(j):return await respond(j,'Tento přehled není dostupný.')
+                modal=discord.ui.Modal(title=f"Náprava případu #{r['id']}")
+                note_in=discord.ui.TextInput(label='Odůvodnění nápravy pro člena',style=discord.TextStyle.paragraph,min_length=5,max_length=500)
+                modal.add_item(note_in)
+                async def submitted(k):
+                    try:note=text(note_in.value,500)
+                    except ValueError as exc:return await respond(k,str(exc))
+                    async def op(m_i):
+                        await fresh_staff(m_i)
+                        row=store.remedy_candidate(r['id'],m_i.user.id)
+                        if row['kind']=='timeout':
+                            tuid=int(row['target'])
+                            checked=await asyncio.wait_for(m_i.guild.fetch_member(tuid),timeout=10)
+                            if checked.id!=tuid or checked.bot or checked.pending:raise ValueError('Identitu člena nelze ověřit.')
+                            until=checked.timed_out_until
+                            if checked.is_timed_out() or (until is not None and until>discord.utils.utcnow()):
+                                raise ValueError('Člen má stále aktivní timeout. Ověř audit a případnou nápravu proveď ručně; bot jej nezruší.')
+                            outcome='timeout_inactive'
+                        else:outcome='warning_invalidated'
+                        store.complete_remedy(r['id'],m_i.user.id,outcome,note)
+                        return 'Náprava uložena do evidence. Discord nebyl změněn; člen uvidí výsledek ve svém případu.'
+                    pe=case_card(r,True);pe.add_field(name='Odůvodnění nápravy pro člena',value=safe(note,500),inline=False)
+                    await send_private(k,'Potvrzením uzavřeš nápravu uznaného odvolání.',embed=pe,view=Confirm(uid,op))
+                modal.on_submit=submitted
+                await j.response.send_modal(modal)
+            btn.callback=remedy_modal;v.add_item(btn)
+        return v if v.children else None
     @group.command(name='detail',description='Detail vlastního případu nebo moderátorské evidence')
     async def detail(i:discord.Interaction,cislo:int):
         if not member(i):return await respond(i,'Případ není dostupný.')
@@ -222,7 +326,9 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         staff_view=await verified(i) if permitted(i) else False
         own=r['target']==str(i.user.id)
         if (own and r['status']!='applied') or (not own and not staff_view):return await respond(i,'Případ není dostupný.')
-        await send_private(i,embed=detail_card(r,staff_view,i.user.id))
+        v=detail_view(r,staff_view,i.user.id)
+        if v is not None:await send_private(i,embed=detail_card(r,staff_view,i.user.id),view=v)
+        else:await send_private(i,embed=detail_card(r,staff_view,i.user.id))
     @group.command(name='odvolani',description='Podat odvolání proti vlastnímu evidovanému opatření')
     async def appeal(i:discord.Interaction,cislo:int,duvod:str):
         if not member(i):return await respond(i,'Případ není dostupný.')

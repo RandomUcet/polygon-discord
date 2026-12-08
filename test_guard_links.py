@@ -79,3 +79,16 @@ class LinkGuardTests(unittest.TestCase):
         other=Guard(self.a,monotonic=lambda:self.now)
         self.assertIsNone(other.link_message(A,CH,M,[],'https://bad.example/c'))
         self.assertIsNotNone(other.link_message(A,CH,M+1,[],'https://bad.example/c'))
+    def test_classify_links_invites_and_suspicious_indicators(self):
+        from guard_links import classify_links
+        res=classify_links('Join discord.gg/test123 or http://192.0.2.1/phish and https://bit.ly/abc and https://xn--bcher-kva.example/',['bad.example'],check_invites=True,check_suspicious=True)
+        self.assertEqual(res['invites'],1)
+        self.assertEqual(res['suspicious'],{'ip_literal','shortener','punycode_idn'})
+    def test_invite_rule_off_by_default_and_deduplicated(self):
+        self.assertIsNone(self.g.invite_message(A,CH,M,[],'discord.gg/secretcode'))
+        self.g.configure('invites',True,1,1,B)
+        cid=self.g.invite_message(A,CH,M,[],'discord.gg/secretcode')
+        self.assertIsNotNone(cid)
+        self.assertNotIn('secretcode',str(self.g.get(cid)))
+        self.now=61
+        self.assertIsNone(self.g.invite_message(A,CH,M,[],'discord.gg/secretcode'))

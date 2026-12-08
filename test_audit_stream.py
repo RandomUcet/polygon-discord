@@ -65,3 +65,12 @@ class AuditStreamTests(unittest.TestCase):
         g=FloodGuard(capacity=2)
         for i in range(10):g.observe(i)
         self.assertEqual(len(g.members),2)
+    def test_uncertain_audit_rows_and_reconcile(self):
+        self.s.start()
+        self.s.record('messages','message_delete',A,B)
+        r=self.s.due(1)[0];self.s.claim(r);self.s.finish(r,'uncertain')
+        self.assertEqual([x['id'] for x in self.s.uncertain_rows()],[r['id']])
+        with self.assertRaises(ValueError):self.s.resolve_uncertain(r['id'],A,'pending')
+        self.assertEqual(self.s.resolve_uncertain(r['id'],A,'sent'),'sent')
+        self.assertEqual(self.s.uncertain_rows(),[])
+        with self.assertRaises(ValueError):self.s.resolve_uncertain(r['id'],A,'expired')

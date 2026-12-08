@@ -101,6 +101,7 @@ class Polygon(discord.Client):
                         LOG.info('Panel %s: %s',name,self.panel_results[name])
                     self.panel_checked_at=discord.utils.utcnow()
                     if not panels_complete(self.panel_results):LOG.warning('Některé panely nejsou ověřeny nebo byly zachovány na žádost správce. Zkontroluj /stav.')
+                    await GUARD.refresh_invites(g)
                     self.installed=True
             if not stats.is_running():stats.start()
             if not audit_worker.is_running():audit_worker.start()
@@ -122,19 +123,25 @@ class Polygon(discord.Client):
     async def on_disconnect(self):
         VOICE_ROOMS.reset_observations()
         GUARD_STORE.reset()
+        GUARD.invites.reset()
     async def on_voice_state_update(self,member,before,after):
         AUDIT.voice_change(member,before,after)
         await VOICE.joined(member,before,after)
     async def on_message(self,message):
-        AUDIT.message(message)
+        if not GUARD_STORE.rules().get('flood',{}).get('enabled'):
+            AUDIT.message(message)
         ids=GUARD.message(message) or []
         for cid in ids:await GUARD_REACTIONS.apply(message.guild,cid)
     async def on_message_edit(self,before,after):GUARD.edited(before,after)
     async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
     async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
     async def on_raw_bulk_message_delete(self,payload):AUDIT.bulk_message(payload)
-    async def on_invite_create(self,invite):AUDIT_SOURCES.invite(invite,'invite_created')
-    async def on_invite_delete(self,invite):AUDIT_SOURCES.invite(invite,'invite_deleted')
+    async def on_invite_create(self,invite):
+        AUDIT_SOURCES.invite(invite,'invite_created')
+        GUARD.invites.created(invite)
+    async def on_invite_delete(self,invite):
+        AUDIT_SOURCES.invite(invite,'invite_deleted')
+        GUARD.invites.deleted(invite)
     async def on_guild_role_update(self,before,after):AUDIT_SOURCES.role(before,after)
     async def on_guild_channel_update(self,before,after):AUDIT_SOURCES.channel(before,after)
     async def on_member_remove(self,member):
@@ -143,7 +150,7 @@ class Polygon(discord.Client):
         if AUDIT_MEMBERS:AUDIT.roles_changed(before,after)
     async def on_member_join(self, member):
         if AUDIT_MEMBERS:AUDIT.member_event(member,'member_join')
-        GUARD.join(member)
+        await GUARD.join_with_attribution(member)
         if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed:return
         try:
             ch=member.guild.get_channel(CHANNELS['general'])

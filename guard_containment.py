@@ -5,6 +5,16 @@ from discord import app_commands
 from core import snowflake
 LOG=logging.getLogger('polygon.guard.containment')
 ACTIVE=('applying','active','restoring','uncertain_apply','uncertain_restore')
+CONTAINMENT_STATES={
+    'applying':'Probíhá omezení',
+    'active':'Aktivní omezení',
+    'restoring':'Probíhá obnova',
+    'restored':'Obnoveno',
+    'uncertain_apply':'Neověřené omezení — nutná kontrola',
+    'uncertain_restore':'Neověřená obnova — nutná kontrola',
+    'not_applied':'Neprovedeno',
+    'external_change':'Ukončeno (externí změna)',
+}
 class Containment:
     def __init__(self,guard):
         self.guard=guard;self.db=guard.db
@@ -119,7 +129,7 @@ class ContainmentService:
             try:await self.owner(i.guild,i.user.id);return True
             except (ValueError,discord.HTTPException,asyncio.TimeoutError):
                 await respond(i,'Oprávnění nelze ověřit.');return False
-        @group.command(name='zpomalenit',description='Vlastník: omezit tempo veřejného kanálu při potvrzeném raidu')
+        @group.command(name='zpomalit',description='Vlastník: omezit tempo veřejného kanálu při potvrzeném raidu')
         async def start(i:discord.Interaction,incident:int,kanal:discord.TextChannel,sekundy:app_commands.Range[int,5,120],potvrdit:bool=False):
             if not await auth(i):return
             async with self.lock:
@@ -132,7 +142,7 @@ class ContainmentService:
                     cid=self.store.begin(incident,c.id,i.user.id,c.slowmode_delay,sekundy)
                     result=await self.mutate(i.guild,cid,i.user.id)
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Změnu nelze ověřit.')
-            await respond(i,f'Opatření #{cid}: {result}. Použij /guard omezeni a po odeznění incidentu /guard obnovit.')
+            await respond(i,f"Opatření #{cid}: {CONTAINMENT_STATES.get(result,result)}. Použij /guard omezeni a po odeznění incidentu /guard obnovit.")
         @group.command(name='obnovit',description='Vlastník: obnovit původní tempo bez přepsání cizí změny')
         async def restore(i:discord.Interaction,cislo:int,potvrdit:bool=False):
             if not await auth(i):return
@@ -140,7 +150,7 @@ class ContainmentService:
             async with self.lock:
                 try:result=await self.mutate(i.guild,cislo,i.user.id,True)
                 except ValueError as exc:return await respond(i,str(exc))
-            await respond(i,f'Opatření #{cislo}: {result}. Neověřený stav vyžaduje /guard omezeni-overit.')
+            await respond(i,f"Opatření #{cislo}: {CONTAINMENT_STATES.get(result,result)}. Neověřený stav vyžaduje /guard omezeni-overit.")
         @group.command(name='omezeni-overit',description='Vlastník: ověřit nejasnou změnu tempa bez změny Discordu')
         async def reconcile(i:discord.Interaction,cislo:int,potvrdit:bool=False,ponechat:bool=False):
             if not await auth(i):return
@@ -155,12 +165,12 @@ class ContainmentService:
                         result=self.store.reconcile(cislo,c.slowmode_delay,i.user.id)
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Stav nelze ověřit. Discord nebyl změněn.')
             if result=='external_change':return await respond(i,f'Opatření #{cislo}: správa ukončena, současné nastavení ponecháno. Discord nebyl změněn.')
-            await respond(i,f'Opatření #{cislo}: {result}. Discord nebyl změněn.')
+            await respond(i,f"Opatření #{cislo}: {CONTAINMENT_STATES.get(result,result)}. Discord nebyl změněn.")
         @group.command(name='omezeni',description='Vlastník: přehled aktivních nebo neověřených omezení')
         async def listing(i:discord.Interaction):
             if not await auth(i):return
             e=embed('Guard | Omezující opatření','Ruční obnovení po odeznění incidentu. Žádné automatické zásahy do oprávnění.',0xE18484,'OPERATIONS / GUARD')
-            for r in self.store.pending():e.add_field(name=f"#{r['id']} · {r['state']}",value=f"<#{r['channel']}> · {r['before_delay']} → {r['after_delay']} s · incident #{r['incident']}",inline=False)
+            for r in self.store.pending():e.add_field(name=f"#{r['id']} · {CONTAINMENT_STATES.get(r['state'],r['state'])}",value=f"<#{r['channel']}> · {r['before_delay']} → {r['after_delay']} s · incident #{r['incident']}",inline=False)
             if not e.fields:e.add_field(name='Opatření',value='Žádná aktivní.')
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
         return group

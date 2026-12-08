@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
         group=bot.bot.tree.get_command('znalosti',guild=bot.GUILD_OBJ)
         assert {c.name for c in group.commands}=={'pridat','upravit','hledat','detail','moje','fronta','posoudit','odstranit'}
         mod=bot.bot.tree.get_command('moderace',guild=bot.GUILD_OBJ)
-        assert {c.name for c in mod.commands}=={'zasah','moje','fronta','detail','odvolani','posoudit','naprava','overit'}
+        assert {c.name for c in mod.commands}=={'zasah','moje','fronta','detail','historie','odvolani','posoudit','naprava','overit'}
         assert {p.name for p in mod.get_command('fronta').parameters}=={'typ','strana','pred'}
         assert {p.name for p in mod.get_command('moje').parameters}=={'strana','pred'}
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)
@@ -45,13 +45,13 @@ with tempfile.TemporaryDirectory() as tmp:
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
         assert {c.name for c in challenges.commands}=={'pripravit','schvalit','prehled','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','retence','retence-ochrana'}
+        assert {c.name for c in system.commands}=={'kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
         assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz','moderace','digest'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
-        assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','minimalizovat','uzavrit','zpomalenit','obnovit','omezeni-overit','omezeni'}
+        assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','pozvanky','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','falesny-poplach','minimalizovat','uzavrit','zpomalit','obnovit','omezeni-overit','omezeni'}
         guard=bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ)
         assert {p.name for p in guard.get_command('minimalizovat').parameters}=={'cislo','potvrdit'}
         assert {p.name for p in guard.get_command('fronta').parameters}=={'strana','stav','pravidlo','pred'}

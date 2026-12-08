@@ -1,15 +1,16 @@
 """Owner policy configuration and moderator incident review."""
-import asyncio,sqlite3
+import asyncio,json,sqlite3
 import discord
 from discord import app_commands
-from guard import RULES,INCIDENT_STATES
-from design import command_links,validate_embed
+from guard import RULES,INCIDENT_STATES,REACTION_LABELS,InviteTracker
+from design import RED,GOLD,command_links,validate_embed
 
 class GuardService:
     def __init__(self,bot,guild,audit,store,roles,member_events,content_events=False):
         self.bot,self.guild,self.audit,self.store,self.roles,self.member_events=bot,guild,audit,store,roles,member_events
         self.content_events=content_events
         self.staff={roles[k] for k in ('Administrator','Moderator') if k in roles}
+        self.invites=InviteTracker()
     def message(self,m):
         if not self.audit.active() or not self.bot.installed or not self.bot.is_ready() or m.author.bot or m.webhook_id or not self.audit.visible_public(m.channel):return
         if not isinstance(m.author,discord.Member):return
@@ -19,19 +20,58 @@ class GuardService:
         roles=[r.id for r in m.author.roles]
         ids=self.store.message(m.author.id,m.channel.id,m.id,roles,count)
         if self.content_events:
-            self.store.link_message(m.author.id,m.channel.id,m.id,roles,m.content)
+            content=getattr(m,'content','')
+            self.store.link_message(m.author.id,m.channel.id,m.id,roles,content)
+            if hasattr(self.store,'invite_message'):
+                self.store.invite_message(m.author.id,m.channel.id,m.id,roles,content)
+            if hasattr(self.store,'spam_message'):
+                sid=self.store.spam_message(m.author.id,m.channel.id,m.id,roles,content)
+                if sid is not None and isinstance(ids,list):ids.append(sid)
         return ids
     def edited(self,before,after):
         # Only cached, full public message edits. Never fetch uncached content.
         if not self.content_events or not self.audit.active() or not self.bot.installed or not self.bot.is_ready():return
         if not self.audit.visible_public(after.channel) or not self.audit.visible_public(before.channel):return
         if before.id!=after.id or before.channel.id!=after.channel.id or before.author.id!=after.author.id or not isinstance(after.author,discord.Member) or after.author.bot or after.webhook_id or before.webhook_id:return
-        if not self.store.rules()['links']['enabled']:return
         if before.content==after.content:return
-        return self.store.link_message(after.author.id,after.channel.id,after.id,[r.id for r in after.author.roles],after.content)
-    def join(self,m):
+        rules=self.store.rules()
+        roles=[r.id for r in after.author.roles]
+        out=None
+        if rules.get('links',{}).get('enabled'):
+            out=self.store.link_message(after.author.id,after.channel.id,after.id,roles,after.content)
+        if rules.get('invites',{}).get('enabled') and hasattr(self.store,'invite_message'):
+            inv_id=self.store.invite_message(after.author.id,after.channel.id,after.id,roles,after.content)
+            if out is None:out=inv_id
+        return out
+    def join(self,m,invite_attr=None):
         if self.member_events and self.audit.active() and self.bot.installed and self.bot.is_ready() and m.guild.id==self.guild.id and not m.bot:
-            self.store.join(m.id,[r.id for r in m.roles])
+            age=None
+            created=getattr(m,'created_at',None)
+            if created is not None:
+                try:age=max(0,(discord.utils.utcnow()-created).total_seconds()/86400)
+                except (TypeError,ValueError):age=None
+            kwargs={}
+            if age is not None:kwargs['account_age_days']=age
+            if invite_attr is not None:kwargs['invite_attr']=invite_attr
+            if kwargs:self.store.join(m.id,[r.id for r in m.roles],**kwargs)
+            else:self.store.join(m.id,[r.id for r in m.roles])
+    async def refresh_invites(self,g):
+        if not self.member_events or g is None or g.id!=self.guild.id or g.unavailable:return
+        try:
+            items=await asyncio.wait_for(g.invites(),timeout=10)
+            self.invites.seed(items)
+        except (discord.HTTPException,asyncio.TimeoutError,AttributeError):
+            self.invites.reset()
+    async def join_with_attribution(self,m):
+        if not (self.member_events and self.audit.active() and self.bot.installed and self.bot.is_ready() and m.guild.id==self.guild.id and not m.bot):return
+        attr=None
+        if self.invites.ready and getattr(m.guild,'me',None) and m.guild.me.guild_permissions.manage_guild:
+            try:
+                items=await asyncio.wait_for(m.guild.invites(),timeout=8)
+                attr=self.invites.attribute(items)
+            except (discord.HTTPException,asyncio.TimeoutError,AttributeError):
+                attr={'status':'unavailable'}
+        self.join(m,invite_attr=attr)
     def register(self,embed,respond,check_guild):
         group=app_commands.Group(name='guard',description='Polygon Guard: pravidla a bezpečnostní incidenty')
         none=discord.AllowedMentions.none()
@@ -41,7 +81,7 @@ class GuardService:
         async def verify(i,owner=False):
             if not allowed(i,owner):
                 await respond(i,'Oprávnění není dostupné.');return False
-            await i.response.defer(ephemeral=True,thinking=True)
+            if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
             try:
                 fresh=await asyncio.wait_for(self.bot.fetch_guild(i.guild.id),timeout=10)
                 m=await asyncio.wait_for(i.guild.fetch_member(i.user.id),timeout=10)
@@ -61,19 +101,22 @@ class GuardService:
         @group.command(name='pravidla',description='Přehled pravidel a jejich skutečné aktivace')
         async def rules(i:discord.Interaction):
             if not await verify(i):return
-            e=embed('Polygon | Guard','Pravidla generují signály. Vlastník může u zpráv výslovně povolit automatické evidované varování.',0xE18484,'OPERATIONS / GUARD')
+            e=embed('Polygon | Guard','Pravidla generují signály. Vlastník může u zpráv výslovně povolit automatické evidované varování.',RED,'OPERATIONS / GUARD')
             for k,r in self.store.rules().items():
-                available=self.audit.active() and (k!='raid' or self.member_events) and (k!='links' or self.content_events)
-                e.add_field(name=RULES[k][0],value=f"{'Povoleno' if r['enabled'] else 'Vypnuto'} · {'příjem událostí dostupný' if available else 'příjem neaktivní'}\nLimit {r['threshold']} / {r['window']} s · {r.get('reaction','signal')}",inline=False)
+                available=self.audit.active() and (k!='raid' or self.member_events) and (k not in ('links','invites','spam') or self.content_events)
+                react=REACTION_LABELS.get(r.get('reaction','signal'),r.get('reaction','signal'))
+                e.add_field(name=RULES[k][0],value=f"{'Povoleno' if r['enabled'] else 'Vypnuto'} · {'příjem událostí dostupný' if available else 'příjem neaktivní'}\nLimit {r['threshold']} / {r['window']} s · {react}",inline=False)
             e.add_field(name='Výjimky',value=str(len(self.store.exemptions())))
             totals=self.store.summary()
             e.add_field(name='Kapacita fronty',value=f"{totals['counts']['open']} / {totals['open_limit']} otevřených",inline=False)
             e.add_field(name='Signály nezapsané kvůli plné frontě',value=str(totals['dropped'])+' · kumulativní čítač',inline=False)
-            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+            await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
         @group.command(name='nastavit',description='Vlastník: nastavit pravidlo v režimu detekce')
-        @app_commands.choices(pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items() if k!='links'])
-        async def configure(i:discord.Interaction,pravidlo:app_commands.Choice[str],povolit:bool,limit:app_commands.Range[int,3,50],sekundy:app_commands.Range[int,1,300],potvrdit:bool=False):
+        @app_commands.choices(pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items() if k not in ('links','invites')])
+        async def configure(i:discord.Interaction,pravidlo:app_commands.Choice[str],povolit:bool,limit:app_commands.Range[int,2,50],sekundy:app_commands.Range[int,1,300],potvrdit:bool=False):
             if not await verify(i,True):return
+            if pravidlo.value=='spam' and povolit and not self.content_events:
+                return await respond(i,'Detekce opakovaných zpráv vyžaduje výslovné povolení Message Content Intent a POLYGON_GUARD_LINKS=1.')
             if not potvrdit:return await respond(i,'Změna se uloží až s potvrdit:true. Reakce se nastavuje samostatně přes /guard reakce.')
             try:self.store.configure(pravidlo.value,povolit,limit,sekundy,i.user.id)
             except ValueError as exc:return await respond(i,str(exc))
@@ -85,6 +128,13 @@ class GuardService:
             if not potvrdit:return await respond(i,'Detekce zpracuje odkazy pouze ve vybraných veřejných kanálech. Neukládá obsah a neotevírá URL. Potvrď potvrdit:true.')
             self.store.configure('links',povolit,1,1,i.user.id)
             await respond(i,'Nastavení uloženo. Detekce vyžaduje aktivní audit; shoda vytváří pouze incident.')
+        @group.command(name='pozvanky',description='Vlastník: zapnout detekci Discord pozvánek ve veřejných kanálech')
+        async def invite_rule(i:discord.Interaction,povolit:bool,potvrdit:bool=False):
+            if not await verify(i,True):return
+            if povolit and not self.content_events:return await respond(i,'Nejprve je nutné výslovně povolit Message Content Intent a POLYGON_GUARD_LINKS=1.')
+            if not potvrdit:return await respond(i,'Detekce pozvánek pouze zaznamená incident bez ukládání kódu pozvánky. Potvrď potvrdit:true.')
+            self.store.configure('invites',povolit,1,1,i.user.id)
+            await respond(i,'Detekce pozvánek uložena. Shoda vytváří pouze incident k posouzení.')
         @group.command(name='domena',description='Vlastník: přidat nebo odebrat doménu včetně subdomén')
         async def edit_domain(i:discord.Interaction,domena:str,povolit:bool,potvrdit:bool=False):
             if not await verify(i,True):return
@@ -96,13 +146,13 @@ class GuardService:
         async def domains(i:discord.Interaction,strana:app_commands.Range[int,1,25]=1):
             if not await verify(i):return
             rows=self.store.domains()
-            e=embed('Polygon | Rizikové domény','Lokální seznam nastavený vlastníkem. Nejde o globální reputační databázi ani důkaz podvodu.',0xE18484,'OPERATIONS / GUARD')
+            e=embed('Polygon | Rizikové domény','Lokální seznam nastavený vlastníkem. Nejde o globální reputační databázi ani důkaz podvodu.',RED,'OPERATIONS / GUARD')
             for n,h in enumerate(rows[(strana-1)*20:strana*20],start=(strana-1)*20+1):
                 e.add_field(name=f'#{n}',value=h.replace('.','[.]'),inline=False)
             if not e.fields:e.add_field(name='Seznam',value='Na této straně nejsou záznamy.')
-            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+            await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
         @group.command(name='reakce',description='Vlastník: nastavit signál nebo automatické evidované varování')
-        @app_commands.choices(pravidlo=[app_commands.Choice(name=RULES[k][0],value=k) for k in ('flood','mentions')],rezim=[app_commands.Choice(name='Pouze signál',value='signal'),app_commands.Choice(name='Evidované varování',value='warning')])
+        @app_commands.choices(pravidlo=[app_commands.Choice(name=RULES[k][0],value=k) for k in ('flood','mentions','spam')],rezim=[app_commands.Choice(name='Pouze signál',value='signal'),app_commands.Choice(name='Evidované varování',value='warning')])
         async def reaction(i:discord.Interaction,pravidlo:app_commands.Choice[str],rezim:app_commands.Choice[str],potvrdit:bool=False):
             if not await verify(i,True):return
             if not potvrdit:return await respond(i,'Varování bude evidováno a člen se může odvolat. Nejvýše jedno automatické varování za 24 hodin. Žádné automatické timeouty. Potvrď potvrdit:true až po živém ověření.')
@@ -123,33 +173,94 @@ class GuardService:
         async def exceptions(i:discord.Interaction):
             if not await verify(i):return
             rows=sorted(self.store.exemptions())
-            e=embed('Polygon | Výjimky','Výjimky se vztahují pouze na Guard, nikoliv na oprávnění či ruční moderaci.',0xE6C57C,'OPERATIONS / GUARD')
-            for kind in ('role','channel'):
+            e=embed('Polygon | Výjimky','Výjimky se vztahují pouze na Guard, nikoliv na oprávnění či ruční moderaci.',GOLD,'OPERATIONS / GUARD')
+            for kind,label,fmt in (('role','Výjimky rolí','<@&{}>'),('channel','Výjimky kanálů','<#{}>')):
                 ids=[v for k,v in rows if k==kind]
-                for pos in range(0,len(ids),30):e.add_field(name=kind,value='\n'.join(ids[pos:pos+30]),inline=False)
+                for pos in range(0,len(ids),20):e.add_field(name=label,value='\n'.join(f'{fmt.format(v)} (`{v}`)' for v in ids[pos:pos+20]),inline=False)
             if not rows:e.add_field(name='Výjimky',value='Žádné.')
-            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+            await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
         def incident_card(r):
-            e=embed(f"Polygon | Incident #{r['id']}",RULES[r['rule']][0],0xE18484,'OPERATIONS / GUARD')
+            e=embed(f"Polygon | Incident #{r['id']}",RULES[r['rule']][0],RED,'OPERATIONS / GUARD')
             e.add_field(name='Měření',value=f"{r['observed']} / {r['threshold']} · {r['window']} s")
             e.add_field(name='Stav',value=INCIDENT_STATES[r['state']])
             e.add_field(name='Zachyceno',value=f"<t:{r['created']}:F>")
             if r.get('resolved'):e.add_field(name='Posouzeno',value=f"<t:{r['resolved']}:F>")
-            if r['subject']:e.add_field(name='Člen ID',value=r['subject'])
-            if r['channel']:e.add_field(name='Kanál ID',value=r['channel'])
+            if r['subject']:e.add_field(name='Člen ID',value=f"<@{r['subject']}> (`{r['subject']}`)")
+            if r['channel']:e.add_field(name='Kanál',value=f"<#{r['channel']}> (`{r['channel']}`)")
             if r['message']:e.add_field(name='Zpráva ID',value=r['message'])
+            if r.get('meta'):
+                try:
+                    m=json.loads(r['meta'])
+                    notes=[]
+                    if m.get('new_accounts'):notes.append(f"Účty mladší 7 dní: {m['new_accounts']}")
+                    if m.get('attributed_inviter'):
+                        inv=m['attributed_inviter']
+                        notes.append('Pozvánky: více zdrojů' if inv=='multiple' else f"Atribuovaný tvůrce pozvánky: <@{inv}>")
+                    if m.get('flags'):
+                        flag_names={'ip_literal':'IP adresa v URL','punycode_idn':'IDN/punycode doména','shortener':'zkracovač URL'}
+                        notes.append('Indikátory: '+', '.join(flag_names.get(f,f) for f in m['flags']))
+                    if notes:e.add_field(name='Kontextové indikátory',value='\n'.join(notes),inline=False)
+                except (ValueError,TypeError):pass
             if r.get('minimized'):e.add_field(name='Minimalizace',value=f"<t:{r['minimized']}:D> · místní identifikátory odstraněny")
             if r['case_id']:e.add_field(name='Moderátorský případ',value=f"#{r['case_id']}")
-            text='Ověř kontext v Discordu. **/guard uzavrit** uloží nezávislé posouzení. Případný zásah se připravuje zvlášť přes **/moderace zasah**.' if r['state']=='open' else 'Incident je již posouzený. Přehled nemění historické rozhodnutí.'
+            text='Ověř kontext v Discordu. Použij tlačítka níže nebo **/guard uzavrit**. Případný zásah se připravuje zvlášť přes **/moderace zasah**.' if r['state']=='open' else ('Propojené varování lze při omylu zrušit tlačítkem Falešně pozitivní nebo přes **/guard falesny-poplach**.' if r['state']=='linked' else 'Incident je již posouzený. Přehled nemění historické rozhodnutí.')
             e.add_field(name='Další postup',value=command_links(text,getattr(self.bot,'command_ids',{})),inline=False)
             return validate_embed(e)
+        def incident_view(uid,r,back_args=None):
+            v=discord.ui.View(timeout=300)
+            if back_args is not None:
+                page,state,rule,before=back_args
+                button=discord.ui.Button(label='Zpět do přehledu',style=discord.ButtonStyle.secondary,row=1)
+                async def return_queue(j):
+                    if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
+                    v.stop();await show_queue(j,page,state,rule,before)
+                button.callback=return_queue;v.add_item(button)
+            if r['state']=='open':
+                for label,decision,style in (('Potvrdit bez sankce','confirmed',discord.ButtonStyle.primary),('Nepotvrzeno','dismissed',discord.ButtonStyle.secondary)):
+                    btn=discord.ui.Button(label=label,style=style,row=0)
+                    async def decide(j,dec=decision,lbl=label):
+                        if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
+                        if not await verify(j):return
+                        confirm_v=discord.ui.View(timeout=180)
+                        yes=discord.ui.Button(label=f'Potvrdit: {lbl}',style=discord.ButtonStyle.danger)
+                        no=discord.ui.Button(label='Zrušit',style=discord.ButtonStyle.secondary)
+                        async def run(k):
+                            if k.user.id!=uid:return await respond(k,'Toto potvrzení není dostupné.')
+                            if not await verify(k):return
+                            confirm_v.stop()
+                            try:self.store.resolve(r['id'],k.user.id,dec)
+                            except ValueError as exc:return await respond(k,str(exc))
+                            await respond(k,f"Incident #{r['id']} uzavřen: {INCIDENT_STATES[dec]}.")
+                        async def cancel(k):
+                            if k.user.id!=uid:return await respond(k,'Toto potvrzení není dostupné.')
+                            confirm_v.stop();await k.response.edit_message(content='Rozhodnutí zrušeno.',embed=None,view=None)
+                        yes.callback=run;no.callback=cancel;confirm_v.add_item(yes);confirm_v.add_item(no)
+                        await j.followup.send(f"Opravdu uzavřít incident #{r['id']} jako **{lbl}**? Tento krok neprovádí sankci.",view=confirm_v,ephemeral=True,allowed_mentions=none)
+                    btn.callback=decide;v.add_item(btn)
+            if r['state'] in ('open','linked') and r['subject']!=str(uid):
+                fp=discord.ui.Button(label='Falešně pozitivní',style=discord.ButtonStyle.danger,row=0)
+                async def retract_prompt(j):
+                    if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
+                    modal=discord.ui.Modal(title=f"Falešně pozitivní #{r['id']}")
+                    note_input=discord.ui.TextInput(label='Důvod zrušení signálu / varování',style=discord.TextStyle.paragraph,min_length=5,max_length=500,placeholder='Stručně vysvětli, proč šlo o falešně pozitivní vyhodnocení.')
+                    modal.add_item(note_input)
+                    async def on_submit(k):
+                        if not await verify(k):return
+                        try:inv_case=self.store.retract_false_positive(r['id'],k.user.id,note_input.value)
+                        except ValueError as exc:return await respond(k,str(exc))
+                        extra=f' Propojené varování #{inv_case} bylo zneplatněno.' if inv_case else ''
+                        await respond(k,f"Incident #{r['id']} označen jako falešně pozitivní.{extra}")
+                    modal.on_submit=on_submit
+                    await j.response.send_modal(modal)
+                fp.callback=retract_prompt;v.add_item(fp)
+            return v
         async def show_queue(i,page,state,rule,before,checked=False):
             if not checked and not await verify(i):return
             try:
                 rows=self.store.list(page,state,rule,before,viewer=i.user.id)
                 totals=self.store.summary()
             except (ValueError,sqlite3.Error):return await respond(i,'Evidenci nebo filtr nelze ověřit.')
-            e=embed('Polygon | Incident Centre',f"{INCIDENT_STATES.get(state,'Všechny stavy')} · {RULES[rule][0] if rule else 'Všechna pravidla'} · strana {page}. Signál není důkazem porušení pravidel. Vlastní incidenty nejsou v pracovní frontě.",0xE18484,'OPERATIONS / GUARD')
+            e=embed('Polygon | Incident Centre',f"{INCIDENT_STATES.get(state,'Všechny stavy')} · {RULES[rule][0] if rule else 'Všechna pravidla'} · strana {page}. Signál není důkazem porušení pravidel. Vlastní incidenty nejsou v pracovní frontě.",RED,'OPERATIONS / GUARD')
             e.add_field(name='Celková fronta serveru',value=f"{totals['counts']['open']} / {totals['open_limit']} · nezapsáno při plné frontě: {totals['dropped']}",inline=False)
             for r in rows:
                 e.add_field(name=f"#{r['id']} · {RULES[r['rule']][0]}",value=f"{INCIDENT_STATES[r['state']]} · {r['observed']} / {r['threshold']} · <t:{r['created']}:R>",inline=False)
@@ -173,15 +284,10 @@ class GuardService:
                             matches=self.store.list(1,state,rule,None,viewer=uid,incident_id=cid)
                             if not matches:return await respond(i,'Incident již není v této frontě. Obnov přehled.')
                             card=incident_card(matches[0])
+                            detail_v=incident_view(uid,matches[0],back_args=(page,state,rule,before))
                         except (ValueError,sqlite3.Error,IndexError):return await respond(i,'Incident nelze ověřit.')
                         view.used=True;view.stop()
-                        back=discord.ui.View(timeout=300)
-                        button=discord.ui.Button(label='Zpět do přehledu',style=discord.ButtonStyle.secondary)
-                        async def return_queue(j):
-                            if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
-                            back.stop();await show_queue(j,page,state,rule,before)
-                        button.callback=return_queue;back.add_item(button)
-                        await i.followup.send(embed=card,view=back,ephemeral=True,allowed_mentions=none)
+                        await i.followup.send(embed=card,view=detail_v,ephemeral=True,allowed_mentions=none)
                     pick.callback=selected;view.add_item(pick)
                 refresh=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.secondary,row=1)
                 async def reload(i):
@@ -205,8 +311,17 @@ class GuardService:
                 rows=self.store.list(1,'all',viewer=i.user.id,incident_id=cislo)
                 if not rows:return await respond(i,'Incident není dostupný.')
                 e=incident_card(rows[0])
+                v=incident_view(i.user.id,rows[0])
             except (ValueError,sqlite3.Error):return await respond(i,'Incident nelze ověřit.')
-            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+            await i.followup.send(embed=e,view=v,ephemeral=True,allowed_mentions=none)
+        @group.command(name='falesny-poplach',description='Nezávisle označit falešně pozitivní incident a případně zneplatnit automatické varování')
+        async def false_positive(i:discord.Interaction,cislo:int,duvod:str,potvrdit:bool=False):
+            if not await verify(i):return
+            if not potvrdit:return await respond(i,'Označí incident jako falešně pozitivní; u propojeného evidovaného varování jej atomicky zneplatní. Potvrď potvrdit:true.')
+            try:inv_case=self.store.retract_false_positive(cislo,i.user.id,duvod)
+            except ValueError as exc:return await respond(i,str(exc))
+            extra=f' Propojené varování #{inv_case} bylo zneplatněno.' if inv_case else ''
+            await respond(i,f'Incident #{cislo} označen jako falešně pozitivní.{extra}')
         @group.command(name='minimalizovat',description='Vlastník: odstranit místní identifikátory starého nepotvrzeného incidentu')
         async def minimize(i:discord.Interaction,cislo:int,potvrdit:bool=False):
             if not await verify(i,True):return
