@@ -13,7 +13,7 @@ COLOR=0x83B9AA
 WELCOME_IDS=frozenset({'polygon:community:start:v1','polygon:community:roles:v1','polygon:community:navigator:v1'})
 WELCOME_FOOTERS=frozenset({'POLYGON / FOUNDATION / WELCOME','POLYGON / START'})
 
-def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=None):
+def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=None,intelligence=None):
     none=discord.AllowedMentions.none()
     available=mapped_roles(roles)
     mutation_lock=asyncio.Lock()
@@ -51,6 +51,12 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             names=[label(k) for k in keys if available.get(k) in owned]
             count+=len(names)
             e.add_field(name=title,value=' · '.join(names) or 'Zatím nevybráno',inline=False)
+        if intelligence is not None:
+            try:
+                ach=intelligence.achievements(member.id)
+                earned=[r['label'] for r in ach if r['earned']]
+                e.add_field(name='Soukromé odznaky',value=(' · '.join(earned) if earned else 'Zatím bez odznaků')+f' ({len(earned)}/{len(ach)}) · přehled v `/prehledy odznaky`',inline=False)
+            except Exception:pass
         e.add_field(name='Správa profilu',value=f'{count} dobrovolných rolí. Tlačítkem níže je můžeš upravit. Organizační role a ocenění přiděluje tým.',inline=False)
         return validate_embed(e)
 

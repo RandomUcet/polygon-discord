@@ -25,7 +25,9 @@ def register(bot,guild,health,workers,embed,respond,check_guild):
             lines=[STATES[r['state']]]
             if r['last_started'] is not None:lines.append(f"Poslední začátek <t:{r['last_started']}:R>")
             if r['last_success'] is not None:lines.append(f"Poslední dokončený cyklus <t:{r['last_success']}:R>")
-            if r['consecutive_failures']:lines.append(f"Počet následných chyb: {r['consecutive_failures']}")
+            if r['consecutive_failures']:
+                err=f" ({r['last_error']})" if r.get('last_error') else ''
+                lines.append(f"Počet následných chyb: {r['consecutive_failures']}{err}")
             e.add_field(name=LABELS[key],value='\n'.join(lines),inline=False)
         await i.followup.send(embed=e,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
     return group

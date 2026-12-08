@@ -13,7 +13,7 @@ from guard_ui import GuardService
 from guard_reactions import Reactions
 from worker_health import WorkerHealth, stop_workers
 from worker_health_ui import register as register_worker_health
-from navigator_ui import register as register_navigator, safe_ticket_panel
+from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
 from challenge_ui import register as register_challenges, sync_challenge_panel
@@ -87,19 +87,7 @@ class Polygon(discord.Client):
                 if not self.installed:
                     g=self.get_guild(GUILD_ID)
                     if not g: raise RuntimeError('Bot není na cílovém serveru')
-                    self.panel_results.clear();self.panel_checked_at=None
-                    self.panel_results['desk']=await setup(g)
-                    checks=(
-                        ('welcome',lambda:sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView)),
-                        ('ideas',lambda:sync_ideas_panel(self,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)),
-                        ('events',lambda:sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel)),
-                        ('challenges',lambda:sync_challenge_panel(self,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel)),
-                    )
-                    for name,check in checks:
-                        try:self.panel_results[name]=await asyncio.wait_for(check(),timeout=30)
-                        except asyncio.TimeoutError:self.panel_results[name]='timeout'
-                        LOG.info('Panel %s: %s',name,self.panel_results[name])
-                    self.panel_checked_at=discord.utils.utcnow()
+                    await sync_all_panels(g)
                     if not panels_complete(self.panel_results):LOG.warning('Některé panely nejsou ověřeny nebo byly zachovány na žádost správce. Zkontroluj /stav.')
                     await GUARD.refresh_invites(g)
                     self.installed=True
@@ -159,6 +147,22 @@ class Polygon(discord.Client):
         except discord.HTTPException: LOG.warning('Uvítání se nepodařilo odeslat.')
 
 bot=Polygon()
+
+async def sync_all_panels(g):
+    bot.panel_results.clear();bot.panel_checked_at=None
+    bot.panel_results['desk']=await setup(g)
+    checks=(
+        ('welcome',lambda:sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView)),
+        ('ideas',lambda:sync_ideas_panel(bot,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)),
+        ('events',lambda:sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel)),
+        ('challenges',lambda:sync_challenge_panel(bot,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel)),
+    )
+    for name,check in checks:
+        try:bot.panel_results[name]=await asyncio.wait_for(check(),timeout=30)
+        except asyncio.TimeoutError:bot.panel_results[name]='timeout'
+        LOG.info('Panel %s: %s',name,bot.panel_results[name])
+    bot.panel_checked_at=discord.utils.utcnow()
+    return dict(bot.panel_results)
 
 def check_guild(i):return i.guild is not None and i.guild.id==GUILD_ID and isinstance(i.user,discord.Member)
 def is_staff(i):return check_guild(i) and authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,STAFF)
@@ -578,18 +582,18 @@ async def help_command(i:discord.Interaction):
 async def status_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('Polygon | Stav služeb','Aktuální údaje o tomto botovi. Nejde o monitoring CYLAB ani CYRIS.',0x83B9AA,'SYSTEM / LIVE')
-    e.add_field(name='Gateway',value=f'Připojeno · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
-    e.add_field(name='Vývojová větev',value=f'3.0 Preview · runtime {VERSION}',inline=True)
+    e=embed('Polygon | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x83B9AA,'SYSTEM / LIVE')
+    e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
+    e.add_field(name='Platforma',value=f'Polygon 3.0 · jádro {VERSION}',inline=True)
     e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
-    e.add_field(name='Panely · poslední inicializace',value=panel_lines(bot.panel_results),inline=False)
+    e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
     if bot.panel_checked_at:
         e.add_field(name='Čas kontroly',value=f"<t:{int(bot.panel_checked_at.timestamp())}:R> · {'Všechny panely připojeny při kontrole' if panels_complete(bot.panel_results) else 'Některé panely vyžadují kontrolu'}; nejde o průběžný audit.",inline=False)
     try:
         fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
         e.add_field(name='Členové / online (odhad Discordu)',value=f'{fresh.approximate_member_count if fresh.approximate_member_count is not None else "—"} / {fresh.approximate_presence_count if fresh.approximate_presence_count is not None else "—"}',inline=False)
     except discord.HTTPException:e.add_field(name='Statistiky',value='Discord aktuálně neposkytl údaje.',inline=False)
-    e.timestamp=discord.utils.utcnow();await i.followup.send(embed=e,ephemeral=True)
+    e.timestamp=discord.utils.utcnow();await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 async def render_desk_queue(i,page,status_val,mine):
     if not bot.installed or not check_guild(i):return await respond(i,'Fronta není dostupná.')
@@ -831,7 +835,8 @@ async def publish_due_articles():
             ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
 
 register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
-WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i))
+INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
+WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE)
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
 DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel,MODERATION)
@@ -866,7 +871,6 @@ register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond
 RECOGNITION=Recognition(CULTURE)
 register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_guild)
 
-INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
 register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_guild,ROLES)
 DIGESTS=Digests(CULTURE)
 DIGESTS.recover()
@@ -934,11 +938,34 @@ for name,interval,enabled in (
     ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
+    'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'audit_store':AUDIT_STORE,'audit':AUDIT,
+    'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,'guard_store':GUARD_STORE,
+    'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
+    'flags':lambda:{
+        'Uvítání nových členů (POLYGON_WELCOME)':WELCOME,
+        'Audit členů a raid detekce (POLYGON_AUDIT_MEMBERS)':AUDIT_MEMBERS,
+        'Detekce odkazů / spamu / pozvánek (POLYGON_GUARD_LINKS)':GUARD_LINKS,
+        'Legacy Flood Guard (POLYGON_MOD_GUARD)':MOD_GUARD,
+        'Observatory sběr zdrojů (POLYGON_OBSERVATORY)':OBSERVATORY.enabled,
+        'DM upozornění akcí (POLYGON_EVENT_DM)':NOTIFICATIONS.enabled,
+        'Infrastructure Gateway':any(e.url for e in GATEWAY.endpoints.values()),
+    },
+},embed,respond,check_guild,sync_all_panels)
 
 @bot.tree.error
-async def error(i,error):
-    LOG.error('Command failed: %s',type(error).__name__)
-    try:await respond(i,'Operace selhala. Zkus to znovu nebo kontaktuj moderátora.')
+async def error(i,err):
+    cmd=getattr(getattr(i,'command',None),'qualified_name','unknown')
+    LOG.error('Command %s failed: %s',cmd,type(err).__name__)
+    if isinstance(err,app_commands.CommandOnCooldown):
+        msg=f'Příkaz byl použit příliš rychle. Zkus to znovu za {max(1,int(err.retry_after))} s.'
+    elif isinstance(err,(app_commands.MissingPermissions,app_commands.CheckFailure)):
+        msg='K této akci nemáš potřebné oprávnění.'
+    elif isinstance(err,app_commands.TransformerError):
+        msg='Zadaná hodnota parametru není platná. Zkontroluj vstup a zkus to znovu.'
+    else:
+        msg='Operace selhala. Zkus to znovu nebo otevři /polygon pro přehled dostupných služeb.'
+    try:await respond(i,msg)
     except discord.HTTPException:pass
 
 if __name__=='__main__':

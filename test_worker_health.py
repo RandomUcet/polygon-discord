@@ -21,8 +21,10 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.report()['state'],'failed')
         self.assertEqual(self.report()['last_success'],1000)
         self.assertEqual(self.report()['consecutive_failures'],1)
+        self.assertEqual(self.report()['last_error'],'RuntimeError')
         await self.h.run('editorial',AsyncMock())
         self.assertEqual(self.report()['consecutive_failures'],0)
+        self.assertIsNone(self.report()['last_error'])
     async def test_stopped_not_healthy(self):
         await self.h.run('editorial',AsyncMock());self.running['editorial']=False
         self.assertEqual(self.report()['state'],'stopped')

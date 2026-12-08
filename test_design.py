@@ -44,3 +44,11 @@ class DesignTests(unittest.TestCase):
         from design import panel_lines,panels_complete
         self.assertFalse(panels_complete({'desk':'unknown-private-result'}))
         self.assertNotIn('unknown-private-result',panel_lines({'desk':'unknown-private-result'}))
+    def test_semantic_helpers_and_sanitization(self):
+        from design import safe_text,status_badge,empty_embed,error_embed
+        self.assertNotIn('<',safe_text('<@123> **bold**'))
+        self.assertIn('Aktivní',status_badge('ok','10 ms'))
+        ee=empty_embed('Prázdné','Nic tu není.','**/polygon**',command_ids={'polygon':42})
+        self.assertIn('</polygon:42>',str(ee.to_dict()))
+        err=error_embed('Chyba','Nepodařilo se.','**/stav**',command_ids={'stav':7})
+        self.assertIn('</stav:7>',str(err.to_dict()))

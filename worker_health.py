@@ -12,6 +12,7 @@ class Cycle:
     success:int|None=None
     outcome:str='pending'
     failures:int=0
+    last_error:str|None=None
 
 class WorkerHealth:
     def __init__(self,clock=time.time):
@@ -26,12 +27,12 @@ class WorkerHealth:
         try:
             await operation()
         except asyncio.CancelledError:
-            c.outcome='interrupted';raise
+            c.outcome='interrupted';c.last_error='CancelledError';raise
         except Exception as exc:
-            c.outcome='failed';c.failures+=1
+            c.outcome='failed';c.failures+=1;c.last_error=type(exc).__name__
             LOG.warning('Worker %s cycle failed: %s',name,type(exc).__name__)
         else:
-            c.outcome='completed';c.success=int(self.clock());c.failures=0
+            c.outcome='completed';c.success=int(self.clock());c.failures=0;c.last_error=None
         finally:c.completed=int(self.clock())
     def report(self,running):
         now=int(self.clock());out={}
@@ -41,7 +42,7 @@ class WorkerHealth:
             elif not running.get(name,False):state='stopped'
             elif c.started is not None and (now<c.started or now-c.started>max(120,c.interval*3)):state='stale'
             out[name]={'state':state,'last_started':c.started,'last_completed':c.completed,
-                       'last_success':c.success,'consecutive_failures':c.failures}
+                       'last_success':c.success,'consecutive_failures':c.failures,'last_error':c.last_error}
         return out
 
 async def stop_workers(workers):

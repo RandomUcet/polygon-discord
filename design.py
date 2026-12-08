@@ -52,6 +52,27 @@ def validate_embed(e):
 
 # Startup results are observations, not live service availability.
 PANEL_NAMES={'desk':'Community Desk','welcome':'Vstupní panel','ideas':'Komunitní návrhy','events':'Kalendář akcí','challenges':'Výzvy'}
+SEMANTIC_STATES={'ok':'🟢 Aktivní','warn':'🟡 Vyžaduje pozornost','err':'🔴 Nedostupné','off':'⚪ Vypnuto'}
+
+def safe_text(value,limit=1000):
+    """Sanitize user-supplied text for safe Discord display without mentions or broken formatting."""
+    return discord.utils.escape_mentions(discord.utils.escape_markdown(str(value),ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
+
+def status_badge(kind,label=None):
+    base=SEMANTIC_STATES.get(kind,SEMANTIC_STATES['off'])
+    return f'{base} · {label}' if label else base
+
+def empty_embed(title,detail,action=None,color=TEAL,section='COMMUNITY',command_ids=None):
+    e=embed(title,detail,color,section)
+    if action:
+        e.add_field(name='Další krok',value=command_links(action,command_ids or {}),inline=False)
+    return validate_embed(e)
+
+def error_embed(title,detail,next_step=None,section='SYSTEM / NOTICE',command_ids=None):
+    e=embed(title,detail,RED,section)
+    if next_step:
+        e.add_field(name='Co můžeš udělat',value=command_links(next_step,command_ids or {}),inline=False)
+    return validate_embed(e)
 PANEL_STATES={
     'updated':'Připojeno při inicializaci',
     'already-current':'Ovládání již bylo připojeno',

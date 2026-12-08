@@ -20,8 +20,8 @@ WORK_GROUPS={
     'desk':('Community Desk',(('open','Otevřené případy'),('acl','Neověřené ACL'),('moves','Přesuny k ověření'),('consent','Odvolání souhlasu k ověření')),'**/desk prehled** · **/ticket-fronta**'),
     'moderation':('Moderation & Guard',tuple((k,label) for k,label,_ in MOD_TASKS),'**/prehledy moderace** · **/guard fronta**'),
     'content':('Redakce a komunita',(('editorial','Koncepty k posouzení'),('blocked','Neověřená odeslání'),('knowledge','Zdroje ke kontrole'),('ideas','Návrhy ke kontrole')),'**/redakcni-fronta** · **/znalosti fronta** · **/napady fronta**'),
-    'learning':('Vzdělávání a akce',(('events','Koncepty akcí'),('solutions','Řešení k hodnocení'),('opportunities','Aktuální příležitosti ke kontrole')),'**/akce fronta** · **/vyzvy fronta**'),
-    'operations':('Provoz a audit',(('voice','Neověřené hlasové rezervace'),('containment','Evidovaná aktivní či neověřená opatření'),('audit_pending','Auditní doručení čekající / probíhající'),('audit_uncertain','Neověřená auditní doručení')),'**/voice diagnostika** · **/guard omezeni** · **/system audit**'),
+    'learning':('Vzdělávání a akce',(('events','Koncepty akcí'),('solutions','Řešení k hodnocení'),('opportunities','Aktuální příležitosti ke kontrole'),('lab_requests','Laboratorní žádosti ke kontrole')),'**/akce fronta** · **/vyzvy fronta** · **/vyzvy lab**'),
+    'operations':('Provoz a audit',(('voice','Neověřené hlasové rezervace'),('voice_pending','Rozpracované hlasové změny'),('containment','Evidovaná aktivní či neověřená opatření'),('audit_pending','Auditní doručení čekající / probíhající'),('audit_uncertain','Neověřená auditní doručení')),'**/voice diagnostika** · **/guard omezeni** · **/system audit** · **/system centrum**'),
 }
 def register(bot,guild,store,embed,respond,check_guild,roles=None):
     staff={roles[k] for k in ('Administrator','Moderator') if roles and k in roles}
