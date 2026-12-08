@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
         expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','redakcni-upravit','redakcni-overit','znalosti','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard'}
         assert expected <= commands, expected-commands
+        assert {p.name for p in bot.bot.tree.get_command('ticket-fronta',guild=bot.GUILD_OBJ).parameters}=={'strana','stav','moje'}
         for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel()):
             assert view.is_persistent(), type(view).__name__
         e=bot.desk_embed(); assert len(e.fields)<=25 and len(e)<=6000

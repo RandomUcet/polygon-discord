@@ -334,9 +334,14 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
     def safety_fixture(self):
         self.route_fixture('safety',False)
         self.bot.fetch_guild=AsyncMock(return_value=self.g)
-        self.g.fetch_roles.return_value=[SimpleNamespace(id=123,permissions=discord.Permissions.none()),
-            SimpleNamespace(id=111,permissions=discord.Permissions(moderate_members=True)),
-            SimpleNamespace(id=112,permissions=discord.Permissions(moderate_members=True))]
+        # REST roles are hashable Discord objects, including when used as
+        # permission-overwrite keys. Keep permissions distinct from the cache.
+        fresh=[]
+        for rid,permissions in ((123,discord.Permissions.none()),(111,discord.Permissions(moderate_members=True)),(112,discord.Permissions(moderate_members=True))):
+            role=MagicMock(spec=discord.Role)
+            role.id=rid;role.permissions=permissions;role.guild=self.g
+            fresh.append(role)
+        self.g.fetch_roles.return_value=fresh
         return self.moderation.create(12,10,'warning',0,'Test')['id']
     async def test_safety_link_staff_only_and_explicit_confirmation(self):
         cid=self.safety_fixture()
