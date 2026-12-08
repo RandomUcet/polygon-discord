@@ -186,6 +186,7 @@ class RecoveryTests(unittest.TestCase):
         from event_notifications import Notices
         from opportunities import Opportunities
         from challenges import Challenges
+        from learning import Learning
         d=Desk(self.data/'cases.sqlite3')
         ed=Editorial(self.data/'editorial.sqlite3');Observatory(ed)
         kn=Knowledge(self.data/'knowledge.sqlite3')
@@ -194,7 +195,7 @@ class RecoveryTests(unittest.TestCase):
         cu=Culture(self.data/'culture.sqlite3');Digests(cu);Recognition(cu)
         vo=VoiceRooms(self.data/'voice.sqlite3')
         ev=Events(self.data/'events.sqlite3');Notices(ev);Opportunities(ev)
-        ch=Challenges(self.data/'challenges.sqlite3')
+        ch=Challenges(self.data/'challenges.sqlite3');Learning(ch)
         for s in (d,ed,kn,mod,cu,vo,ev,ch):s.db.close()
         self.backup()
         r=inventory(self.snap,G)

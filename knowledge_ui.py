@@ -36,7 +36,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def safe(text,limit):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(text,ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
     def resource(r,private=False):
-        e=embed('Znalosti / '+safe(r['title'],200),safe(r['summary'],1400),0x83B9AA,'KNOWLEDGE')
+        e=embed('Znalosti / '+safe(r['title'],200),safe(r['summary'],1400),0x313131,'KNOWLEDGE')
         e.add_field(name='Oblast a jazyk',value=TOPICS[r['topic']]+' · '+LANGUAGES[r['language']])
         e.add_field(name='Typ',value=KINDS[r['kind']])
         e.add_field(name='Autorství',value=safe(r['attribution'],160) or 'Bez veřejného uvedení přezdívky',inline=False)
@@ -84,7 +84,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],jazyk=[app_commands.Choice(name=v,value=k) for k,v in LANGUAGES.items()],typ=[app_commands.Choice(name=v,value=k) for k,v in KINDS.items()])
     async def submit(i:discord.Interaction,oblast:app_commands.Choice[str],jazyk:app_commands.Choice[str],typ:app_commands.Choice[str]):
         if not can_read(i):return await respond(i,'Znalostní katalog není dostupný.')
-        e=embed('Znalosti patří všem','Navrhni materiál, který pomůže ostatním. Katalog není automatický přepis diskusí.',0x83B9AA,'KNOWLEDGE')
+        e=embed('Znalosti patří všem','Navrhni materiál, který pomůže ostatním. Katalog není automatický přepis diskusí.',0x313131,'KNOWLEDGE')
         e.add_field(name='Co zveřejníme',value='Po nezávislém posouzení název, tvoje vlastní shrnutí, veřejný odkaz, vybraný kredit a údaj o licenci. Discord ID autora zůstane neveřejné.',inline=False)
         e.add_field(name='Co neposílat',value='Soukromé zprávy, neveřejné odkazy, osobní údaje, tajné klíče nebo kopie cizích textů bez svolení. U doporučeného zdroje sdílej odkaz a vlastní popis, ne kopii článku.',inline=False)
         e.add_field(name='Tvoje volba',value='Souhlasíš se zveřejněním těchto údajů uvnitř komunity. Záznam můžeš později odstranit; již pořízené kopie a zálohy tím automaticky nezmizí.',inline=False)
@@ -96,9 +96,42 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Položka není dostupná.')
         if r['author']!=str(i.user.id) or r['status']!='returned':return await respond(i,'Upravit lze pouze vlastní vrácený návrh.')
         await i.response.send_message('Upravíš stejný návrh a znovu jej odešleš k nezávislé kontrole. Potvrď souhlas se zveřejněním upraveného názvu, shrnutí, odkazu, kreditu a licence. Předchozí posouzení už nebude platit.',embed=resource(r,True),view=Consent(i.user.id,r['topic'],r['language'],r['kind'],r),ephemeral=True,allowed_mentions=none)
+    def article_pages(text,chunk=1900):
+        paras=str(text or '').strip().split('\n\n')
+        pages=[];buf=''
+        for p in paras:
+            if buf and len(buf)+2+len(p)>chunk:
+                pages.append(buf);buf=p
+            else:
+                buf=(buf+'\n\n'+p) if buf else p
+        if buf:pages.append(buf)
+        return pages or ['']
     def detail_view(j,r):
         v=discord.ui.View(timeout=300)
         uid=j.user.id;own=r['author']==str(uid)
+        if r.get('body'):
+            pages=article_pages(r['body'])
+            read_b=discord.ui.Button(label='Číst celý článek',style=discord.ButtonStyle.primary)
+            async def show_page(ev,idx=0):
+                if ev.user.id!=uid or not can_read(ev):return await respond(ev,'Článek není dostupný.')
+                re_e=embed(safe(r['title'],200),pages[idx],0x313131,f'KNOWLEDGE · {idx+1}/{len(pages)}')
+                re_e.add_field(name='Reference',value=r['url'],inline=False)
+                rv=discord.ui.View(timeout=300)
+                if idx>0:
+                    pb=discord.ui.Button(label='Předchozí část',style=discord.ButtonStyle.secondary)
+                    pb.callback=lambda k:show_page(k,idx-1);rv.add_item(pb)
+                if idx+1<len(pages):
+                    nb=discord.ui.Button(label='Další část',style=discord.ButtonStyle.primary)
+                    nb.callback=lambda k:show_page(k,idx+1);rv.add_item(nb)
+                rv.add_item(discord.ui.Button(label='Otevřít zdroj',style=discord.ButtonStyle.link,url=r['url']))
+                if ev.response.is_done():await ev.followup.send(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
+                elif idx==0 and ev.message and ev.message.embeds and ev.message.embeds[0].title.startswith('Znalosti / '):
+                    await ev.response.send_message(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
+                else:
+                    await ev.response.edit_message(embed=validate_embed(re_e),view=rv,allowed_mentions=none)
+            read_b.callback=lambda ev:show_page(ev,0);v.add_item(read_b)
+        if r.get('url'):
+            v.add_item(discord.ui.Button(label='Otevřít odkaz',style=discord.ButtonStyle.link,url=r['url']))
         if r['status']=='pending' and can_review(j) and not own:
             app_b=discord.ui.Button(label='Schválit do katalogu',style=discord.ButtonStyle.success)
             async def app_cb(ev):

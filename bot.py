@@ -18,6 +18,8 @@ from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
 from challenge_ui import register as register_challenges, sync_challenge_panel
+from learning import Learning
+from learning_ui import register as register_learning
 from observatory import Observatory
 from observatory_ui import ObservatoryService
 from events import Events
@@ -80,6 +82,7 @@ class Polygon(discord.Client):
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel())
+        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel())
         # Never sync global commands or touch another guild.
         self.command_ids=command_index(await self.tree.sync(guild=GUILD_OBJ))
     async def on_ready(self):
@@ -331,7 +334,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
 async def audit(g,text):
     c=await bot.fetch_channel(STATE.get('ticketlog'))
     if isinstance(c,discord.TextChannel):
-        verify_private(g,c);e=embed('Záznam komunitní služby',text,0x6E7D89,'OPERATIONS / AUDIT');e.timestamp=discord.utils.utcnow();await c.send(embed=e,allowed_mentions=NO_MENTIONS)
+        verify_private(g,c);e=embed('Záznam komunitní služby',text,0x6B6B66,'OPERATIONS / AUDIT');e.timestamp=discord.utils.utcnow();await c.send(embed=e,allowed_mentions=NO_MENTIONS)
 
 def readable_ticket(i):
     parents={STATE.get('cases'),STATE.get('cases_archive')}-{None}
@@ -403,7 +406,7 @@ def case_embed(cid,kind):
     return e
 
 def intake_embed(subject,details):
-    e=embed('Podklady k žádosti',discord.utils.escape_markdown(details),0x6E7D89,'CASE / INTAKE')
+    e=embed('Podklady k žádosti',discord.utils.escape_markdown(details),0x6B6B66,'CASE / INTAKE')
     e.add_field(name='Předmět',value=discord.utils.escape_markdown(subject),inline=False);return e
 
 async def begin_ticket(i,kind):
@@ -589,7 +592,7 @@ async def help_command(i:discord.Interaction):
 async def status_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('Polygon | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x83B9AA,'SYSTEM / LIVE')
+    e=embed('Polygon | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x313131,'SYSTEM / LIVE')
     e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
     e.add_field(name='Platforma',value=f'Polygon 3.0 · jádro {VERSION}',inline=True)
     e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
@@ -972,22 +975,32 @@ async def voice_worker():
 
 EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
 OPPORTUNITIES=Opportunities(EVENTS)
-register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
+OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
 
-OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,Observatory(ARTICLES),embed,respond,check_guild,publication_target,os.environ.get('POLYGON_OBSERVATORY','0')=='1')
+OBSERVATORY_STORE=Observatory(ARTICLES)
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_guild,publication_target,os.environ.get('POLYGON_OBSERVATORY','0')=='1',channels=CHANNELS)
 OBSERVATORY.register()
 
-@tasks.loop(hours=1)
+@tasks.loop(minutes=30)
 async def observatory_worker():
     if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
 
 CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
+LEARNING=Learning(CHALLENGES)
+LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_guild,knowledge=KNOWLEDGE)
 
 NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled,actions={
     'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
     'profile':lambda i:bot.tree.get_command('profil',guild=GUILD_OBJ).callback(i),
     'tickets':lambda i:DESK_GROUP.get_command('moje').callback(i),
     'control':lambda i:CONTROL_CENTRE(i),
+    'learning':lambda i:LEARNING_UI['open'](i),
+    'recommend':lambda i:LEARNING_UI['recommend'](i),
+    'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
+    'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+},content={
+    'learning':LEARNING,'challenges':CHALLENGES,'events':EVENTS,
+    'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY_STORE,'knowledge':KNOWLEDGE,
 })
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
@@ -1059,31 +1072,66 @@ HEALTH=WorkerHealth()
 WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
 for name,interval,enabled in (
     ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
-    ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
+    ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+
+class KnowledgePanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    @discord.ui.button(label='Prohlédnout znalosti',style=discord.ButtonStyle.primary,custom_id='polygon:knowledge:browse:v1')
+    async def browse(self,i,button):
+        cmd=bot.tree.get_command('znalosti',guild=GUILD_OBJ).get_command('hledat')
+        await cmd.callback(i)
+    @discord.ui.button(label='Kurzy a studijní cesty',style=discord.ButtonStyle.secondary,custom_id='polygon:knowledge:learning:v1')
+    async def learn(self,i,button):
+        await LEARNING_UI['open'](i)
+
+class OpportunitiesPanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    @discord.ui.button(label='Prohlédnout příležitosti',style=discord.ButtonStyle.primary,custom_id='polygon:opportunities:browse:v1')
+    async def browse(self,i,button):
+        await OPEN_OPPORTUNITIES(i,'public',1)
+    @discord.ui.button(label='Kurzy a certifikace',style=discord.ButtonStyle.secondary,custom_id='polygon:opportunities:learning:v1')
+    async def learn(self,i,button):
+        await LEARNING_UI['open'](i)
+
+class OpenLabPanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    @discord.ui.button(label='Žádost o prostředí (Open Lab)',style=discord.ButtonStyle.primary,custom_id='polygon:lab:request:v1')
+    async def req(self,i,button):
+        await begin_ticket(i,'lab')
+    @discord.ui.button(label='Praktické výzvy',style=discord.ButtonStyle.secondary,custom_id='polygon:lab:challenges:v1')
+    async def ch(self,i,button):
+        await CHALLENGE_GROUP.get_command('prehled').callback(i)
+
 from culture_ui import SEED_TEXT as IDEAS_SEED
 from challenge_ui import SEED_TEXT as CHALLENGE_SEED
+KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity Polygon. Použij tlačítka níže.'
 ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
-    {'desk':TicketPanel,'welcome':WelcomeView,'ideas':IdeasPanel,'events':EventsPanel,'challenges':ChallengePanel},
+    {'desk':TicketPanel,'welcome':WelcomeView,'ideas':IdeasPanel,'events':EventsPanel,'challenges':ChallengePanel,
+     'knowledge':KnowledgePanel,'opportunities':OpportunitiesPanel,'labaccess':OpenLabPanel},
     {'desk':desk_embed,
-     'welcome':lambda:embed('Vítej v Polygonu','Začni pravidly a průvodcem, nastav si své zájmy a najdi cestu k odborné komunitě. Použij tlačítka níže.',ACCENT,'ENTRY / WELCOME'),
-     'ideas':lambda:embed('Komunitní návrhy','Prohlédni si návrhy, hlasuj a zjisti, jak přispět ke zlepšení Polygonu.',ACCENT,'ENTRY / IDEAS'),
-     'events':lambda:embed('Kalendář akcí','Najdi bezplatné akce, registrace a události přímo na Discordu.',ACCENT,'ENTRY / EVENTS'),
-     'challenges':lambda:embed('Výzvy a studijní trasy','Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',ACCENT,'ENTRY / CHALLENGES')},
-    {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED})
+     'welcome':lambda:embed('Vítej v Polygonu','Otevřená česko-slovenská technologická komunita, bezplatné vzdělávání, výzvy a otevřená laboratoř. Vyber si další krok níže.',ACCENT,'ENTRY / WELCOME'),
+     'ideas':lambda:embed('Komunitní návrhy','Prohlédni si návrhy, hlasuj a navrhni zlepšení Polygonu.',0x313131,'ENTRY / IDEAS'),
+     'events':lambda:embed('Kalendář akcí','Bezplatné workshopy, setkání, registrace a události na Discordu.',ACCENT,'ENTRY / EVENTS'),
+     'challenges':lambda:embed('Výzvy a studijní trasy','Praktické úlohy v izolovaném prostředí a přehled tvého postupu.',ACCENT,'ENTRY / CHALLENGES'),
+     'knowledge':lambda:embed('Znalostní báze Polygonu','České průvodce kyberbezpečností, sítěmi, Linuxem, Gitem a kariérou v IT i ověřené studijní zdroje.',0x313131,'ENTRY / KNOWLEDGE'),
+     'opportunities':lambda:embed('Příležitosti pro studenty a komunitu','Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy.',ACCENT,'ENTRY / OPPORTUNITIES'),
+     'labaccess':lambda:embed('Open Lab · CYLAB & Polygon','Izolovaná výuková prostředí a funkční modely pro praktický nácvik. Nikdy netestuj cizí ani živé produkční systémy.',ACCENT,'ENTRY / LABACCESS')},
+    {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED,'knowledge':KNOWLEDGE_SEED},
+    brands={'welcome':'symbol','labaccess':'symbol','challenges':'symbol'})
 CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,
     'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
     'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
+    'learning':LEARNING,'knowledge':KNOWLEDGE,'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY,'channels':CHANNELS,
     'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,
     'flags':lambda:{
         'Uvítání nových členů':WELCOME,
         'Sledování příchodů členů':AUDIT_MEMBERS,
         'Analýza obsahu zpráv':GUARD_LINKS,
-        'Observatory – sběr zdrojů':OBSERVATORY.enabled,
+        'Observatory a Security Radar':OBSERVATORY.enabled,
         'Soukromá upozornění na akce':NOTIFICATIONS.enabled,
-        'Externí Gateway adaptéry (vypnuto pro samostatný provoz)':any(e.url for e in GATEWAY.endpoints.values()),
     },
 },embed,respond,check_guild,sync_all_panels)
 
