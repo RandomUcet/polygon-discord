@@ -24,7 +24,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         u=urlsplit(url)
         if u.hostname not in ('discord.com','www.discord.com','discordapp.com','www.discordapp.com','canary.discord.com','ptb.discord.com'):return url
         match=re.fullmatch(r'/channels/([0-9]{17,22})/([0-9]{17,22})/?',u.path)
-        if not match or int(match[1])!=i.guild.id:raise ValueError('Odkaz musí vést na veřejný příspěvek ve znalostním fóru Polygonu, nikoli do jiné místnosti.')
+        if not match or int(match[1])!=i.guild.id:raise ValueError('Odkaz musí vést na veřejný příspěvek ve znalostním fóru CYLAB, nikoli do jiné místnosti.')
         post=await asyncio.wait_for(bot.fetch_channel(int(match[2])),timeout=10)
         forum=await asyncio.wait_for(bot.fetch_channel(channels['archive']),timeout=10)
         if not isinstance(post,discord.Thread) or post.type!=discord.ChannelType.public_thread or post.id!=int(match[2]) or post.guild.id!=i.guild.id or post.parent_id!=channels['archive'] or not isinstance(forum,discord.ForumChannel) or forum.id!=channels['archive'] or forum.guild.id!=i.guild.id:

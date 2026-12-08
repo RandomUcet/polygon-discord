@@ -1,4 +1,4 @@
-"""Polygon Opportunities catalog UI with verified metadata, link actions and abuse reporting."""
+"""CYLAB Opportunities catalog UI with verified metadata, link actions and abuse reporting."""
 import time
 import discord
 from discord import app_commands
@@ -96,7 +96,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         if not await authorized(i,mode!='public'):return await respond(i,'Přehled není dostupný.')
         store.archive_expired()
         rows=store.list(mode,i.user.id,strana)
-        e=embed('Polygon | Příležitosti','Soutěže, CTF, studentské programy, slevy, stáže a open-source. Registrace probíhá přímo u pořadatele.',SIGNAL_ORANGE,'COMMUNITY / OPPORTUNITIES')
+        e=embed('CYLAB | Příležitosti','Soutěže, CTF, studentské programy, slevy, stáže a open-source. Registrace probíhá přímo u pořadatele.',SIGNAL_ORANGE,'COMMUNITY / OPPORTUNITIES')
         for r in rows:
             when='Průběžný program' if r.get('ongoing') else f"Termín <t:{r['starts']}:D> · uzávěrka <t:{r['deadline']}:D>"
             e.add_field(name=f"#{r['id']} · "+safe_text(r['title'],200),value=f"{OPP_KINDS.get(r['kind'],r['kind'])} · {safe_text(r['organizer'],80)} · {when}"+(f" · {OPP_STATES.get(r['status'],r['status'])}" if mode!='public' else ''),inline=False)

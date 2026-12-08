@@ -1,16 +1,16 @@
-"""Twelve substantial original Czech starter articles for Polygon Knowledge Base.
+"""Twelve substantial original Czech starter articles for CYLAB Knowledge Base.
 
 Owner-approved idempotent installation into knowledge.sqlite3; never duplicates
 entries or modifies custom community records. References point to verified
-public resources and matching Polygon Learning / Challenge tracks.
+public resources and matching CYLAB Learning / Challenge tracks.
 """
 import time
 from core import snowflake
 from knowledge import TOPICS,clean,public_link
 
 PACK='knowledge-2026-12'
-ATTRIBUTION='Polygon Editorial / Komunita'
-RIGHTS='CC BY-SA 4.0 (Polygon — otevřený vzdělávací obsah)'
+ATTRIBUTION='CYLAB Editorial / Komunita'
+RIGHTS='CC BY-SA 4.0 (CYLAB — otevřený vzdělávací obsah)'
 
 # (slug, topic, title, summary, reference_url, body)
 ARTICLES=(
@@ -39,7 +39,7 @@ Kybernetická bezpečnost stojí na pochopení toho, jak systémy normálně fun
 **Nejčastější chyba začátečníků**
 Skákání mezi dvaceti kurzy najednou a testování na cizích webech bez písemného souhlasu. Vždy trénuj výhradně na vlastním labu nebo v autorizovaných platformách.
 
-**Další krok v Polygonu**
+**Další krok v CYLAB**
 Otevři `/uceni cesty` → *Kybernetická bezpečnost od základů* a zkus první výzvu v `/vyzvy prehled`."""),
 
     ('bezpecny-domaci-lab','systems',
@@ -66,7 +66,7 @@ Zranitelné nebo testovací stroje nikdy nevystavuj přímo do domácí sítě a
 **4. Disciplína snapshotů a záloh**
 Před každým experimentem vytvoř snapshot čistého stavu. Po skončení cvičení VM vrať zpět, aby se nehromadily rozbité konfigurace.
 
-**Další krok v Polygonu**
+**Další krok v CYLAB**
 Pro izolované výukové scénáře vyzkoušej také Open Lab žádost přes `/vyzvy lab`."""),
 
     ('vyber-certifikace','security',
@@ -86,7 +86,7 @@ Bezplatný přípravný kurz téměř nikdy neznamená bezplatnou profesní zkou
 2. Zjisti, zda tvá škola nabízí akademické vouchery (Cisco Networking Academy, Red Hat Academy, Microsoft pro studenty).
 3. Neinvestuj do drahé zkoušky dřív, než zvládneš základní praktické úlohy zdarma.
 
-**Další krok v Polygonu**
+**Další krok v CYLAB**
 Prohlédni si sekci *Certifikační cesty* v `/uceni cesty` — u každého zdroje vidíš přesný rozdíl mezi cenou výuky a zkoušky."""),
 
     ('zaklady-siti','network',
@@ -134,7 +134,7 @@ Běží na většině serverů, kontejnerů, síťových prvků i bezpečnostní
 • Systemd služby: `systemctl status <sluzba>`, `journalctl -u <sluzba> -n 50`
 
 **4. Doporučený praktický postup**
-Začni hrou **OverTheWire Bandit** (úrovně 0–15), navazuj kurzem **Introduction to Linux (LFS101)** a procvič oprávnění ve výzvě Polygonu."""),
+Začni hrou **OverTheWire Bandit** (úrovně 0–15), navazuj kurzem **Introduction to Linux (LFS101)** a procvič oprávnění ve výzvě CYLAB."""),
 
     ('git-a-github','dev',
      'Git a GitHub v praxi: verzování, PR a čisté portfolio',
@@ -158,7 +158,7 @@ Git není jen záloha souborů. Umožňuje bezpečně experimentovat ve větvíc
 **3. Jak použít GitHub jako portfolio**
 Raději 3 menší, dokončené a dobře zdokumentované projekty (s jasným README, jak projekt spustit a otestovat) než 30 prázdných forků.
 
-**Další krok v Polygonu**
+**Další krok v CYLAB**
 Projdi interaktivní kurzy na **GitHub Skills** a vyzkoušej studentský **GitHub Student Developer Pack** v `/akce prilezitosti`."""),
 
     ('spravce-hesel-mfa','security',
@@ -223,7 +223,7 @@ Zjistit co nejpřesněji *co se stalo, kdy a jak*, aniž by vyšetřovatel sám 
 • **Hypotéza:** „Účet mohl být kompromitován pomocí uniklého hesla — k ověření potřebujeme MFA log a historii IP.“
 • Nikdy neprezentuj domněnku jako prokázaný závěr.
 
-**Procvič v Polygonu**
+**Procvič v CYLAB**
 Vyzkoušej výzvy trasy *Digitální forenzika a DFIR* přes `/vyzvy trasy`."""),
 
     ('jak-zacit-s-ctf','security',
@@ -247,7 +247,7 @@ Legální a bezpečná technická soutěž, ve které řešíš izolované úloh
 4. Když se zasekneš na více než 45 minut při tréninku, přečti si jen první krok cizího write-upu a zbytek zkus dotáhnout sám.
 
 **Kde začít zdarma**
-**picoCTF** (celoroční gym), **Kybersoutěž** (česká národní soutěž) a praktické výzvy přímo v Polygonu (`/vyzvy prehled`)."""),
+**picoCTF** (celoroční gym), **Kybersoutěž** (česká národní soutěž) a praktické výzvy přímo v CYLAB (`/vyzvy prehled`)."""),
 
     ('kariera-v-it','other',
      'Příprava na kariéru v IT a kyberbezpečnosti (CV, projekty, pohovor)',
@@ -259,7 +259,7 @@ Nečekají, že znáš všechny nástroje. Hledají pevné základy, schopnost s
 **1. Projekty, které mají reálnou váhu**
 • Dokumentovaný domácí lab (schéma sítě, jak jsi nasadil monitoring a co jsi zachytil).
 • Vlastní malý nástroj nebo skript na GitHubu s testy a jasným README.
-• Kvalitní technické zápisky (např. analýzy legálních CTF úloh nebo návod ve Znalostní bázi Polygonu).
+• Kvalitní technické zápisky (např. analýzy legálních CTF úloh nebo návod ve Znalostní bázi CYLAB).
 
 **2. Stručné a věcné CV (1 strana)**
 • Vynech zbytečné grafy typu „Linux 75 %“ — místo procent napiš konkrétně, co umíš (např. „správa služeb přes systemd, základní firewall ufw/nftables, skriptování v Bash/Pythonu“).
@@ -269,7 +269,7 @@ Nečekají, že znáš všechny nástroje. Hledají pevné základy, schopnost s
 • Když něco nevíš, řekni to na rovinu a popiš, *jak bys to zjistil nebo ověřil*.
 • Připrav se vysvětlit krok za krokem svůj vlastní projekt a co bys na něm dnes udělal lépe.
 
-**Další krok v Polygonu**
+**Další krok v CYLAB**
 Sleduj studentské programy, soutěže a stáže v `/akce prilezitosti` a konzultuj své směřování v poradně."""),
 
     ('jak-prispet-do-opensource','dev',
@@ -291,11 +291,11 @@ Uvidíš reálný produkční kód, automatizované testy (CI), práci v Gitu a 
 • V popisu PR vysvětli problém, řešení a jak jsi změnu ověřil.
 
 **3. Studentské programy**
-Každý rok běží **Google Summer of Code (GSoC)** a lokální komunitní iniciativy (včetně projektů přímo v Polygonu)."""),
+Každý rok běží **Google Summer of Code (GSoC)** a lokální komunitní iniciativy (včetně projektů přímo v CYLAB)."""),
 )
 
 def preview():
-    lines=[f'Polygon Znalostní báze — startovní sada ({len(ARTICLES)} původních českých článků)\n']
+    lines=[f'CYLAB Znalostní báze — startovní sada ({len(ARTICLES)} původních českých článků)\n']
     for idx,(slug,topic,title,summary,url,_) in enumerate(ARTICLES,1):
         lines.append(f'{idx}. {title} [{TOPICS[topic]}]')
         lines.append(f'   {summary}')
@@ -324,7 +324,7 @@ def install(store,author,reviewer):
                 continue
             cur=db.execute("""INSERT INTO knowledge
               (author,title,summary,url,topic,language,kind,attribution,rights,status,reviewer,note,created,updated,revision,consented,rights_reviewed,body)
-              VALUES(?,?,?,?,?,'cs','own',?,?,'published',?,'Schválená startovní sada Polygonu',?,?,1,?,?,?)""",
+              VALUES(?,?,?,?,?,'cs','own',?,?,'published',?,'Schválená startovní sada CYLAB',?,?,1,?,?,?)""",
               (author_s,t,s,u,topic,ATTRIBUTION,RIGHTS,reviewer_s,now,now,now,now,body.strip()))
             db.execute('INSERT INTO knowledge_catalog VALUES(?,?,?)',(PACK,slug,cur.lastrowid))
             inserted+=1

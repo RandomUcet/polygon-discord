@@ -64,7 +64,7 @@ def snapshot(store,member):
             'visible':visible}
 
 def report(data):
-    lines=['POLYGON / Osobní studijní přehled',
+    lines=['CYLAB / Osobní studijní přehled',
            'Vygenerováno '+datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
            'Soukromý přehled aktivity, nikoli certifikace nebo ověření profesní způsobilosti.',
            '',f"Uznané výzvy: {data['accepted']} · Body: {data['points']} · Čeká na hodnocení: {data['pending']}"]

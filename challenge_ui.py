@@ -6,7 +6,7 @@ from challenges import LEVELS,TOPICS,POINTS,PATHS,LAB_ENVS,LAB_STATES,EXTERNAL_P
 from design import TEAL,GOLD,command_links,validate_embed
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
-    group=app_commands.Group(name='vyzvy',description='Praktické vzdělávací výzvy a Open Lab Polygonu')
+    group=app_commands.Group(name='vyzvy',description='Praktické vzdělávací výzvy a Open Lab CYLAB')
     none=discord.AllowedMentions.none()
     team={roles[k] for k in ('Education Team','Administrator') if k in roles}
     lab_team={roles[k] for k in ('Infrastructure','Education Team','Administrator') if k in roles}
@@ -447,7 +447,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @group.command(name='zebricek',description='Dobrovolný žebříček uznaných řešení')
     async def board(i:discord.Interaction):
         if not read(i):return await respond(i,'Žebříček není dostupný.')
-        e=embed('Polygon | Výzvy','Pouze dobrovolně zveřejněné výsledky. Body neudělují pravomoci ani přístup do laboratoře.',GOLD,'LEARNING / SCOREBOARD')
+        e=embed('CYLAB | Výzvy','Pouze dobrovolně zveřejněné výsledky. Body neudělují pravomoci ani přístup do laboratoře.',GOLD,'LEARNING / SCOREBOARD')
         rows=store.scoreboard()
         if not rows:e.add_field(name='Výsledky',value='Zatím bez zveřejněných výsledků.',inline=False)
         for start in range(0,len(rows),5):
@@ -471,7 +471,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         if not read(i):return await respond(i,'Open Lab není dostupný.')
         if akce.value=='status':
             b=CylabCtfBoundary.status()
-            e=embed('Open Lab | Napojení externích platforem','Polygon nikdy neobchází autentizaci ani nepoužívá studentské relace.',TEAL,'LEARNING / OPEN LAB')
+            e=embed('Open Lab | Napojení externích platforem','CYLAB nikdy neobchází autentizaci ani nepoužívá studentské relace.',TEAL,'LEARNING / OPEN LAB')
             e.add_field(name='CYLAB Intranet CTF',value=f"Stav: **Vypnuto (chybí servisní kontrakt)**\n{b['verified_blocker']}",inline=False)
             e.add_field(name='Požadovaný kontrakt',value=b['required_contract'],inline=False)
             return await i.response.send_message(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
@@ -521,7 +521,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 await j.response.send_message(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
             pick.callback=pick_req;v.add_item(pick)
         await i.response.send_message(embed=validate_embed(e),view=v if v.children else None,ephemeral=True,allowed_mentions=none)
-    @group.command(name='startovni-balicek',description='Vlastník: zkontrolovat a schválit vzdělávací balíček Polygonu')
+    @group.command(name='startovni-balicek',description='Vlastník: zkontrolovat a schválit vzdělávací balíček CYLAB')
     @app_commands.choices(balicek=[app_commands.Choice(name='Základní výzvy',value='foundation-2026-01'),app_commands.Choice(name='Případové studie a projekty',value='case-studies-2026-01')])
     async def starter_pack(i:discord.Interaction,potvrdit:bool=False,balicek:app_commands.Choice[str]|None=None):
         if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():

@@ -207,7 +207,7 @@ ITEMS=(
 )
 
 def preview():
-    lines=[f'Polygon Learning — ověřený startovní katalog ({len(ITEMS)} zdrojů, ověřeno {VERIFIED})',
+    lines=[f'CYLAB Learning — ověřený startovní katalog ({len(ITEMS)} zdrojů, ověřeno {VERIFIED})',
            'Ceníky výslovně odlišují bezplatnou výuku od placených certifikačních zkoušek.\n']
     for idx,item in enumerate(ITEMS,1):
         slug,prov,title,summary,url,subj,diff,lang,dur,pre,acc,price,cred=item

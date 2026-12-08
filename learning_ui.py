@@ -1,11 +1,11 @@
-"""Interactive Polygon Learning Hub UI — accessible via /uceni and /polygon dashboard."""
+"""Interactive CYLAB Learning Hub UI — accessible via /uceni and /cylab dashboard."""
 import discord
 from discord import app_commands
 from learning import SUBJECTS,DIFFICULTIES,LANGUAGES,PRICING,CREDENTIALS,PROGRESS_STATES,ROADMAPS
 from design import card,safe_text
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=None):
-    group=app_commands.Group(name='uceni',description='Polygon Learning: ověřené kurzy, studijní cesty a vlastní postup')
+    group=app_commands.Group(name='uceni',description='CYLAB Learning: ověřené kurzy, studijní cesty a vlastní postup')
     none=discord.AllowedMentions.none()
     role_by_id={rid:name for name,rid in roles.items()}
 
@@ -28,7 +28,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
             fields.append(('Předpoklady',safe_text(r['prerequisites'],140),True))
         fields.append(('Ověřeno',safe_text(r['verified_at'],20),True))
         if progress:
-            fields.append(('Tvůj záznam',PROGRESS_STATES.get(progress,progress)+' *(vlastní evidence — Polygon neověřuje absolvování externích kurzů)*',False))
+            fields.append(('Tvůj záznam',PROGRESS_STATES.get(progress,progress)+' *(vlastní evidence — CYLAB neověřuje absolvování externích kurzů)*',False))
         return card(safe_text(r['title'],180),safe_text(r['summary'],600),tone=tone,section='LEARNING / RESOURCE',fields=fields)
 
     class ResourceView(discord.ui.View):
@@ -86,7 +86,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
                 fields.append(('Katalog zatím není inicializován','Vlastník může zavést ověřený startovní katalog 34 zdrojů v `/system centrum` → Obsah a katalogy.',False))
             else:
                 fields.append(('Žádné výsledky','Zkus zrušit část filtrů nebo otevři doporučené studijní cesty.',False))
-        e=card('Polygon Learning',subtitle,tone='accent' if rows else 'muted',section='LEARNING / CATALOG',fields=fields)
+        e=card('CYLAB Learning',subtitle,tone='accent' if rows else 'muted',section='LEARNING / CATALOG',fields=fields)
         v=discord.ui.View(timeout=300)
         if rows:
             sel=discord.ui.Select(placeholder='Otevřít kurz a uložit postup…',row=0,options=[
@@ -179,7 +179,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
         cp=data.get('challenge_progress')
         if cp:
             nxt=f"Další výzva: **#{cp['next']['id']} {safe_text(cp['next']['title'],80)}**" if cp.get('next') else ('Trasa výzev dokončena.' if cp['total'] else 'Výzvy v této trase zatím nejsou zveřejněny.')
-            fields.append((f"Praktické výzvy Polygonu ({cp['solved']}/{cp['total']})",nxt,False))
+            fields.append((f"Praktické výzvy CYLAB ({cp['solved']}/{cp['total']})",nxt,False))
         if knowledge is not None:
             arts=knowledge.search(topic=data['knowledge_topic'],page=1)[:3]
             if arts:
@@ -226,7 +226,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
     def render_mine(uid,state=None):
         s=store.progress_summary(uid)
         rows=store.member_items(uid,state=state,page=1,page_size=10)
-        summary=f"Uloženo: **{s['saved']}** · Studuji: **{s['in_progress']}** · Dokončeno: **{s['completed']}**\n*Vlastní evidence — externí kurzy Polygon nezávisle neověřuje.*"
+        summary=f"Uloženo: **{s['saved']}** · Studuji: **{s['in_progress']}** · Dokončeno: **{s['completed']}**\n*Vlastní evidence — externí kurzy CYLAB nezávisle neověřuje.*"
         fields=[]
         for r in rows:
             fields.append((f"{safe_text(r['title'],160)}",f"{r['provider']} · **{PROGRESS_STATES[r['progress_state']]}**",False))
@@ -257,7 +257,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
         return e,v
 
     async def open_learning(i,subject=None,free_only=False):
-        if not eligible(i):return await respond(i,'Polygon Learning je dostupný členům po dokončení vstupu.')
+        if not eligible(i):return await respond(i,'CYLAB Learning je dostupný členům po dokončení vstupu.')
         e,v=render_browse(i.user.id,subject=subject,free_only=free_only)
         await i.response.send_message(embed=e,view=v,ephemeral=True,allowed_mentions=none)
 
@@ -301,7 +301,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
     @group.command(name='katalog',description='Procházet ověřené kurzy, laboratoře a certifikační cesty')
     @app_commands.choices(obor=[app_commands.Choice(name=v,value=k) for k,v in SUBJECTS.items()],obtiznost=[app_commands.Choice(name=v,value=k) for k,v in DIFFICULTIES.items()])
     async def catalog_cmd(i:discord.Interaction,obor:app_commands.Choice[str]|None=None,obtiznost:app_commands.Choice[str]|None=None,jen_zdarma:bool=False,hledat:str=''):
-        if not eligible(i):return await respond(i,'Polygon Learning není dostupný.')
+        if not eligible(i):return await respond(i,'CYLAB Learning není dostupný.')
         e,v=render_browse(i.user.id,obor.value if obor else None,obtiznost.value if obtiznost else None,jen_zdarma,False,hledat,1)
         await i.response.send_message(embed=e,view=v,ephemeral=True,allowed_mentions=none)
 
