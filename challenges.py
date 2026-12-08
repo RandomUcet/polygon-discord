@@ -120,6 +120,8 @@ class Challenges:
         initialize_drills(self.db)
         from challenge_catalog import initialize as initialize_catalog
         initialize_catalog(self.db)
+        from learning_journey import initialize as initialize_journey
+        initialize_journey(self.db)
     def get(self,cid):
         r=self.db.execute('SELECT * FROM challenges WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Výzva není dostupná.')

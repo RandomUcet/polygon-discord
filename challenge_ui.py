@@ -242,6 +242,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             if j.user.id!=uid or not read(j):return await respond(j,'Žebříček není dostupný.')
             await board.callback(j)
         sb.callback=board_btn;v.add_item(sb)
+        pf=discord.ui.Button(label='Můj studijní přehled',style=discord.ButtonStyle.secondary,row=2)
+        async def portfolio_btn(j):
+            if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+            await open_portfolio(j)
+        pf.callback=portfolio_btn;v.add_item(pf)
         return validate_embed(e),v
     @group.command(name='prehled',description='Dostupné schválené výzvy')
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],obtiznost=[app_commands.Choice(name=v,value=k) for k,v in LEVELS.items()],trasa=[app_commands.Choice(name=v[0],value=k) for k,v in PATHS.items()])
@@ -383,7 +388,12 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 def op(x):store.visibility(x.user.id,target);return 'Viditelnost v žebříčku byla změněna.'
                 await j.response.send_message('Zveřejnit Discord účet, součet bodů a počet uznaných výzev v žebříčku?' if target else 'Skrýt výsledky ze žebříčku? Hodnocení zůstane zachované.',view=Confirm(j.user.id,op,participate),ephemeral=True,allowed_mentions=none)
             vb.callback=vis_cb;v.add_item(vb)
-        await i.response.send_message(embed=validate_embed(e),view=v if v.children else None,ephemeral=True,allowed_mentions=none)
+        pf=discord.ui.Button(label='Studijní přehled',style=discord.ButtonStyle.primary,row=2)
+        async def open_pf(j):
+            if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+            await open_portfolio(j)
+        pf.callback=open_pf;v.add_item(pf)
+        await i.response.send_message(embed=validate_embed(e),view=v,ephemeral=True,allowed_mentions=none)
     @group.command(name='reseni',description='Detail vlastního řešení nebo neveřejné hodnocení')
     async def attempt(i:discord.Interaction,cislo:int):
         if not read(i):return await respond(i,'Řešení není dostupné.')
@@ -520,6 +530,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         await respond(i,f'Zveřejněno {count} výzev.' if count else 'Startovní balíček již existuje. Žádné výzvy nebyly přepsány.')
     from learning_drills_ui import register as register_drills
     open_drills=register_drills(group,store,embed,respond,participate)
+    from learning_journey_ui import register as register_journey
+    open_portfolio=register_journey(group,store,embed,respond,read,participate,lambda i:paths_cmd.callback(i,None),open_drills,lambda i,cid:detail.callback(i,cid))
     class ChallengePanel(discord.ui.View):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Prohlédnout výzvy',style=discord.ButtonStyle.primary,custom_id='polygon:challenges:browse:v1')
