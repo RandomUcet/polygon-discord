@@ -56,6 +56,13 @@ class Moderation:
           reason TEXT NOT NULL, status TEXT NOT NULL, reviewer TEXT, decision TEXT,
           created INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS moderation_ticket_links(
+          case_id INTEGER NOT NULL REFERENCES sanctions(id), ticket TEXT NOT NULL,
+          actor TEXT NOT NULL, active INTEGER NOT NULL CHECK(active IN (0,1)),
+          created INTEGER NOT NULL, changed INTEGER NOT NULL,
+          PRIMARY KEY(case_id,ticket)
+        );
+        CREATE INDEX IF NOT EXISTS moderation_ticket_active ON moderation_ticket_links(ticket,active);
         CREATE TABLE IF NOT EXISTS moderation_remedies(
           case_id INTEGER PRIMARY KEY REFERENCES sanctions(id), actor TEXT NOT NULL,
           outcome TEXT NOT NULL CHECK(outcome IN ('warning_invalidated','timeout_inactive')),
@@ -128,6 +135,29 @@ class Moderation:
             cur=self.db.execute("UPDATE appeals SET status=?,reviewer=?,decision=? WHERE case_id=? AND status='pending'",('accepted' if accepted else 'upheld',str(reviewer),note,cid))
             if cur.rowcount!=1:raise ValueError('Odvolání již není ve frontě.')
             self.event(cid,reviewer,'appeal_accepted' if accepted else 'appeal_upheld')
+    def ticket_links(self,ticket):
+        return [r[0] for r in self.db.execute('SELECT case_id FROM moderation_ticket_links WHERE ticket=? AND active=1 ORDER BY case_id',(str(ticket),))]
+    def linked_ticket_count(self,cid):
+        return self.db.execute('SELECT COUNT(*) FROM moderation_ticket_links WHERE case_id=? AND active=1',(cid,)).fetchone()[0]
+    def ticket_link_check(self,cid,ticket,actor,reporter,unlink=False):
+        r=self.get(cid)
+        if str(actor) in (str(reporter),r['target']) or r['status']!='applied':
+            raise ValueError('Propojení vyžaduje nezávislého moderátora a evidovaný provedený zásah.')
+        if type(ticket) is not int or ticket<=0:raise ValueError('Neplatná identita ticketu.')
+        active=cid in self.ticket_links(ticket)
+        if unlink!=active:raise ValueError('Propojení už existuje nebo není dostupné.')
+        if not unlink and (len(self.ticket_links(ticket))>=5 or self.linked_ticket_count(cid)>=20):
+            raise ValueError('Limit propojení byl dosažen.')
+        return r
+    def ticket_link(self,cid,ticket,actor,reporter,unlink=False):
+        with self.db:
+            self.ticket_link_check(cid,ticket,actor,reporter,unlink)
+            now=int(time.time())
+            self.db.execute("""INSERT INTO moderation_ticket_links(case_id,ticket,actor,active,created,changed)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(case_id,ticket) DO UPDATE SET actor=excluded.actor,active=excluded.active,changed=excluded.changed""",
+                (cid,str(ticket),str(actor),int(not unlink),now,now))
+            # The normal audit projection must not disclose a reporter's ticket ID.
+            self.event(cid,actor,'safety_ticket_unlinked' if unlink else 'safety_ticket_linked')
     def remedy(self,cid):
         row=self.db.execute('SELECT * FROM moderation_remedies WHERE case_id=?',(cid,)).fetchone()
         return dict(row) if row else None

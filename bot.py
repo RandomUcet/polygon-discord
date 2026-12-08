@@ -768,7 +768,7 @@ register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_gu
 WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild)
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
-DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel)
+DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel,MODERATION)
 
 CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
 

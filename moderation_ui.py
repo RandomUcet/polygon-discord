@@ -64,7 +64,10 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         e.add_field(name='Stav',value=REMEDIES[remedy['outcome']] if remedy else STATUS[r['status']])
         e.add_field(name='Důvod sdílený s členem',value=safe(r['reason']),inline=False)
         e.add_field(name='Datum evidence',value=f"<t:{r['created']}:F>",inline=False)
-        if private:e.add_field(name='Interní identifikátory',value=f"Člen {r['target']} · moderátor {r['actor']}",inline=False)
+        if private:
+            e.add_field(name='Interní identifikátory',value=f"Člen {r['target']} · moderátor {r['actor']}",inline=False)
+            n=store.linked_ticket_count(r['id'])
+            if n:e.add_field(name='Propojená bezpečnostní hlášení',value=f'{n} · identita oznamovatelů a ID ticketů nejsou v tomto detailu zveřejněny.',inline=False)
         a=store.get_appeal(r['id'])
         if a:
             e.add_field(name='Odvolání',value=APPEALS[a['status']],inline=False)

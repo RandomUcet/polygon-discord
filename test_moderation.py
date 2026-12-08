@@ -96,3 +96,24 @@ class ModerationTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.m.complete_remedy(cid,4,'warning_invalidated','Oprava')
         self.m.complete_remedy(cid,4,'timeout_inactive','Ověřeno')
         self.assertEqual(self.m.remedy(cid)['outcome'],'timeout_inactive')
+
+    def test_safety_ticket_link_independent_and_durable(self):
+        cid=self.m.create(2,1,'warning',0,'Test')['id']
+        for actor in (2,20):
+            with self.assertRaises(ValueError):self.m.ticket_link(cid,300,actor,20)
+        self.m.ticket_link(cid,300,4,20)
+        self.assertEqual(self.m.linked_ticket_count(cid),1)
+        self.assertEqual(self.m.ticket_links(300),[cid])
+        self.assertIsNone(self.m.history(cid)[0]['note'])
+        with self.assertRaises(ValueError):self.m.ticket_link(cid,300,4,20)
+        self.m.db.close();self.m=Moderation(self.path)
+        self.assertEqual(self.m.ticket_links(300),[cid])
+        self.m.ticket_link(cid,300,4,20,True)
+        self.assertEqual(self.m.linked_ticket_count(cid),0)
+        self.assertEqual(self.m.history(cid)[0]['event'],'safety_ticket_unlinked')
+    def test_safety_ticket_link_rejects_pending_and_bounds(self):
+        cid=self.m.create(2,1,'timeout',5,'Test')['id']
+        with self.assertRaises(ValueError):self.m.ticket_link(cid,300,4,20)
+        self.m.finish(cid,True)
+        for ticket in range(300,320):self.m.ticket_link(cid,ticket,4,20)
+        with self.assertRaises(ValueError):self.m.ticket_link(cid,320,4,20)

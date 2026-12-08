@@ -57,3 +57,5 @@ Moderation accepted appeal lifecycle: dedicated queue, explicit independent reme
 Knowledge lifecycle: same-ID returned proposal revision with renewed consent, revision-bound moderation, explicit rights-review evidence, public mapped forum references verified without copying messages. Legacy approvals are labeled. Live role/forum and desktop/mobile verification remain required.
 
 Native event discovery: on-demand actual Discord events, fresh role/channel ACL projection, public voice/stage or guild-only external events, explicit unavailable state, no registration duplication or storage. Existing calendar panel controls preserved and extended. Live staging remains required.
+
+Desk/Moderation internal linkage: explicit verified safety-ticket association, independent current base moderator and native permission, no ACL or sanction changes, no reporter ticket ID in member or moderation-detail views or audit projections. Live staging and retention remain required.

@@ -225,3 +225,13 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         v=j.followup.send.call_args.kwargs['view'];self.reviewer._roles=[]
         await v.children[0].callback(j)
         self.assertIsNone(self.store.remedy(cid))
+
+    async def test_ticket_link_not_disclosed_to_subject_or_staff_detail(self):
+        cid=self.store.create(20,10,'warning',0,'Test')['id']
+        self.store.ticket_link(cid,7654321,30,40)
+        i=self.interaction(self.target);await self.cmd('detail',i,cid)
+        e=str(i.response.send_message.call_args.kwargs['embed'].to_dict())
+        self.assertNotIn('bezpečnostní hlášení',e);self.assertNotIn('7654321',e)
+        j=self.interaction(self.reviewer);await self.cmd('detail',j,cid)
+        e=str(j.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertIn('Propojená bezpečnostní hlášení',e);self.assertNotIn('7654321',e)

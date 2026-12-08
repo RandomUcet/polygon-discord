@@ -38,7 +38,7 @@ def service_staff(base,fresh,extra):
     if any(by_id[r].id==getattr(getattr(by_id[r],'guild',None),'id',None) for r in extra):raise ValueError('Neplatná role týmu.')
     return [*base,*(by_id[r] for r in sorted(extra-{x.id for x in base}))]
 
-def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,refresh):
+def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,refresh,moderation=None):
     group=app_commands.Group(name='desk',description='Správa a historie soukromých komunitních případů')
     none=discord.AllowedMentions.none()
     staff_ids={roles[k] for k in ('Administrator','Moderator')}
@@ -337,6 +337,44 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 store.archive_finish(c.id,'archive' if c.category_id==state.get('cases_archive') else 'active',actor.id)
             except (ValueError,discord.HTTPException):return await respond(i,'Přesun nelze ověřit; žádná oprávnění nebyla změněna.')
         await respond(i,'Evidence přesunu ověřena. Discord nebyl změněn.')
+    @group.command(name='moderace',description='Moderace: interně propojit bezpečnostní hlášení a případ')
+    async def moderation_link(i:discord.Interaction,pripad:int|None=None,odpojit:bool=False,potvrdit:bool=False):
+        if moderation is None or not local(i) or i.user.is_timed_out() or (i.user.id!=i.guild.owner_id and not staff_ids&{r.id for r in i.user.roles}):
+            return await respond(i,'Interní evidence není dostupná.')
+        await ack(i)
+        async with bot.lock:
+            try:
+                g,c,actor,requester,m,*_=await context(i)
+                if m['kind']!='safety' or m['phase'] not in ('open','closed') or actor.id==requester.id or not staff(actor,g) or store.route(c.id,m['kind'],roles):
+                    raise ValueError('Interní evidence není dostupná.')
+                fresh=await asyncio.wait_for(role_snapshot(g),timeout=10)
+                owner_state=await asyncio.wait_for(bot.fetch_guild(g.id),timeout=10)
+                checked=await asyncio.wait_for(current_member(g,actor.id,fresh),timeout=10)
+                ids=raw_roles(checked)
+                if owner_state.id!=g.id or owner_state.owner_id!=g.owner_id or checked.is_timed_out():
+                    raise ValueError('Aktuální oprávnění nelze ověřit.')
+                if checked.id!=owner_state.owner_id:
+                    bits=fresh[g.id].permissions.value
+                    for rid in ids:bits|=fresh[rid].permissions.value
+                    permissions=discord.Permissions(bits)
+                    if not staff_ids&ids or not (permissions.moderate_members or permissions.administrator):
+                        raise ValueError('Aktuální oprávnění nelze ověřit.')
+                if pripad is None:
+                    if odpojit or potvrdit:raise ValueError('Pro změnu zadej konkrétní číslo moderátorského případu.')
+                    rows=moderation.ticket_links(c.id)
+                    e=embed('Bezpečnost | Interní vazby','Pouze moderace. Vazby nejsou důkazem viny a nejsou viditelné žadateli ani dotčenému členovi.',0xE18484,'OPERATIONS / CASE LINKS')
+                    for cid in rows:
+                        r=moderation.get(cid)
+                        e.add_field(name=f'Případ #{cid}',value='Evidovaný zásah · '+('varování' if r['kind']=='warning' else 'timeout'),inline=False)
+                    if not rows:e.add_field(name='Vazby',value='Žádné propojené případy.',inline=False)
+                    return await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+                moderation.ticket_link_check(pripad,c.id,checked.id,requester.id,odpojit)
+                if not potvrdit:
+                    return await respond(i,f"Interní vazba na případ #{pripad}: {'odpojení' if odpojit else 'propojení'}. Ověř souvislost a potvrď potvrdit:true. Nejde o nový zásah ani zpřístupnění ticketu.")
+                moderation.ticket_link(pripad,c.id,checked.id,requester.id,odpojit)
+            except ValueError as exc:return await respond(i,str(exc))
+            except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Interní evidenci nelze ověřit.')
+        await respond(i,'Interní vazba aktualizována. Oprávnění, zprávy ani sankce nebyly změněny.')
     @group.command(name='prehled',description='Provozní přehled evidence Community Desk')
     async def metrics(i:discord.Interaction):
         if not local(i):return await respond(i,'Přehled není dostupný.')

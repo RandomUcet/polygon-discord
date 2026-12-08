@@ -5,11 +5,12 @@ from unittest.mock import AsyncMock,MagicMock
 import discord
 from discord import app_commands
 from desk import Desk
+from moderation import Moderation
 from desk_ui import register,ticket_acl,detect_acl
 
 class DeskUITests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.store=Desk(Path(self.tmp.name)/'cases.sqlite3')
+        self.tmp=tempfile.TemporaryDirectory();self.store=Desk(Path(self.tmp.name)/'cases.sqlite3');self.moderation=Moderation(Path(self.tmp.name)/'moderation.sqlite3')
         self.client=discord.Client(intents=discord.Intents.none())
         self.tree=app_commands.CommandTree(self.client)
         self.gobj=discord.Object(id=123)
@@ -40,10 +41,10 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.mapped={'Moderator':111,'Administrator':112,'Infrastructure':113,'Engineering':114,'Community Manager':115}
         self.group=register(self.bot,self.gobj,self.mapped,self.state,self.store,
             lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==123,
-            lambda g:self.roles,self.refresh)
+            lambda g:self.roles,self.refresh,self.moderation)
         self.store.save(300,'active',10,42);self.store.track(300,self.uid,'support')
     async def asyncTearDown(self):
-        self.store.db.close();await self.client.close();self.tmp.cleanup()
+        self.store.db.close();self.moderation.db.close();await self.client.close();self.tmp.cleanup()
     def member(self,uid,roles):
         # Discord role and member objects are hashable by ID; preserve that behavior.
         m=MagicMock(spec=discord.Member)
@@ -329,3 +330,39 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.phase(300),'closed')
         self.assertTrue(detect_acl(self.c.overwrites,ticket_acl(self.g,self.requester,self.roles,False),ticket_acl(self.g,self.requester,self.roles,True)))
         self.c.edit.assert_awaited_once()
+
+    def safety_fixture(self):
+        self.route_fixture('safety',False)
+        self.bot.fetch_guild=AsyncMock(return_value=self.g)
+        self.g.fetch_roles.return_value=[SimpleNamespace(id=123,permissions=discord.Permissions.none()),
+            SimpleNamespace(id=111,permissions=discord.Permissions(moderate_members=True)),
+            SimpleNamespace(id=112,permissions=discord.Permissions(moderate_members=True))]
+        return self.moderation.create(12,10,'warning',0,'Test')['id']
+    async def test_safety_link_staff_only_and_explicit_confirmation(self):
+        cid=self.safety_fixture()
+        await self.cmd('moderace',self.interaction(self.moderator),cid,False,False)
+        self.assertEqual(self.moderation.ticket_links(300),[])
+        await self.cmd('moderace',self.interaction(self.requester),cid,False,True)
+        self.assertEqual(self.moderation.ticket_links(300),[])
+        await self.cmd('moderace',self.interaction(self.moderator),cid,False,True)
+        self.assertEqual(self.moderation.ticket_links(300),[cid])
+        i=self.interaction(self.manager);await self.cmd('moderace',i)
+        self.assertIn(f'Případ #{cid}',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
+        j=self.interaction(self.requester);await self.cmd('historie',j)
+        self.assertNotIn(f'Případ #{cid}',str(j.followup.send.call_args.kwargs['embed'].to_dict()))
+        await self.cmd('moderace',self.interaction(self.manager),cid,True,True)
+        self.assertEqual(self.moderation.ticket_links(300),[])
+        self.c.edit.assert_not_awaited()
+    async def test_safety_link_denies_acl_drift_and_native_permission_loss(self):
+        cid=self.safety_fixture()
+        self.g.fetch_roles.return_value[1].permissions=discord.Permissions.none()
+        await self.cmd('moderace',self.interaction(self.moderator),cid,False,True)
+        self.assertEqual(self.moderation.ticket_links(300),[])
+        self.g.fetch_roles.return_value[1].permissions=discord.Permissions(moderate_members=True)
+        self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        await self.cmd('moderace',self.interaction(self.moderator),cid,False,True)
+        self.assertEqual(self.moderation.ticket_links(300),[])
+    async def test_non_safety_ticket_never_links(self):
+        cid=self.safety_fixture();self.route_fixture('lab',False)
+        await self.cmd('moderace',self.interaction(self.moderator),cid,False,True)
+        self.assertEqual(self.moderation.ticket_links(300),[])

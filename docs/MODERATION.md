@@ -8,3 +8,5 @@ Authorization hardening: current guild owner and role definitions via bounded RE
 
 ## Accepted appeal remediation
 An accepted appeal enters the separate remedies queue. `/moderace naprava` previews a member-visible note and requires confirmation by a currently authorized moderator other than the original actor or target. A warning is explicitly invalidated in local evidence; historical sanction/appeal rows remain intact. For a timeout, the bot reads the exact member and records only the observed absence of an active timeout, never clears or claims attribution to the original action. Active or unverified timeout blocks completion. Duplicate completion denied; local result and audit event are atomic and shown in member and staff case views. Prior accepted appeals enter the queue automatically; no DM, no automatic sanction change. Live validation required.
+
+Safety ticket linkage is performed only from the verified safety ticket via `/desk moderace`. Staff case detail exposes an aggregate count, never reporter ticket IDs; members see no link. Original action and accepted appeal evidence remain intact. See DESK.md.
