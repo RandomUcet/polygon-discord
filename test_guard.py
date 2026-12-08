@@ -177,3 +177,18 @@ class GuardTests(unittest.TestCase):
     def test_minimize_requires_containment_schema(self):
         cid=self.hit();self.g.resolve(cid,B,'dismissed');self.now+=100*86400
         with self.assertRaises(ValueError):self.g.can_minimize(cid)
+
+    def test_full_audit_queue_never_creates_warning(self):
+        from unittest.mock import patch
+        self.g.reaction('mentions','warning',B);cid=self.hit()
+        with patch('audit_stream.MAX_PENDING',0):
+            self.assertIsNone(self.g.automatic_warning(cid,C,[],CH))
+        self.assertEqual(self.g.get(cid)['state'],'open')
+        self.assertEqual(self.m.listing(queue='all'),[])
+    def test_warning_audit_rolled_back_if_case_insert_fails(self):
+        import sqlite3
+        self.g.reaction('mentions','warning',B);cid=self.hit()
+        with self.g.db:self.g.db.execute("CREATE TRIGGER fail_warning BEFORE INSERT ON sanctions BEGIN SELECT RAISE(ABORT,'test'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.g.automatic_warning(cid,C,[],CH)
+        self.assertEqual(self.g.get(cid)['state'],'open')
+        self.assertFalse(any(r['event']=='guard_auto_warning' for r in self.a.due()))

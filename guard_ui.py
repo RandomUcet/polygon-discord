@@ -20,6 +20,14 @@ class GuardService:
         if self.content_events:
             self.store.link_message(m.author.id,m.channel.id,m.id,roles,m.content)
         return ids
+    def edited(self,before,after):
+        # Only cached, full public message edits. Never fetch uncached content.
+        if not self.content_events or not self.audit.active() or not self.bot.installed or not self.bot.is_ready():return
+        if not self.audit.visible_public(after.channel) or not self.audit.visible_public(before.channel):return
+        if before.id!=after.id or before.channel.id!=after.channel.id or before.author.id!=after.author.id or not isinstance(after.author,discord.Member) or after.author.bot or after.webhook_id or before.webhook_id:return
+        if not self.store.rules()['links']['enabled']:return
+        if before.content==after.content:return
+        return self.store.link_message(after.author.id,after.channel.id,after.id,[r.id for r in after.author.roles],after.content)
     def join(self,m):
         if self.member_events and self.audit.active() and self.bot.installed and self.bot.is_ready() and m.guild.id==self.guild.id and not m.bot:
             self.store.join(m.id,[r.id for r in m.roles])
@@ -34,19 +42,20 @@ class GuardService:
                 await respond(i,'Oprávnění není dostupné.');return False
             await i.response.defer(ephemeral=True,thinking=True)
             try:
-                m=await i.guild.fetch_member(i.user.id)
-                if m.bot or m.pending or m.is_timed_out():raise ValueError()
-                if m.id!=i.guild.owner_id:
+                fresh=await asyncio.wait_for(self.bot.fetch_guild(i.guild.id),timeout=10)
+                m=await asyncio.wait_for(i.guild.fetch_member(i.user.id),timeout=10)
+                if fresh.id!=self.guild.id or fresh.owner_id!=i.guild.owner_id or m.id!=i.user.id or m.bot or m.pending or m.is_timed_out():raise ValueError()
+                if m.id!=fresh.owner_id:
                     if owner:raise ValueError()
-                    roles={r.id:r for r in await i.guild.fetch_roles()}
+                    roles={r.id:r for r in await asyncio.wait_for(i.guild.fetch_roles(),timeout=10)}
                     raw=getattr(m,'_roles',None)
-                    if raw is None or not set(raw)<=roles.keys() or i.guild.id not in roles or not (self.staff&set(raw)):raise ValueError()
+                    if raw is None or not set(raw)<=roles.keys() or not ({i.guild.id}|self.staff)<=roles.keys() or not (self.staff&set(raw)):raise ValueError()
                     bits=roles[i.guild.id].permissions.value
                     for rid in raw:bits|=roles[rid].permissions.value
                     p=discord.Permissions(bits)
                     if not (p.moderate_members or p.administrator):raise ValueError()
                 return True
-            except (discord.HTTPException,ValueError):
+            except (discord.HTTPException,ValueError,asyncio.TimeoutError):
                 await respond(i,'Aktuální oprávnění nelze ověřit.');return False
         @group.command(name='pravidla',description='Přehled pravidel a jejich skutečné aktivace')
         async def rules(i:discord.Interaction):

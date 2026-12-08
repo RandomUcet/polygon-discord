@@ -120,6 +120,7 @@ class Polygon(discord.Client):
         AUDIT.message(message)
         ids=GUARD.message(message) or []
         for cid in ids:await GUARD_REACTIONS.apply(message.guild,cid)
+    async def on_message_edit(self,before,after):GUARD.edited(before,after)
     async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
     async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
     async def on_raw_bulk_message_delete(self,payload):AUDIT.bulk_message(payload)

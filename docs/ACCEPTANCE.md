@@ -57,3 +57,5 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 Do not mark any of these complete based on this protocol, CI alone, or a zero-finding preflight. Existing production stays unchanged.
 
 Staging startup guard: see [STAGING.md](STAGING.md). Record the positive launch on the explicitly confirmed test guild and negative launch against production/missing or mismatched guild before marking PL-01 complete.
+
+Guard increment: exercise cached public message edit adding a listed URL, repeated edit/reconnect deduplication and ignored private/uncached edits; verify automatic warning denied for changed ownership, wrong source identity and unavailable/full audit queue. No link sanction.

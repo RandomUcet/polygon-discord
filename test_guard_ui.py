@@ -13,6 +13,7 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         self.audit=MagicMock();self.audit.active.return_value=True;self.audit.visible_public.return_value=True
         self.store=MagicMock();self.store.rules.return_value={k:{'enabled':False,'threshold':v[1],'window':v[2]} for k,v in RULES.items()}
         self.g=SimpleNamespace(id=123,owner_id=99,fetch_member=AsyncMock(),fetch_roles=AsyncMock())
+        self.bot.fetch_guild.return_value=self.g
         self.s=GuardService(self.bot,self.guild,self.audit,self.store,{'Moderator':5},False)
         async def respond(i,text):
             if i.response.is_done():await i.followup.send(text,ephemeral=True)
@@ -100,3 +101,39 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=10)
         await cmd(i,12,True)
         self.store.minimize.assert_not_called()
+
+    async def test_owner_drift_denies_policy(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=10)
+        await self.group.get_command('odkazy').callback(i,False,True)
+        self.store.configure.assert_not_called()
+    async def test_wrong_member_identity_denies_incident_read(self):
+        i=self.interaction();self.g.fetch_member.return_value=self.interaction(10).user
+        await self.group.get_command('fronta').callback(i)
+        self.store.list.assert_not_called()
+    async def test_rest_timeout_denies_policy(self):
+        import asyncio
+        i=self.interaction();self.g.fetch_member.side_effect=asyncio.TimeoutError()
+        await self.group.get_command('odkazy').callback(i,False,True)
+        self.store.configure.assert_not_called()
+    def test_cached_edit_checks_only_changed_public_content(self):
+        self.s.content_events=True
+        self.store.rules.return_value['links']['enabled']=True
+        a=MagicMock(spec=discord.Member);a.id=10;a.bot=False;a.roles=[]
+        before=SimpleNamespace(id=200,channel=SimpleNamespace(id=100),author=a,webhook_id=None,content='hello')
+        after=SimpleNamespace(**vars(before))
+        self.s.edited(before,after);self.store.link_message.assert_not_called()
+        after.content='https://bad.example'
+        self.s.edited(before,after)
+        self.store.link_message.assert_called_once_with(10,100,200,[],'https://bad.example')
+        self.store.message.assert_not_called()
+    def test_cached_edit_ignores_private_disabled_and_wrong_identity(self):
+        self.s.content_events=True
+        self.store.rules.return_value['links']['enabled']=True
+        a=MagicMock(spec=discord.Member);a.id=10;a.bot=False;a.roles=[]
+        before=SimpleNamespace(id=200,channel=SimpleNamespace(id=100),author=a,webhook_id=None,content='hello')
+        after=SimpleNamespace(**vars(before));after.content='https://bad.example'
+        self.audit.visible_public.return_value=False;self.s.edited(before,after)
+        self.audit.visible_public.return_value=True;self.s.content_events=False;self.s.edited(before,after)
+        self.s.content_events=True;after.id=201;self.s.edited(before,after)
+        self.store.link_message.assert_not_called()

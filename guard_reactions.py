@@ -18,20 +18,25 @@ class Reactions:
             uid=int(r['subject'])
             if uid in (g.owner_id,self.bot.user.id):return None
             try:
-                fresh={x.id:x for x in await g.fetch_roles()}
-                member=await g.fetch_member(uid)
+                owner=await asyncio.wait_for(self.bot.fetch_guild(g.id),timeout=10)
+                if owner.id!=g.id or owner.owner_id!=g.owner_id or uid==owner.owner_id:return None
+                fresh={x.id:x for x in await asyncio.wait_for(g.fetch_roles(),timeout=10)}
+                member=await asyncio.wait_for(g.fetch_member(uid),timeout=10)
                 raw=getattr(member,'_roles',None)
-                if member.bot or member.pending or member.is_timed_out() or raw is None or g.id not in fresh or not set(raw)<=fresh.keys():return None
+                if member.id!=uid or member.bot or member.pending or member.is_timed_out() or raw is None or not ({g.id}|self.protected|set(raw))<=fresh.keys():return None
                 if self.protected&set(raw):return None
                 bits=fresh[g.id].permissions.value
                 for rid in raw:bits|=fresh[rid].permissions.value
                 if discord.Permissions(bits).administrator:return None
-                c=await self.bot.fetch_channel(int(r['channel']))
-                if not self.audit.visible_public(c) or not c.permissions_for(member).view_channel:return None
+                c=await asyncio.wait_for(self.bot.fetch_channel(int(r['channel'])),timeout=10)
+                if not isinstance(c,discord.TextChannel) or c.id!=int(r['channel']) or c.guild.id!=g.id or not self.audit.visible_public(c) or not c.permissions_for(member).view_channel:return None
                 if not self.bot.is_ready() or g.unavailable or not self.audit.active():return None
                 # Check source identity using the triggering message. No content retained.
-                m=await c.fetch_message(int(r['message']))
-                if m.author.id!=uid or m.author.bot or m.webhook_id or m.edited_at is not None:return None
+                m=await asyncio.wait_for(c.fetch_message(int(r['message'])),timeout=10)
+                if m.id!=int(r['message']) or m.channel.id!=c.id or m.guild.id!=g.id or m.author.id!=uid or m.author.bot or m.webhook_id or m.edited_at is not None:return None
+                # Recheck ownership after the source read, before local commit.
+                owner=await asyncio.wait_for(self.bot.fetch_guild(g.id),timeout=10)
+                if owner.id!=g.id or owner.owner_id!=g.owner_id or uid==owner.owner_id:return None
                 if not self.bot.is_ready() or g.unavailable or not self.audit.active():return None
                 return self.store.automatic_warning(cid,self.bot.user.id,raw,c.id)
             except (discord.HTTPException,ValueError,TypeError,AttributeError,asyncio.TimeoutError,OSError) as exc:

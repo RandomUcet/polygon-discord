@@ -33,6 +33,7 @@ class Guard:
           resolved INTEGER
         );
         CREATE INDEX IF NOT EXISTS guard_open ON guard_incidents(state,id);
+        CREATE INDEX IF NOT EXISTS guard_message_lookup ON guard_incidents(rule,channel,message);
         """)
         if 'reaction' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_rules)')}:
             self.db.execute("ALTER TABLE guard_rules ADD COLUMN reaction TEXT NOT NULL DEFAULT 'signal'")
@@ -77,6 +78,9 @@ class Guard:
         if not rule['enabled']:return None
         count=len(matches(content,self.domains()))
         if not count:return None
+        # A message already represented by a link incident is not a new report,
+        # even after a gateway reconnect or a later edit.
+        if self.db.execute("SELECT 1 FROM guard_incidents WHERE rule='links' AND channel=? AND message=? LIMIT 1",(str(channel),str(message))).fetchone():return None
         now=self.monotonic();key=(uid,'links')
         q,last=self.windows.pop(key,(deque(maxlen=1),None))
         hit=last is None or now-last>=60
@@ -102,11 +106,13 @@ class Guard:
             # One automatic warning per person per 24 hours, across both rules.
             if self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND actor=? AND kind='warning' AND created>? LIMIT 1",(r['subject'],str(bot_id),now-86400)).fetchone():return None
             if self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND status IN ('executing','uncertain')",(r['subject'],)).fetchone():return None
+            # Do not create a sanction if its audit receipt cannot be queued.
+            # The entire transaction includes the warning, case link and audit.
+            if not self.audit._record('incidents','guard_auto_warning',r['subject'],cid,bot_id,now):return None
             reason=text(f"Automatické varování Polygon Guard: {RULES[r['rule']][0]}, zjištěno {r['observed']} při limitu {r['threshold']}. Incident #{cid}. Pokud byl kontext vyhodnocen nesprávně, můžeš podat odvolání.")
             case=self.db.execute("INSERT INTO sanctions(target,actor,kind,minutes,reason,status,created,updated) VALUES(?,?,'warning',0,?,'applied',?,?)",(r['subject'],str(bot_id),reason,now,now)).lastrowid
             self.db.execute("INSERT INTO moderation_events(case_id,actor,event,created) VALUES(?,?,'warning_recorded',?)",(case,str(bot_id),now))
             self.db.execute("UPDATE guard_incidents SET state='linked',reviewer=?,case_id=?,resolved=? WHERE id=? AND state='open'",(str(bot_id),case,now,cid))
-            self.audit._record('incidents','guard_auto_warning',r['subject'],cid,bot_id,now)
             return case
     def exemptions(self):
         return {(r['kind'],r['target']) for r in self.db.execute('SELECT * FROM guard_exemptions')}

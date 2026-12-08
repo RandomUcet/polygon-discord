@@ -65,3 +65,5 @@ Safety linkage follow-up: even a sanctioned member later promoted to moderator d
 Desk capacity and local note retention: common all-child category limit, current owner capacity/identity inventory, explicit held/linked/pending-safe local note minimization of older archived routine tickets. No Discord deletion or automatic cleanup, no global retention approval. Live checks and finite capacity policy remain open.
 
 Offline retention inventory: all eight verified snapshot stores, fixed allowlisted table counts and age bands, missing/unknown schema and known holds, no row values/IDs or writes to source. Supports owner decision, does not substitute for approved policy or live QA.
+
+Guard hardened command ownership/identity, automatic warning audit atomicity and source identity, cached edited-link detection with durable source deduplication. No additional content intent, history fetch or automatic punishment for links. External reputation and full raid controls remain open.

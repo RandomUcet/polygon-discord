@@ -69,3 +69,13 @@ class LinkGuardTests(unittest.TestCase):
         with patch('guard.MAX_DOMAINS',1):
             with self.assertRaises(ValueError):self.g.domain_change('other.example',True,B)
         with self.assertRaises(ValueError):self.g.reaction('links','warning',B)
+
+    def test_same_message_is_not_reported_again_after_restart_or_edit(self):
+        self.enable()
+        cid=self.g.link_message(A,CH,M,[],'https://bad.example/a')
+        self.assertIsNotNone(cid)
+        self.now=61
+        self.assertIsNone(self.g.link_message(A,CH,M,[],'https://bad.example/b'))
+        other=Guard(self.a,monotonic=lambda:self.now)
+        self.assertIsNone(other.link_message(A,CH,M,[],'https://bad.example/c'))
+        self.assertIsNotNone(other.link_message(A,CH,M+1,[],'https://bad.example/c'))
