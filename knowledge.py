@@ -88,7 +88,6 @@ class Knowledge:
                 if self.db.execute("SELECT COUNT(*) FROM knowledge WHERE author=? AND status='pending'",(str(author),)).fetchone()[0]>=5:raise ValueError('Máš pět návrhů čekajících na posouzení.')
                 self.db.execute("UPDATE knowledge SET title=?,summary=?,url=?,attribution=?,rights=?,status='pending',reviewer=NULL,note=NULL,revision=revision+1,consented=?,rights_reviewed=NULL,updated=? WHERE id=?",(title,summary,url,attribution,rights,now,now,aid))
         except sqlite3.IntegrityError:raise ValueError('Odkaz už je v katalogu nebo čeká na posouzení.') from None
-        emit(self.audit,'resources','resource_revised',object_id=aid)
         return self.get(aid)
     def review(self,aid,reviewer,approve,note='',expected_revision=None,rights_checked=False):
         note=clean(note,500,required=not approve)
@@ -101,7 +100,7 @@ class Knowledge:
             cur=self.db.execute("""UPDATE knowledge SET status=?,reviewer=?,note=?,updated=?,rights_reviewed=?
             WHERE id=? AND status='pending' AND author<>? AND revision=?""",('published' if approve else 'returned',str(reviewer),note,now,now if approve else None,aid,str(reviewer),row['revision']))
             if cur.rowcount!=1:raise ValueError('Stav návrhu se mezitím změnil.')
-        emit(self.audit,'resources','resource_published' if approve else 'resource_returned',object_id=aid)
+        if approve:emit(self.audit,'resources','resource_published',object_id=aid)
         return self.get(aid)
     def remove(self,aid,actor,staff=False,expected_revision=None):
         with self.db:

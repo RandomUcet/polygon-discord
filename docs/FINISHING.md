@@ -55,3 +55,5 @@ Moderation security increment: raw fresh role IDs and ownership checks, verified
 Moderation accepted appeal lifecycle: dedicated queue, explicit independent remediation, durable warning invalidation or read-only verified inactive timeout, member-visible note and audit event. No automatic Discord timeout removal; legacy accepted appeals are included. Live QA remains required.
 
 Knowledge lifecycle: same-ID returned proposal revision with renewed consent, revision-bound moderation, explicit rights-review evidence, public mapped forum references verified without copying messages. Legacy approvals are labeled. Live role/forum and desktop/mobile verification remain required.
+
+Native event discovery: on-demand actual Discord events, fresh role/channel ACL projection, public voice/stage or guild-only external events, explicit unavailable state, no registration duplication or storage. Existing calendar panel controls preserved and extended. Live staging remains required.

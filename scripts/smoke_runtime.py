@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not bot.bot.intents.members and not bot.bot.intents.message_content
         assert bot.bot._connection.member_cache_flags.voice and not bot.bot._connection.member_cache_flags.joined
         events=bot.bot.tree.get_command('akce',guild=bot.GUILD_OBJ)
-        assert {c.name for c in events.commands}=={'pripravit','schvalit','prehled','moje','fronta','poradam','detail','ucastnici','ukoncit','upozorneni','prilezitosti','prilezitost-pridat','prilezitost-detail','prilezitost-schvalit','prilezitost-stahnout'}
+        assert {c.name for c in events.commands}=={'pripravit','schvalit','prehled','discord','moje','fronta','poradam','detail','ucastnici','ukoncit','upozorneni','prilezitosti','prilezitost-pridat','prilezitost-detail','prilezitost-schvalit','prilezitost-stahnout'}
         obs=bot.bot.tree.get_command('observatory',guild=bot.GUILD_OBJ)
         assert {c.name for c in obs.commands}=={'fronta','detail','odlozit','stav','tyden','digest'}
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)

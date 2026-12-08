@@ -118,3 +118,24 @@ class KnowledgeUITests(unittest.IsolatedAsyncioTestCase):
         await self.invoke('posoudit',i,r['id'],True)
         await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
         self.assertEqual(self.store.get(r['id'])['status'],'pending')
+
+    async def test_native_public_forum_reference_approved_without_content_fetch(self):
+        gid=100000000000000001;pid=100000000000000002
+        r=self.store.submit(1,'Fórum','Popis',f'https://discord.com/channels/{gid}/{pid}','network','cs','reference','','Jen odkaz',True)
+        # A separate registration uses a real-shaped synthetic guild snowflake.
+        client=discord.Client(intents=discord.Intents.none());client.tree=app_commands.CommandTree(client)
+        self.addAsyncCleanup(client.close)
+        async def respond(i,text):await i.followup.send(text,ephemeral=True)
+        group=register(client,discord.Object(id=gid),self.roles,{'archive':20},self.store,
+            lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:i.guild.id==gid)
+        i=self.interaction(roles=(11,),guild_id=gid)
+        i.guild.default_role=discord.Object(id=gid)
+        forum=i.guild.get_channel(20);forum.id=20;forum.guild=i.guild
+        forum.permissions_for.return_value=SimpleNamespace(view_channel=True,read_message_history=True)
+        post=MagicMock(spec=discord.Thread);post.id=pid;post.guild=i.guild;post.parent_id=20;post.type=discord.ChannelType.public_thread
+        client.fetch_channel=AsyncMock(side_effect=lambda cid:{pid:post,20:forum}[cid])
+        await group.get_command('posoudit').callback(i,r['id'],True)
+        await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
+        self.assertEqual(self.store.get(r['id'])['status'],'published')
+        self.assertEqual(client.fetch_channel.await_count,2)
+        post.fetch_message.assert_not_called()

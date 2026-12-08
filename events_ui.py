@@ -1,8 +1,10 @@
 """Event catalogue and registration within the existing calendar access boundary."""
-import discord,time,json,logging
+import asyncio,discord,time,json,logging
 from pathlib import Path
 from discord import app_commands
 from events import TYPES,STATES,parse_time
+from permission_audit import Role,effective,missing
+from permission_audit_ui import acl
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=app_commands.Group(name='akce',description='Bezplatné akce Polygonu a registrace účastníků')
@@ -100,6 +102,51 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
     @group.command(name='prehled',description='Nadcházející schválené akce')
     async def upcoming(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):await listing(i,'public',strana)
+    async def native_listing(i,page):
+        if not read(i):return await respond(i,'Kalendář není dostupný.')
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            g=i.guild
+            member,role_rows,channel_rows,events=await asyncio.wait_for(asyncio.gather(
+                g.fetch_member(i.user.id),g.fetch_roles(),g.fetch_channels(),g.fetch_scheduled_events(with_counts=False)),timeout=15)
+            raw=getattr(member,'_roles',None)
+            fresh={r.id:Role(r.id,r.position,r.permissions.value) for r in role_rows}
+            if member.id!=i.user.id or member.bot or member.pending or raw is None or not ({g.id}|set(raw))<=fresh.keys():raise ValueError('Členství nelze ověřit.')
+            by_id={c.id:c for c in channel_rows}
+            calendar=by_id.get(channels['events'])
+            if not isinstance(calendar,discord.TextChannel) or calendar.guild.id!=g.id or missing(effective(fresh,g.id,raw,member.id,acl(calendar)),('view_channel',)):
+                raise ValueError('Kalendář není dostupný.')
+            now=discord.utils.utcnow();rows=[];seen=set()
+            for event in events:
+                if event.guild_id!=g.id or event.id in seen or event.privacy_level!=discord.PrivacyLevel.guild_only:continue
+                if event.status not in (discord.EventStatus.scheduled,discord.EventStatus.active) or (event.end_time is not None and event.end_time<=now):continue
+                if event.entity_type==discord.EntityType.external:
+                    if event.channel_id is not None:continue
+                    kind='Externí místo'
+                elif event.entity_type in (discord.EntityType.voice,discord.EntityType.stage_instance):
+                    c=by_id.get(event.channel_id)
+                    expected=discord.VoiceChannel if event.entity_type==discord.EntityType.voice else discord.StageChannel
+                    if not isinstance(c,expected) or c.guild.id!=g.id:continue
+                    try:
+                        ow=acl(c)
+                        # Even staff see only community-visible events here.
+                        if missing(effective(fresh,g.id,[],None,ow),('view_channel','connect')) or missing(effective(fresh,g.id,raw,member.id,ow),('view_channel','connect')):continue
+                    except ValueError:continue
+                    kind='Hlasová místnost' if event.entity_type==discord.EntityType.voice else 'Stage'
+                else:continue
+                if event.start_time is None or event.start_time.tzinfo is None:continue
+                rows.append((event.start_time,event.id,safe(event.name,180),kind,event.status))
+                seen.add(event.id)
+            rows.sort(key=lambda r:(r[0],r[1]))
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError,KeyError):
+            return await respond(i,'Nativní kalendář Discordu nelze ověřit. Nejde o potvrzení, že žádné akce nejsou.')
+        e=embed('Discord | Nativní akce',f'Strana {page} · události přímo z Discordu. Registrace, podmínky účasti a případná cena se řídí jejich pořadatelem. Polygon zde nevytváří rezervace.',0xC2AFE8,'COMMUNITY / NATIVE EVENTS')
+        for starts,eid,name,kind,status in rows[(page-1)*10:page*10]:
+            e.add_field(name=name or 'Událost',value=f"{'Probíhá' if status==discord.EventStatus.active else 'Naplánováno'} · {kind} · <t:{int(starts.timestamp())}:f>\n[Otevřít v Discordu](https://discord.com/events/{g.id}/{eid})",inline=False)
+        if not e.fields:e.add_field(name='Žádné položky',value='Na této straně nejsou ověřené dostupné nativní události.',inline=False)
+        await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+    @group.command(name='discord',description='Nativní naplánované události serveru přímo z Discordu')
+    async def native(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):await native_listing(i,strana)
     @group.command(name='moje',description='Tvoje registrace včetně čekací listiny')
     async def mine(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):await listing(i,'mine',strana)
     @group.command(name='fronta',description='Koncepty akcí čekající na kontrolu')
@@ -143,12 +190,14 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Nadcházející akce',style=discord.ButtonStyle.primary,custom_id='polygon:events:upcoming:v1')
         async def upcoming(self,i,button):await listing(i,'public',1)
+        @discord.ui.button(label='Discord akce',style=discord.ButtonStyle.secondary,custom_id='polygon:events:native:v1')
+        async def native(self,i,button):await native_listing(i,1)
         @discord.ui.button(label='Moje registrace',style=discord.ButtonStyle.secondary,custom_id='polygon:events:mine:v1')
         async def mine(self,i,button):await listing(i,'mine',1)
     bot.tree.add_command(group,guild=guild)
     return group,EventsPanel
 
-PANEL_IDS={'polygon:events:upcoming:v1','polygon:events:mine:v1'}
+PANEL_IDS={'polygon:events:upcoming:v1','polygon:events:mine:v1','polygon:events:native:v1'}
 FOOTERS={'POLYGON / FOUNDATION / EVENTS','POLYGON / EVENTS'}
 async def sync_events_panel(g,installer,channel_id,view_factory):
     """Only update components on the exact existing managed calendar message."""

@@ -90,7 +90,7 @@ class DomainAuditTests(unittest.TestCase):
         self.r.consent(cid,A,True);return cid
     def test_resource_only_public_transitions(self):
         cid=self.resource();self.assertEqual(self.a.due(),[])
-        self.k.review(cid,B,True);self.k.remove(cid,A)
+        self.k.review(cid,B,True,rights_checked=True);self.k.remove(cid,A)
         rows=self.a.due()
         self.assertEqual([x['event'] for x in rows],['resource_published','resource_removed'])
         self.assertNotIn('SECRET',str(rows));self.assertTrue(all(x['subject'] is None and x['actor'] is None for x in rows))
@@ -107,10 +107,15 @@ class DomainAuditTests(unittest.TestCase):
         cid=self.highlight();self.r.approve(cid,R);self.r.unvote(cid,B)
         self.assertEqual([x['event'] for x in self.a.due()],['highlight_published','highlight_withdrawn'])
     def test_paused_domain_not_logged(self):
-        self.a.pause();cid=self.resource();self.k.review(cid,B,True)
+        self.a.pause();cid=self.resource();self.k.review(cid,B,True,rights_checked=True)
         self.assertEqual(self.a.due(),[])
     def test_failed_audit_does_not_reverse_approval(self):
         audit=MagicMock();audit.record.side_effect=sqlite3.OperationalError('fail')
         self.k.audit=audit
-        cid=self.resource();self.k.review(cid,B,True)
+        cid=self.resource();self.k.review(cid,B,True,rights_checked=True)
         self.assertEqual(self.k.get(cid)['status'],'published')
+
+    def test_return_and_revision_stay_private(self):
+        cid=self.resource();self.k.review(cid,B,False,'Oprav')
+        self.k.revise(cid,A,1,'Nový','Popis','https://example.org/new','','Public link',True)
+        self.assertEqual(self.a.due(),[])
