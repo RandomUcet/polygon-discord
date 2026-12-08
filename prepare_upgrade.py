@@ -1,5 +1,5 @@
 """Offline upgrade rehearsal from verified snapshot; never launches a Discord session."""
-import argparse,asyncio,json,os,sqlite3,subprocess,sys,shutil
+import argparse,asyncio,os,sqlite3,subprocess,sys,shutil
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from core import GUILD,snowflake

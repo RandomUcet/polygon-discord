@@ -1,5 +1,5 @@
 """Explicit owner-controlled, per-channel raid containment. Never changes ACLs."""
-import asyncio,time,logging
+import asyncio,logging
 import discord
 from discord import app_commands
 from core import snowflake

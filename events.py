@@ -1,6 +1,6 @@
 """Free community events: durable registration and FIFO waitlist."""
 import sqlite3,time,unicodedata
-from datetime import datetime,timezone
+from datetime import datetime
 from pathlib import Path
 from event_notifications import schema,enqueue
 

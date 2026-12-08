@@ -1,7 +1,6 @@
 """Fetch current roles/channels and project bot access with Administrator stripped."""
 import io,json,logging,asyncio
 import discord
-from discord import app_commands
 from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,CASE,VOICE,audit_private_issues
 from core import STAFF,parse_ticket
 from community_roles import ALLOWED

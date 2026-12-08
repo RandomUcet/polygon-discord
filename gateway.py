@@ -1,7 +1,7 @@
 """Read-only, operator-configured infrastructure checks. No request URLs from Discord."""
 import argparse,asyncio,json,logging,os,re,time
 from dataclasses import dataclass
-from datetime import datetime,timezone
+from datetime import datetime
 from urllib.parse import urlsplit
 import aiohttp
 

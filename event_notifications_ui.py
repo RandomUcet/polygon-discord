@@ -1,7 +1,6 @@
 """Opt-in direct event notices; no unattended public posts."""
 import asyncio,time,logging
 import discord
-from discord import app_commands
 
 LOG=logging.getLogger('polygon.event_notifications')
 LABELS={'pending':'Čeká','sending':'Odesílá se','sent':'Odesláno','skipped':'Přeskočeno','unavailable':'DM nedostupná','uncertain':'Neověřené doručení'}

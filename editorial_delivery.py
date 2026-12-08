@@ -1,5 +1,4 @@
 """Positive-only delivery reconciliation; no history scan or resend."""
-import discord
 from experience import EDITORIAL
 
 def receipt_footer(article):

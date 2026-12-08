@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import discord
 from community_roles import ALLOWED
-from core import PUBLISH,STAFF
+from core import PUBLISH
 
 ADMIN=discord.Permissions(administrator=True).value
 VIEW=discord.Permissions(view_channel=True).value

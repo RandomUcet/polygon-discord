@@ -1,6 +1,5 @@
 """Owner-only diagnostics with explicit limits."""
 import discord
-from discord import app_commands
 
 LABELS={'digest':'Automatické souhrny','retention':'Retence auditu','audit':'Audit Centre','stats':'Statistiky Discordu','gateway':'Infrastructure Gateway','voice':'Dynamic Voice',
         'editorial':'Redakční doručování','observatory':'Observatory','notifications':'Upozornění akcí'}

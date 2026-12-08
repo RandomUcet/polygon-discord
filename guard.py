@@ -2,7 +2,7 @@
 import hashlib,json,time
 from collections import OrderedDict,deque
 from core import snowflake
-from guard_links import domain,matches,classify_links,MAX_DOMAINS
+from guard_links import domain,classify_links,MAX_DOMAINS
 
 RULES={
  'flood':('Zahlcení zprávami',8,8,3,30,2,60),
