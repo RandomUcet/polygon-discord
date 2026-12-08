@@ -257,7 +257,8 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         tickets=[c for c in current if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
         for c in tickets:
             if parse_ticket(c.topic)[0]==i.user.id:
-                existing_team=service_staff(base,fresh.values(),CASES.route(c.id,parse_ticket(c.topic)[1],ROLES))
+                try:existing_team=service_staff(base,fresh.values(),CASES.route(c.id,parse_ticket(c.topic)[1],ROLES))
+                except ValueError:return await respond(i,'Předchozí ticket čeká na ověření přístupu.')
                 if CASES.phase(c.id)=='closed':
                     m=CASES.meta(c.id)
                     if m['owner']!=str(i.user.id) or m['kind']!=parse_ticket(c.topic)[1]:return await respond(i,'Evidence případu neodpovídá kanálu. Kontaktuj správce.')
@@ -340,7 +341,7 @@ def case_embed(cid,kind):
     e.add_field(name='Oblast',value=ROUTING[kind],inline=True)
     e.add_field(name='Pověřený tým',value=', '.join(SPECIALISTS[kind]) if CASES.route(cid,kind,ROLES) else 'Moderace',inline=True)
     e.add_field(name='Řešitel',value=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato',inline=True)
-    e.add_field(name='Jak pokračovat',value='Doplň relevantní informace v této místnosti. Řešitel může měnit prioritu nebo předat případ. Pro historii, uzavření, znovuotevření a hodnocení použij příkazy /desk.',inline=False)
+    e.add_field(name='Jak pokračovat',value='Doplň relevantní informace v této místnosti. Řešitel může měnit prioritu nebo předat případ. Pro historii, uzavření, znovuotevření a hodnocení použij /desk. Souhlas s odborným týmem můžeš odvolat přes /desk odvolat-souhlas.',inline=False)
     e.add_field(name='Soukromí',value='Neuváděj přístupové údaje. Místnost vidí žadatel, moderátoři, bot a správci s Administrator. Pokud žadatel souhlasil, také pověřený odborný tým. Uzavření zachová kanál pouze pro čtení. Bot neuchovává vlastní přepis.',inline=False)
     return e
 
@@ -379,7 +380,8 @@ async def case_action(i,action):
         actor=await i.guild.fetch_member(i.user.id)
         fresh={r.id:r for r in await i.guild.fetch_roles()}
         raw=set(actor._roles)
-        extra=CASES.route(c.id,data[1],ROLES)
+        try:extra=CASES.route(c.id,data[1],ROLES)
+        except ValueError:return await respond(i,'Případ čeká na ověření přístupu.')
         if actor.id!=i.user.id or actor.bot or actor.pending or actor.is_timed_out() or not raw<=fresh.keys() or not (actor.id==i.guild.owner_id or raw & ({ROLES[n] for n in STAFF}|extra)) or CASES.phase(c.id)!='open':return await respond(i,'Případ nebo oprávnění již není dostupné.')
         team=service_staff(staff_roles(i.guild),fresh.values(),extra)
         requester=actor if actor.id==data[0] else await i.guild.fetch_member(data[0])

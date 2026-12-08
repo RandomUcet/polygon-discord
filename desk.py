@@ -45,6 +45,8 @@ class Desk(Cases):
         );
         CREATE INDEX IF NOT EXISTS desk_event_case ON desk_events(id,seq);
         """)
+        if 'revoking' not in {r['name'] for r in self.db.execute('PRAGMA table_info(desk_routing)')}:
+            self.db.execute('ALTER TABLE desk_routing ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0')
         self.db.commit()
     def event(self,cid,actor,action,note=None):
         self.db.execute('INSERT INTO desk_events(id,actor,action,note,created) VALUES(?,?,?,?,?)',(str(cid),str(actor),action,note,int(time.time())))
@@ -72,24 +74,48 @@ class Desk(Cases):
         if not ids:raise ValueError('Služba nemá specializovanou trasu.')
         if self.get(cid)['intro'] is not None:raise ValueError('Existující případ nelze rozšířit.')
         with self.db:
-            self.db.execute('INSERT INTO desk_routing VALUES(?,1,?)',(str(cid),json.dumps(sorted(ids))))
+            self.db.execute('INSERT INTO desk_routing(id,consent,role_ids) VALUES(?,1,?)',(str(cid),json.dumps(sorted(ids))))
             self.event(cid,owner,'specialist_consent')
-    def route(self,cid,kind,mapped):
+    def route_pending(self,cid):
+        r=self.db.execute('SELECT revoking FROM desk_routing WHERE id=?',(str(cid),)).fetchone()
+        return bool(r and r[0])
+    def route(self,cid,kind,mapped,allow_pending=False):
         import json
-        r=self.db.execute('SELECT role_ids FROM desk_routing WHERE id=?',(str(cid),)).fetchone()
+        r=self.db.execute('SELECT role_ids,revoking FROM desk_routing WHERE id=?',(str(cid),)).fetchone()
         if not r:return set()
-        ids=set(json.loads(r[0]))
+        if r['revoking'] and not allow_pending:raise ValueError('Odvolání souhlasu čeká na ověření.')
+        ids=set(json.loads(r['role_ids']))
         if not ids or ids!=route_ids(kind,mapped,True):raise ValueError('Směrování případu neodpovídá původním rolím.')
         return ids
+    def revoke_begin(self,cid,actor,kind,mapped):
+        m=self.meta(cid)
+        if not m or m['kind']!=kind or m['phase'] not in ('open','closed') or self.archive_state(cid)['pending'] or not self.route(cid,kind,mapped):
+            raise ValueError('Souhlas nelze v tomto stavu odvolat.')
+        with self.db:
+            if self.db.execute('UPDATE desk_routing SET revoking=1 WHERE id=? AND revoking=0',(str(cid),)).rowcount!=1:
+                raise ValueError('Souhlas se mezitím změnil.')
+            self.event(cid,actor,'specialist_revoke_requested')
+    def revoke_finish(self,cid,actor):
+        m=self.meta(cid)
+        if not m or m['phase'] not in ('open','closed') or self.archive_state(cid)['pending']:
+            raise ValueError('Případ není ve stabilním stavu.')
+        with self.db:
+            if self.db.execute('DELETE FROM desk_routing WHERE id=? AND revoking=1',(str(cid),)).rowcount!=1:
+                raise ValueError('Odvolání nečeká na ověření.')
+            # Return to the base moderation queue; never retain an assignment
+            # that may belong to a specialist who just lost access.
+            self.db.execute("UPDATE cases SET status='open',assignee=NULL WHERE id=?",(str(cid),))
+            self.db.execute('UPDATE desk_cases SET updated=? WHERE id=?',(int(time.time()),str(cid)))
+            self.event(cid,actor,'specialist_revoked')
     def phase(self,cid):
         r=self.meta(cid)
         return r['phase'] if r else 'open'
     def require(self,cid,phase='open'):
         r=self.meta(cid)
-        if not r or r['phase']!=phase:raise ValueError('Případ není v požadovaném stavu.')
+        if not r or r['phase']!=phase or self.route_pending(cid):raise ValueError('Případ není v požadovaném stavu.')
         return r
     def change(self,cid,action,actor,override=False):
-        if self.phase(cid)!='open':raise ValueError('Uzavřený nebo neověřený případ nelze měnit.')
+        if self.phase(cid)!='open' or self.route_pending(cid):raise ValueError('Uzavřený nebo neověřený případ nelze měnit.')
         cur=super().change(cid,action,actor,override)
         if self.meta(cid):
             with self.db:self.event(cid,actor,'workflow:'+action)

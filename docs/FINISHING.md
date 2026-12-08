@@ -45,3 +45,5 @@ Gateway contract review: confirmed current CYRIS and CYLAB intranet health contr
 Guard local retention increment: exact-ID owner preview and explicit minimization of old dismissed incidents, preserving linked/confirmed/open/held/containment records, atomic audit or rollback. No automatic action, no change to Discord copies or backups. Full domain retention and owner approval remain outstanding.
 
 Guard drift recovery: current owner can explicitly acknowledge independently modified slowmode, preserving before/applied/observed values and closing the tracking slot without editing Discord. Does not extend containment to ACL lockdown; live verification required.
+
+Desk specialist consent withdrawal: requester/current owner confirmation, exact ACL reduction, durable pending state, explicit retry only after verified original ACL or local completion after verified target ACL. Permission projection fails closed during pending withdrawal. No content deletion, no retroactive regrant; live QA remains required.

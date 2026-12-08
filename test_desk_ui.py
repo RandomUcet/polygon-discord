@@ -277,3 +277,55 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_ticket_cannot_get_new_route(self):
         self.store.db.execute("UPDATE desk_cases SET kind='lab'");self.store.db.commit()
         with self.assertRaises(ValueError):self.store.record_route(300,self.uid,'lab',self.mapped)
+
+    async def test_requester_revokes_specialist_acl_only_after_confirmation(self):
+        self.route_fixture()
+        self.store.save(300,'active',13,42)
+        await self.cmd('odvolat-souhlas',self.interaction(),False)
+        self.c.edit.assert_not_awaited()
+        await self.cmd('odvolat-souhlas',self.interaction(),True)
+        self.assertEqual({x.id for x in self.c.overwrites},{123,900,self.uid,111,112})
+        self.assertEqual(self.store.route(300,'lab',self.mapped),set())
+        self.assertEqual(self.store.get(300),{'status':'open','assignee':None,'intro':'42'})
+        self.c.edit.assert_awaited_once()
+        i=self.interaction(self.technician);await self.cmd('historie',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_revocation_denies_nonrequester_and_acl_drift(self):
+        self.route_fixture()
+        await self.cmd('odvolat-souhlas',self.interaction(self.technician),True)
+        self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        await self.cmd('odvolat-souhlas',self.interaction(),True)
+        self.c.edit.assert_not_awaited()
+        self.assertFalse(self.store.route_pending(300))
+    async def test_revocation_lost_response_reconciles_without_second_edit(self):
+        self.route_fixture()
+        async def edit(**kwargs):
+            self.c.overwrites=kwargs['overwrites']
+            raise RuntimeError('lost response')
+        self.c.edit.side_effect=edit
+        await self.cmd('odvolat-souhlas',self.interaction(),True)
+        self.assertTrue(self.store.route_pending(300))
+        with self.assertRaises(ValueError):self.store.route(300,'lab',self.mapped)
+        await self.cmd('odvolat-souhlas',self.interaction(),True)
+        self.assertFalse(self.store.route_pending(300))
+        self.c.edit.assert_awaited_once()
+    async def test_revocation_retry_requires_exact_original_and_confirmation(self):
+        self.route_fixture()
+        self.c.edit.side_effect=RuntimeError('lost response')
+        await self.cmd('odvolat-souhlas',self.interaction(),True)
+        self.assertTrue(self.store.route_pending(300))
+        await self.cmd('odvolat-souhlas',self.interaction(),False)
+        self.c.edit.assert_awaited_once()
+        async def edit(**kwargs):self.c.overwrites=kwargs['overwrites']
+        self.c.edit.side_effect=edit
+        await self.cmd('odvolat-souhlas',self.interaction(),True)
+        self.assertFalse(self.store.route_pending(300))
+        self.assertEqual(self.c.edit.await_count,2)
+    async def test_closed_revocation_preserves_readonly_acl(self):
+        self.route_fixture()
+        await self.confirm(self.interaction())
+        self.c.edit.reset_mock()
+        await self.cmd('odvolat-souhlas',self.interaction(),True)
+        self.assertEqual(self.store.phase(300),'closed')
+        self.assertTrue(detect_acl(self.c.overwrites,ticket_acl(self.g,self.requester,self.roles,False),ticket_acl(self.g,self.requester,self.roles,True)))
+        self.c.edit.assert_awaited_once()

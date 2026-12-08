@@ -1,5 +1,5 @@
 """Read-only closure, reopen and case workflow on existing private channels."""
-import logging
+import asyncio,logging
 import discord
 from discord import app_commands
 from core import parse_ticket
@@ -193,7 +193,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         try:g,c,actor,requester,m,*_=await context(i)
         except (ValueError,discord.HTTPException):return await respond(i,'Případ není dostupný.')
         e=embed('Historie případu',PHASES[m['phase']]+' · '+ROUTING[m['kind']]+' · '+PRIORITIES[m['priority']],0x83B9AA,'CASE / HISTORY')
-        labels={'specialist_consent':'Souhlas se zapojením týmu','archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
+        labels={'specialist_consent':'Souhlas se zapojením týmu','specialist_revoke_requested':'Zahájeno odvolání souhlasu','specialist_revoked':'Přístup odborného týmu odebrán','archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
         for row in store.history(c.id)[:8]:
             action=row['action']
             label=labels.get(action,'Změna řešitele' if action.startswith('transfer:') else 'Změna priority' if action.startswith('priority:') else 'Změna stavu')
@@ -227,6 +227,55 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             fresh=await bot.fetch_guild(i.guild.id)
             return m.id==i.guild.owner_id==fresh.owner_id and fresh.id==i.guild.id and eligible_staff(m)
         except (discord.HTTPException,ValueError):return False
+    @group.command(name='odvolat-souhlas',description='Žadatel nebo vlastník: odebrat odbornému týmu přístup k ticketu')
+    async def revoke(i:discord.Interaction,potvrdit:bool=False):
+        if not local(i) or i.user.is_timed_out():return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            try:
+                g=i.guild;fresh=await role_snapshot(g)
+                actor=await current_member(g,i.user.id,fresh)
+                c=await asyncio.wait_for(bot.fetch_channel(i.channel_id),timeout=10)
+                if not isinstance(c,discord.TextChannel) or c.id!=i.channel_id or c.guild.id!=g.id:
+                    raise ValueError('Případ není dostupný.')
+                data=parse_ticket(c.topic);m=store.meta(c.id)
+                if not data or not m or (m['owner'],m['kind'])!=(str(data[0]),data[1]) or m['phase'] not in ('open','closed'):
+                    raise ValueError('Případ není ve stabilním stavu.')
+                if actor.id!=data[0] and not await owner(i):raise ValueError('Pouze žadatel nebo vlastník.')
+                if actor.is_timed_out():raise ValueError('Případ není dostupný.')
+                placement=store.archive_state(c.id)
+                expected_parent=state.get('cases_archive' if placement['location']=='archive' else 'cases')
+                if placement['pending'] or not expected_parent or c.category_id!=expected_parent or (placement['location']=='archive' and m['phase']!='closed'):
+                    raise ValueError('Umístění případu nelze ověřit.')
+                extra=store.route(c.id,m['kind'],roles,allow_pending=True)
+                if not extra:raise ValueError('Odborný tým nemá evidovaný přístup.')
+                requester=actor if actor.id==data[0] else await current_member(g,data[0],fresh)
+                # Use fresh role objects; only recorded specialist overwrites are removed.
+                base=service_staff([],fresh.values(),staff_ids)
+                prior=ticket_acl(g,requester,service_staff(base,fresh.values(),extra),m['phase']=='closed')
+                target=ticket_acl(g,requester,base,m['phase']=='closed')
+                current=acl_shape(c.overwrites);pending=store.route_pending(c.id)
+                if current!=acl_shape(prior) and not (pending and current==acl_shape(target)):
+                    raise ValueError('Neočekávaná ACL; bot je nepřepíše.')
+                if not potvrdit:
+                    return await respond(i,'Odebere evidované role odborného týmu a vrátí případ moderaci. Dříve přečtené nebo zkopírované informace nelze vzít zpět; správci mohou mít nezávislý přístup. Potvrď potvrdit:true. Pokud změna čeká na ověření, nejprve zkontrolujeme skutečná ACL.')
+                if not pending:store.revoke_begin(c.id,actor.id,m['kind'],roles)
+                # A confirmed retry is permitted only after exact readback of
+                # the original ACL. If target already exists, finish locally.
+                if current!=acl_shape(target):
+                    try:await asyncio.wait_for(c.edit(overwrites=target,reason='POLYGON specialist consent withdrawal'),timeout=15)
+                    except (discord.HTTPException,asyncio.TimeoutError,RuntimeError):
+                        return await respond(i,'Odebrání nebylo ověřeno. Případ čeká na kontrolu; stejný příkaz ověří skutečná ACL před dalším výslovným potvrzením. Přístup může stále existovat.')
+                checked=await asyncio.wait_for(bot.fetch_channel(c.id),timeout=10)
+                if not isinstance(checked,discord.TextChannel) or checked.id!=c.id or checked.guild.id!=g.id or checked.category_id!=expected_parent or parse_ticket(checked.topic)!=data or acl_shape(checked.overwrites)!=acl_shape(target):
+                    raise ValueError('Odebrání nebylo ověřeno. Případ čeká na kontrolu; přístup může stále existovat.')
+                store.revoke_finish(c.id,actor.id)
+                try:await refresh(checked,m['kind'])
+                except (discord.HTTPException,ValueError,RuntimeError):
+                    LOG.warning('Case %s panel refresh failed after verified withdrawal',c.id)
+            except ValueError as exc:return await respond(i,str(exc))
+            except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Případ nelze ověřit; přístup může stále existovat.')
+        await respond(i,'Evidovaná oprávnění odborného týmu odebrána a ověřena. Případ je předán zpět moderaci; předchozí kopie informací zůstávají.')
     async def archive_category(g,create=False):
         expected=ticket_acl(g,None,staff_roles(g),True)
         cid=state.get('cases_archive')

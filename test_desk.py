@@ -60,3 +60,31 @@ class DeskTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.d.begin(1,20,'reopen','Důvod')
         self.d.begin(1,20,'close','Hotovo')
         with self.assertRaises(ValueError):self.d.begin(1,20,'close','Hotovo')
+
+    def route_fixture(self):
+        self.d.db.execute("UPDATE desk_cases SET kind='lab'")
+        self.d.db.execute("UPDATE cases SET intro=NULL")
+        self.d.db.commit()
+        mapped={'Infrastructure':101,'Engineering':102}
+        self.d.record_route(1,20,'lab',mapped)
+        return mapped
+    def test_revocation_persists_and_fails_closed(self):
+        mapped=self.route_fixture()
+        self.d.revoke_begin(1,20,'lab',mapped)
+        self.d.db.close();self.d=Desk(self.path)
+        self.assertTrue(self.d.route_pending(1))
+        with self.assertRaises(ValueError):self.d.route(1,'lab',mapped)
+        with self.assertRaises(ValueError):self.d.begin(1,20,'close','Hotovo')
+        self.assertEqual(self.d.route(1,'lab',mapped,allow_pending=True),{101,102})
+        self.d.revoke_finish(1,20)
+        self.assertFalse(self.d.route_pending(1))
+        self.assertEqual(self.d.route(1,'lab',mapped),set())
+        self.assertEqual(self.d.get(1)['status'],'open')
+        self.assertIsNone(self.d.get(1)['assignee'])
+        self.assertEqual(self.d.history(1)[0]['action'],'specialist_revoked')
+    def test_no_unrequested_revocation(self):
+        mapped=self.route_fixture()
+        with self.assertRaises(ValueError):self.d.revoke_finish(1,20)
+        self.assertEqual(self.d.route(1,'lab',mapped),{101,102})
+        self.d.begin(1,20,'close','Hotovo')
+        with self.assertRaises(ValueError):self.d.revoke_begin(1,20,'lab',mapped)

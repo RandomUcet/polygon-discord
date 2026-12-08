@@ -14,7 +14,7 @@ from permission_audit_ui import audit
 class ReadOnlyDesk:
     def __init__(self,path):
         self.rows={}
-        self.ids=set();self.placements={};self.routes={}
+        self.ids=set();self.placements={};self.routes={};self.pending_routes=set()
         if not path.exists():return
         db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)
         try:
@@ -25,9 +25,12 @@ class ReadOnlyDesk:
                 self.placements={r[0]:{'location':r[1],'pending':r[2]} for r in db.execute('SELECT id,location,pending FROM desk_archive')}
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_routing'").fetchone():
                 self.routes={r[0]:set(json.loads(r[1])) for r in db.execute('SELECT id,role_ids FROM desk_routing')}
+                if 'revoking' in {r[1] for r in db.execute('PRAGMA table_info(desk_routing)')}:
+                    self.pending_routes={r[0] for r in db.execute('SELECT id FROM desk_routing WHERE revoking=1')}
         finally:db.close()
     def route(self,cid,kind,mapped):
         from desk import route_ids
+        if str(cid) in self.pending_routes:raise ValueError('Odvolání souhlasu čeká na ověření.')
         ids=self.routes.get(str(cid),set())
         if ids and ids!=route_ids(kind,mapped,True):raise ValueError('Směrování nesouhlasí.')
         return ids
