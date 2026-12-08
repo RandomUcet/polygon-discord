@@ -134,6 +134,7 @@ def main():
         print(f'{len(rows)} roles; offline plan.');return
     if not args.guild:args.guild=input('Discord server ID: ').strip()
     if not re.fullmatch(r'\d{17,22}',args.guild):raise RuntimeError('Invalid guild ID')
+    if args.guild=='1579192544305221632':raise RuntimeError('Development builder must not target the existing production guild.')
     token=os.getenv('DISCORD_BOT_TOKEN','').strip() or getpass.getpass('Discord bot token (hidden): ').strip()
     if not token:raise RuntimeError('Missing token')
     run(args,token,rows,everyone)

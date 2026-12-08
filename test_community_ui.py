@@ -1,0 +1,218 @@
+"""Real discord.py UI callbacks against a simulated Discord guild (no network)."""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock,MagicMock
+import discord
+from discord import app_commands
+from community_ui import register
+
+class CommunityUITests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.client=discord.Client(intents=discord.Intents.none())
+        self.tree=app_commands.CommandTree(self.client)
+        self.bot=SimpleNamespace(tree=self.tree,user=SimpleNamespace(id=900))
+        self.guild_id=123
+        self.gobj=discord.Object(id=self.guild_id)
+        self.default=self.role(123,0)
+        self.target=self.role(101,2)
+        self.other=self.role(102,3)
+        self.top=self.role(901,9,discord.Permissions(manage_roles=True).value)
+        self.role_map={'Linux':101,'Networking':102,'Moderator':103,'Community':104}
+        self.member=self.make_member(10,[self.default,self.other])
+        self.me=self.make_member(900,[self.default,self.top],bot=True)
+        async def change_add(role,**kwargs):self.member.roles.append(role)
+        async def change_remove(role,**kwargs):self.member.roles=[r for r in self.member.roles if r.id!=role.id]
+        self.member.add_roles.side_effect=change_add;self.member.remove_roles.side_effect=change_remove
+        self.guild=SimpleNamespace(id=self.guild_id,
+            fetch_member=AsyncMock(side_effect=lambda uid:self.me if uid==900 else self.member),
+            fetch_roles=AsyncMock(return_value=[self.default,self.target,self.other,self.top]),
+            fetch_channels=AsyncMock(return_value=[]))
+        self.channels={}
+        for cid in (200,201):
+            c=MagicMock(spec=discord.TextChannel);c.id=cid;c.guild=self.guild;c.mention=f'<#{cid}>'
+            c.permissions_for.return_value=discord.Permissions(view_channel=True);self.channels[cid]=c
+        self.guild.get_channel=lambda cid:self.channels.get(cid)
+        self.nav=AsyncMock()
+        async def respond(i,text):await i.response.send_message(text,ephemeral=True)
+        self.view=register(self.bot,self.gobj,self.role_map,{'rules':200,'general':201},
+            lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,
+            lambda i:i.guild.id==self.guild_id,self.nav)
+
+    async def asyncTearDown(self):
+        await self.client.close()
+
+    def role(self,rid,position,bits=0,managed=False):
+        return SimpleNamespace(id=rid,position=position,permissions=discord.Permissions(bits),managed=managed)
+
+    def make_member(self,uid,roles,bot=False,pending=False,timed=False):
+        return SimpleNamespace(id=uid,roles=roles,bot=bot,pending=pending,
+            is_timed_out=lambda:timed,add_roles=AsyncMock(),remove_roles=AsyncMock())
+
+    def interaction(self,user=None,guild=None):
+        return SimpleNamespace(guild=guild or self.guild,user=user or self.member,
+            response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),defer=AsyncMock()),
+            followup=SimpleNamespace(send=AsyncMock()))
+
+    async def command(self,name,i):
+        await self.tree.get_command(name,guild=self.gobj).callback(i)
+
+    async def confirm_view(self,i,category='engineering',key='Linux'):
+        await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view']
+        selector=v.children[0]
+        selector._values=[category]
+        await selector.callback(i)
+        v=i.response.edit_message.call_args.kwargs['view']
+        selector=v.children[0]
+        selector._values=[key]
+        await selector.callback(i)
+        return i.response.edit_message.call_args.kwargs['view']
+
+    async def test_persistent_welcome_and_guide(self):
+        self.assertTrue(self.view().is_persistent())
+        i=self.interaction()
+        await self.command('zacni',i)
+        args=i.response.send_message.call_args.kwargs
+        self.assertTrue(args['ephemeral'])
+        self.assertIn('Zorientuj se',str(args['embed'].to_dict()))
+        self.assertIn('<#200>',str(args['embed'].to_dict()))
+
+    async def test_profile_only_voluntary_roles(self):
+        i=self.interaction(user=self.make_member(10,[self.default,self.other,self.role(103,8),self.role(104,1)]))
+        await self.command('profil',i)
+        args=i.response.send_message.call_args.kwargs
+        self.assertTrue(args['ephemeral'])
+        data=str(args['embed'].to_dict())
+        self.assertIn('Počítačové sítě',data)
+        self.assertNotIn('Moderator',data)
+        self.assertNotIn('Community',data)
+
+    async def test_pending_timed_out_and_wrong_guild(self):
+        for i in [self.interaction(user=self.make_member(10,[],pending=True)),
+                  self.interaction(user=self.make_member(10,[],timed=True)),
+                  self.interaction(guild=SimpleNamespace(id=999))]:
+            await self.command('role',i)
+            self.assertNotIn('view',i.response.send_message.call_args.kwargs)
+        self.guild.fetch_roles.assert_not_awaited()
+
+    async def test_only_mapped_categories_and_roles(self):
+        i=self.interaction()
+        await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view']
+        self.assertEqual({o.value for o in v.children[0].options},{'security','engineering'})
+        v.children[0]._values=['engineering']
+        await v.children[0].callback(i)
+        v=i.response.edit_message.call_args.kwargs['view']
+        self.assertEqual([o.value for o in v.children[0].options],['Linux'])
+
+    async def test_successful_add_preserves_other_roles(self):
+        i=self.interaction()
+        view=await self.confirm_view(i)
+        self.member.add_roles.assert_not_awaited()
+        await view.children[0].callback(i)
+        self.member.add_roles.assert_awaited_once_with(self.target,reason='POLYGON: dobrovolná profilová role',atomic=True)
+        self.assertEqual({r.id for r in self.member.roles},{123,101,102})
+        self.assertIn('Role byla přidána',i.followup.send.call_args.args[0])
+        self.assertEqual(self.guild.fetch_member.await_count,3)
+
+    async def test_successful_remove_only_selected(self):
+        self.member.roles.append(self.target)
+        i=self.interaction()
+        view=await self.confirm_view(i)
+        await view.children[0].callback(i)
+        self.member.remove_roles.assert_awaited_once_with(self.target,reason='POLYGON: odebrání dobrovolné profilové role',atomic=True)
+        self.assertEqual({r.id for r in self.member.roles},{123,102})
+
+    async def test_permission_drift_after_selection(self):
+        i=self.interaction()
+        view=await self.confirm_view(i)
+        self.target.permissions=discord.Permissions(administrator=True)
+        await view.children[0].callback(i)
+        self.member.add_roles.assert_not_awaited()
+        self.assertIn('není čistě profilová',i.followup.send.call_args.args[0])
+
+    async def test_channel_deny_blocks_even_removal(self):
+        self.member.roles.append(self.target)
+        i=self.interaction()
+        view=await self.confirm_view(i)
+        subject=discord.Object(id=101)
+        ow=discord.PermissionOverwrite(view_channel=False)
+        self.guild.fetch_channels.return_value=[SimpleNamespace(overwrites={subject:ow})]
+        await view.children[0].callback(i)
+        self.member.remove_roles.assert_not_awaited()
+        self.assertIn('kanálová oprávnění',i.followup.send.call_args.args[0])
+
+    async def test_confirm_bound_to_original_user(self):
+        i=self.interaction()
+        view=await self.confirm_view(i)
+        other=self.interaction(user=self.make_member(11,[]))
+        await view.children[0].callback(other)
+        self.guild.fetch_roles.assert_not_awaited()
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_pending_at_fresh_fetch(self):
+        i=self.interaction(user=self.make_member(10,[self.default,self.other]))
+        view=await self.confirm_view(i)
+        self.member.pending=True
+        await view.children[0].callback(i)
+        self.member.add_roles.assert_not_awaited()
+        self.assertIn('není nyní dostupný',i.followup.send.call_args.args[0])
+
+    async def test_repeat_confirmation_no_duplicate_change(self):
+        i=self.interaction()
+        view=await self.confirm_view(i)
+        await view.children[0].callback(i)
+        await view.children[0].callback(i)
+        self.member.add_roles.assert_awaited_once()
+
+    async def test_idempotent_when_role_changed_elsewhere(self):
+        i=self.interaction()
+        view=await self.confirm_view(i)
+        self.member.roles.append(self.target)
+        await view.children[0].callback(i)
+        self.member.add_roles.assert_not_awaited()
+        self.assertIn('už je nastavena',i.followup.send.call_args.args[0])
+
+    async def test_unavailable_category_rejected(self):
+        i=self.interaction()
+        await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view']
+        v.children[0]._values=['notifications']
+        await v.children[0].callback(i)
+        i.response.edit_message.assert_not_awaited()
+        self.guild.fetch_roles.assert_not_awaited()
+
+    async def test_guide_hides_inaccessible_channels_and_uses_real_command_id(self):
+        self.channels[200].permissions_for.return_value=discord.Permissions.none()
+        self.bot.command_ids={'role':100000000000000001}
+        i=self.interaction();await self.command('zacni',i)
+        card=str(i.response.send_message.call_args.kwargs['embed'].to_dict())
+        self.assertNotIn('<#200>',card);self.assertIn('<#201>',card)
+        self.assertIn('</role:100000000000000001>',card)
+    async def test_welcome_navigator_private_entry_and_pending_denial(self):
+        button=next(b for b in self.view().children if b.custom_id=='polygon:community:navigator:v1')
+        i=self.interaction();await button.callback(i);self.nav.assert_awaited_once_with(i)
+        j=self.interaction(user=self.make_member(10,[],pending=True));await button.callback(j)
+        self.nav.assert_awaited_once()
+    async def test_role_picker_back_and_cancel(self):
+        i=self.interaction()
+        await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['engineering']
+        await v.children[0].callback(i)
+        v=i.response.edit_message.call_args.kwargs['view']
+        await v.children[1].callback(i)
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+        v=await self.confirm_view(i);await v.children[1].callback(i)
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+        self.member.add_roles.assert_not_awaited()
+    async def test_role_success_returns_to_selection(self):
+        i=self.interaction();v=await self.confirm_view(i)
+        await v.children[0].callback(i)
+        follow=i.followup.send.call_args.kwargs['view']
+        await follow.children[0].callback(i)
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+    async def test_other_member_back_denied(self):
+        i=self.interaction();await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['engineering'];await v.children[0].callback(i)
+        v=i.response.edit_message.call_args.kwargs['view'];j=self.interaction(user=self.make_member(11,[]))
+        await v.children[1].callback(j);j.response.edit_message.assert_not_awaited()

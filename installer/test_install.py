@@ -54,7 +54,7 @@ class Tests(unittest.TestCase):
     f=Server()
     with tempfile.TemporaryDirectory() as d,contextlib.redirect_stdout(io.StringIO()):
         root=Path(d);build(f,GID,False,True,root);self.assertEqual(f.writes,0)
-        build(f,GID,True,True,root);counts=(len(f.roles),len(f.channels),sum(map(len,f.hooks.values())),sum(map(len,f.msgs.values())),len(f.threads),len(f.auto));self.assertEqual(counts,(96,48,6,12,6,3));self.assertTrue(f.on['enabled'])
+        build(f,GID,True,True,root);counts=(len(f.roles),len(f.channels),sum(map(len,f.hooks.values())),sum(map(len,f.msgs.values())),len(f.threads),len(f.auto));self.assertEqual(counts,(96,48,6,12,6,0));self.assertTrue(f.on['enabled'])
         build(f,GID,True,True,root);self.assertEqual(counts,(len(f.roles),len(f.channels),sum(map(len,f.hooks.values())),sum(map(len,f.msgs.values())),len(f.threads),len(f.auto)))
         self.assertTrue((root/'state'/f'{GID}-verified.json').exists());self.assertNotIn('fake-secret',''.join(p.read_text() for p in root.rglob('*.json')))
  def test_permission_separation(self):
@@ -85,4 +85,12 @@ class Tests(unittest.TestCase):
     f=Server();f.roles[1]['permissions']='0'
     with tempfile.TemporaryDirectory() as d,self.assertRaisesRegex(RuntimeError,'Administrator'):build(f,GID,True,True,Path(d))
     self.assertEqual(f.writes,0)
+ def test_native_automod_explicit_and_preserved(self):
+    f=Server()
+    with tempfile.TemporaryDirectory() as d,contextlib.redirect_stdout(io.StringIO()):
+        root=Path(d);build(f,GID,True,True,root,native_automod=True)
+        self.assertEqual(len(f.auto),3)
+        before=copy.deepcopy(f.auto)
+        build(f,GID,True,True,root)
+        self.assertEqual(f.auto,before)
 if __name__=='__main__':unittest.main()

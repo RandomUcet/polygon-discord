@@ -1,6 +1,19 @@
 """Local configuration and state, independent of Discord transport."""
-import json, os, re, tempfile
+import json, os, re, sqlite3, tempfile
 from pathlib import Path
+
+def connect_sqlite(path,*,foreign_keys=True,secure_delete=False,wal=False,busy_timeout=5000):
+    """Consistent resilient SQLite connection defaults for local Polygon stores."""
+    p=Path(path);p.parent.mkdir(parents=True,exist_ok=True)
+    db=sqlite3.connect(p)
+    db.row_factory=sqlite3.Row
+    db.execute(f'PRAGMA busy_timeout={int(busy_timeout)}')
+    if foreign_keys:db.execute('PRAGMA foreign_keys=ON')
+    if secure_delete:db.execute('PRAGMA secure_delete=ON')
+    if wal:
+        try:db.execute('PRAGMA journal_mode=WAL')
+        except sqlite3.OperationalError:pass
+    return db
 GUILD = 1579192544305221632
 STAFF = ('Administrator', 'Moderator')
 PUBLISH = {
@@ -60,3 +73,38 @@ class State:
             os.replace(tmp,self.path)
         finally:
             if os.path.exists(tmp):os.unlink(tmp)
+
+
+def staging_target(guild,confirmation,installer,data):
+    """Development-only live launch guard. Offline imports remain supported."""
+    if guild is None or confirmation is None or not installer or not data:
+        raise ValueError('Vývojová verze vyžaduje výslovné ID staging serveru, potvrzení a oddělené cesty.')
+    gid=snowflake(guild)
+    if gid==GUILD:raise ValueError('Vývojová verze nesmí být spuštěna na produkčním serveru.')
+    if snowflake(confirmation)!=gid:raise ValueError('Potvrzení staging serveru nesouhlasí.')
+    root=Path(data).resolve();install=Path(installer).resolve()
+    if root==install or root.is_relative_to(install) or install.is_relative_to(root):
+        raise ValueError('Staging data a instalační mapy musí být oddělené adresáře.')
+    if (root.parent/'upgrade-report.json').exists() or (root.parent/'manifest.json').exists():
+        raise ValueError('Offline migrační kopie nebo záloha není určena k přímému spuštění.')
+    load_install(install,gid)
+    if root.exists():
+        if not root.is_dir():raise ValueError('Staging data nejsou adresář.')
+        state=root/'state.json'
+        if state.is_symlink():raise ValueError('Staging stav nesmí být symbolický odkaz.')
+        if state.exists():State(state,gid)
+        elif any(p.name!='.runtime.lock' for p in root.iterdir()):
+            raise ValueError('Neprázdná data bez ověřeného ID serveru nelze spustit.')
+    return gid,install,root
+
+def bind_staging_state(root,gid):
+    """Called under exclusive_runtime before opening any database."""
+    state=root/'state.json'
+    if state.exists():
+        State(state,gid);return
+    if any(p.name!='.runtime.lock' for p in root.iterdir()):
+        raise ValueError('Neprázdná data bez ověřeného ID serveru nelze spustit.')
+    fd=os.open(state,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,'w') as stream:
+        json.dump({'guild':gid,'objects':{}},stream)
+        stream.flush();os.fsync(stream.fileno())

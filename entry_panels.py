@@ -1,0 +1,68 @@
+"""Owner-approved migration of missing entry panels into mapped channels."""
+import asyncio,logging
+import discord
+from design import footer
+
+LOG=logging.getLogger('polygon.panels')
+NONE=discord.AllowedMentions.none()
+
+class EntryPanels:
+    def __init__(self,bot,state,channels,views,embeds,seeds):
+        self.bot,self.state,self.channels,self.views,self.embeds,self.seeds=bot,state,channels,views,embeds,seeds
+    def target(self,g,key):
+        cid=self.state.get('panel') if key=='desk' else self.channels.get({'ideas':'suggestions'}.get(key,key))
+        ch=g.get_channel(cid)
+        typ=discord.ForumChannel if key in self.seeds else discord.TextChannel
+        return ch if isinstance(ch,typ) and ch.guild.id==g.id else None
+    async def verify(self,g,key,mid):
+        ch=self.target(g,key)
+        if ch is None:return 'channel-unavailable'
+        if key in self.seeds:
+            thread=await self.bot.fetch_channel(mid)
+            if not isinstance(thread,discord.Thread) or thread.guild.id!=g.id or thread.parent_id!=ch.id or thread.owner_id!=self.bot.user.id:return 'unmanaged-thread'
+            if thread.archived or thread.locked:return 'archived-or-locked'
+            m=await thread.fetch_message(thread.id)
+            if m.content!=self.seeds[key]:return 'unmanaged-message'
+        else:
+            m=await ch.fetch_message(mid)
+            if m.content:return 'unmanaged-message'
+        if m.author.id!=self.bot.user.id or m.webhook_id is not None or len(m.embeds)!=1 or m.embeds[0].footer.text!=footer('ENTRY / '+key.upper()):return 'unmanaged-message'
+        if any(not getattr(row,'children',None) for row in m.components):return 'custom-components-preserved'
+        ids=[getattr(c,'custom_id',None) for row in m.components for c in row.children]
+        expected={c.custom_id for c in self.views[key]().children if getattr(c,'custom_id',None)}
+        return 'already-current' if len(ids)==len(set(ids)) and set(ids)==expected else 'custom-components-preserved'
+    async def existing(self,g,key):
+        mid=self.state.get('entry_'+key)
+        if mid:
+            try:return await asyncio.wait_for(self.verify(g,key,mid),timeout=15)
+            except (discord.HTTPException,asyncio.TimeoutError,ValueError,AttributeError):return 'unavailable'
+        if self.state.get('entry_pending_'+key):return 'entry-pending'
+        return None
+    async def publish(self,g,key):
+        status=await self.existing(g,key)
+        if status is not None:return status
+        ch=self.target(g,key)
+        if ch is None:return 'channel-unavailable'
+        if key in self.seeds and getattr(ch.flags,'require_tag',False):return 'entry-tag-required'
+        view=self.views[key]()
+        e=self.embeds[key]().set_footer(text=footer('ENTRY / '+key.upper()))
+        # Never resend an uncertain remote creation after a crash.
+        self.state.put('entry_pending_'+key,ch.id)
+        try:
+            if key in self.seeds:
+                result=await asyncio.wait_for(ch.create_thread(name=e.title,content=self.seeds[key],embed=e,view=view,allowed_mentions=NONE),timeout=25)
+                mid=result.thread.id
+            else:
+                result=await asyncio.wait_for(ch.send(embed=e,view=view,allowed_mentions=NONE),timeout=25)
+                mid=result.id
+            self.state.put('entry_'+key,mid)
+            status=await self.existing(g,key)
+            return 'created' if status=='already-current' else status
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,OSError,AttributeError) as exc:
+            LOG.warning('Entry panel %s requires verification: %s',key,type(exc).__name__)
+            return 'entry-pending'
+    async def attach(self,g,key,mid):
+        if self.state.get('entry_'+key) or not self.state.get('entry_pending_'+key):raise ValueError('Panel nemá rozpracovanou inicializaci.')
+        if await asyncio.wait_for(self.verify(g,key,mid),timeout=15)!='already-current':raise ValueError('Identita zprávy nesouhlasí.')
+        self.state.put('entry_'+key,mid)
+        return 'already-current'

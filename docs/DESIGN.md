@@ -1,0 +1,15 @@
+# Polygon runtime design system
+
+Development candidate. Five existing runtime accent tokens in design.py: gold (general/operations), teal (learning/help), blue (technology), violet (community), red (moderation/security). These preserve the existing palette, not a claim of approved official artwork. Text carries meaning independently of color. Shared embed factory preserves exact legacy footer and existing persistent component IDs; no automatic replacement of user-customized seed panels.
+
+Navigator has member, team and owner-specific Control Centre sections, visibility-based channel references, explicit refresh, user-bound private views and native clickable command mentions based on actual guild sync results. Unknown/unsynced paths remain readable text, not guessed IDs. Staff without ownership sees only authorized diagnostics; navigation is advisory and commands still authorize separately. No global command sync. No new application, token or guild.
+
+Layout: compact headings, one purpose per field, concise Czech copy, no gratuitous decoration, no fabricated numbers. Discord field/title/description/total limits validated for navigator; other modules still require representative data and live desktop/mobile review. Official avatar/banner files not available in this increment; no invented logo. Existing webhook avatar inheritance remains unchanged. Do not equate offline component validation with actual Discord rendering.
+
+First-look onboarding: the existing welcome panel gains a persistent Navigator button, retaining its two original component IDs and exact message identity/content. Personal guide links only visible mapped text/forum channels and uses real synchronized command mentions. Role picker has a user-bound return path from category, cancellation and result; each role still requires its own confirmation and independent ACL validation. Profile copy distinguishes the private view from Discord-visible role membership. Existing custom panel controls remain untouched. Live mobile/desktop review still required.
+
+Preview service status: /stav identifies the 3.0 development branch while retaining the historical runtime version, and reports the last startup result for all five managed entry panels. Existing custom content, missing maps, archived posts, unavailable results and timeouts are not counted as attached. Startup results are not continuous ACL or availability monitoring; an optional panel failure does not block unrelated commands. No private IDs or error payloads displayed.
+
+Operational UX: five grouped owner workload fields and a separate private four-field moderator workbench, direct synced command links, no identities or unrelated staff queues, no invented operational health. Existing digest format preserved.
+
+Moderation workbench now connects directly to private case selection, refresh, older-ID pagination and return from detail. Current filtered membership is checked before opening a selected case; action hints are based on existing commands, never a bypass of authorization. Personal and staff case content remain distinct.

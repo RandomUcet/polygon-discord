@@ -1,56 +1,181 @@
-import asyncio, logging, os, sys, math
+import asyncio, logging, os, sys, math, sqlite3
+from editorial import Editorial
+from editorial_delivery import receipt_footer,matches as matches_delivery
+from publication_access import PublicationAccess
+from design import embed, GOLD as ACCENT, command_index, panel_lines, panels_complete, validate_embed, command_links
+from audit_stream import AuditStream
+from audit_stream_ui import AuditService
+from audit_sources import Sources
+from audit_retention import Retention,RetentionService
+from guard import Guard
+from guard_containment import Containment,ContainmentService
+from guard_ui import GuardService
+from guard_reactions import Reactions
+from worker_health import WorkerHealth, stop_workers
+from worker_health_ui import register as register_worker_health
+from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
+from entry_panels import EntryPanels
+from permission_audit_ui import register as register_permission_audit
+from challenges import Challenges
+from challenge_ui import register as register_challenges, sync_challenge_panel
+from observatory import Observatory
+from observatory_ui import ObservatoryService
+from events import Events
+from opportunities import Opportunities
+from opportunities_ui import register as register_opportunities
+from event_notifications import Notices
+from event_notifications_ui import NotificationService
+from events_ui import register as register_events, sync_events_panel
+from voice import VoiceRooms
+from voice_ui import DynamicVoice
+from culture import Culture
+from recognition import Recognition
+from intelligence import Intelligence
+from digests import Digests
+from digest_ui import DigestService
+from gateway import Gateway,config as gateway_config
+from gateway_ui import register as register_gateway
+from intelligence_ui import register as register_intelligence
+from recognition_ui import register as register_recognition
+from culture_ui import register as register_culture, sync_ideas_panel
+from desk import Desk, PHASES, PRIORITIES, ROUTING, SPECIALISTS, route_ids,CATEGORY_LIMIT,category_usage
+from desk_ui import register as register_desk, ticket_acl, detect_acl, service_staff, verified_queue_actor, queue_rows, queue_page
+from moderation import Moderation
+from moderation_ui import register as register_moderation
+from knowledge import Knowledge
+from knowledge_ui import register as register_knowledge
+from community_ui import register as register_community, sync_welcome_panel
 from pathlib import Path
 import discord
 from discord import app_commands
 from discord.ext import tasks
 from core import *
-from experience import VERSION, SERVICES, STATUS, EDITORIAL, Cases, valid_source
+from experience import VERSION, SERVICES, STATUS, EDITORIAL, valid_source
 LOG=logging.getLogger('polygon')
 GUILD_ID=int(os.environ.get('POLYGON_GUILD', GUILD))
 GUILD_OBJ=discord.Object(id=GUILD_ID)
 INSTALL=Path(os.environ['POLYGON_INSTALLER'])
 ROLES, CHANNELS=load_install(INSTALL,GUILD_ID)
 STATE=State(Path(os.environ.get('POLYGON_DATA','data'))/'state.json',GUILD_ID)
-CASES=Cases(Path(os.environ.get('POLYGON_DATA','data'))/'cases.sqlite3')
+CASES=Desk(Path(os.environ.get('POLYGON_DATA','data'))/'cases.sqlite3')
+ARTICLES=Editorial(Path(os.environ.get('POLYGON_DATA','data'))/'editorial.sqlite3')
+KNOWLEDGE=Knowledge(Path(os.environ.get('POLYGON_DATA','data'))/'knowledge.sqlite3')
+MODERATION=Moderation(Path(os.environ.get('POLYGON_DATA','data'))/'moderation.sqlite3')
+MODERATION.recover()
+CULTURE=Culture(Path(os.environ.get('POLYGON_DATA','data'))/'culture.sqlite3')
+VOICE_ROOMS=VoiceRooms(Path(os.environ.get('POLYGON_DATA','data'))/'voice.sqlite3')
+EVENTS=Events(Path(os.environ.get('POLYGON_DATA','data'))/'events.sqlite3')
+CHALLENGES=Challenges(Path(os.environ.get('POLYGON_DATA','data'))/'challenges.sqlite3')
 WELCOME=os.environ.get('POLYGON_WELCOME','0')=='1'
+AUDIT_MEMBERS=os.environ.get('POLYGON_AUDIT_MEMBERS','0')=='1'
+MOD_GUARD=os.environ.get('POLYGON_MOD_GUARD','0')=='1'
+GUARD_LINKS=os.environ.get('POLYGON_GUARD_LINKS','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
-ACCENT=0xE6C57C
 
-def embed(title, description, color=ACCENT, section='COMMUNITY'):
-    e=discord.Embed(title=title,description=description,color=color)
-    e.set_footer(text='POLYGON  /  '+section+'  •  Technologie patří všem.')
-    return e
 
 class Polygon(discord.Client):
     def __init__(self):
-        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME
-        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags.none(),chunk_guilds_at_startup=False)
-        self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False
+        intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True;intents.message_content=GUARD_LINKS
+        super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
+        self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None
     async def setup_hook(self):
-        self.add_view(TicketPanel()); self.add_view(ClosePanel())
+        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel())
         # Never sync global commands or touch another guild.
-        await self.tree.sync(guild=GUILD_OBJ)
+        self.command_ids=command_index(await self.tree.sync(guild=GUILD_OBJ))
     async def on_ready(self):
         try:
             async with self.lock:
                 if not self.installed:
                     g=self.get_guild(GUILD_ID)
                     if not g: raise RuntimeError('Bot není na cílovém serveru')
-                    await setup(g); self.installed=True
+                    await sync_all_panels(g)
+                    if not panels_complete(self.panel_results):LOG.warning('Některé panely nejsou ověřeny nebo byly zachovány na žádost správce. Zkontroluj /stav.')
+                    await GUARD.refresh_invites(g)
+                    self.installed=True
             if not stats.is_running():stats.start()
+            if not audit_worker.is_running():audit_worker.start()
+            if not retention_worker.is_running():retention_worker.start()
+            if not digest_worker.is_running():digest_worker.start()
+            if any(e.url for e in GATEWAY.endpoints.values()) and not gateway_worker.is_running():gateway_worker.start()
+            if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
+            if not voice_worker.is_running():voice_worker.start()
+            if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
+            if not editorial_worker.is_running():
+                ARTICLES.recover();editorial_worker.start()
         except Exception:
             LOG.exception('Inicializace selhala. Ukončuji; stav zůstává uložen.')
             await self.close();raise
         LOG.info('POLYGON ONLINE / version %s / guild %s',VERSION,GUILD_ID)
+    async def close(self):
+        await stop_workers(WORKERS.values())
+        await super().close()
+    async def on_disconnect(self):
+        VOICE_ROOMS.reset_observations()
+        GUARD_STORE.reset()
+        GUARD.invites.reset()
+    async def on_voice_state_update(self,member,before,after):
+        AUDIT.voice_change(member,before,after)
+        await VOICE.joined(member,before,after)
+    async def on_message(self,message):
+        if not GUARD_STORE.rules().get('flood',{}).get('enabled'):
+            AUDIT.message(message)
+        ids=GUARD.message(message) or []
+        for cid in ids:await GUARD_REACTIONS.apply(message.guild,cid)
+    async def on_message_edit(self,before,after):GUARD.edited(before,after)
+    async def on_raw_message_edit(self,payload):AUDIT.raw_message(payload,'message_edit')
+    async def on_raw_message_delete(self,payload):AUDIT.raw_message(payload,'message_delete')
+    async def on_raw_bulk_message_delete(self,payload):AUDIT.bulk_message(payload)
+    async def on_invite_create(self,invite):
+        AUDIT_SOURCES.invite(invite,'invite_created')
+        GUARD.invites.created(invite)
+    async def on_invite_delete(self,invite):
+        AUDIT_SOURCES.invite(invite,'invite_deleted')
+        GUARD.invites.deleted(invite)
+    async def on_guild_role_update(self,before,after):AUDIT_SOURCES.role(before,after)
+    async def on_guild_channel_update(self,before,after):AUDIT_SOURCES.channel(before,after)
+    async def on_member_remove(self,member):
+        if AUDIT_MEMBERS:AUDIT.member_event(member,'member_leave')
+    async def on_member_update(self,before,after):
+        if AUDIT_MEMBERS:AUDIT.roles_changed(before,after)
     async def on_member_join(self, member):
+        if AUDIT_MEMBERS:AUDIT.member_event(member,'member_join')
+        await GUARD.join_with_attribution(member)
         if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed:return
         try:
             ch=member.guild.get_channel(CHANNELS['general'])
             if isinstance(ch,discord.TextChannel):
-                await ch.send(embed=welcome_embed(member))
+                await ch.send(embed=welcome_embed(member),view=WelcomeView(),allowed_mentions=NO_MENTIONS)
         except discord.HTTPException: LOG.warning('Uvítání se nepodařilo odeslat.')
 
 bot=Polygon()
+
+async def sync_all_panels(g):
+    bot.panel_results.clear();bot.panel_checked_at=None
+    bot.panel_results['desk']=await setup(g)
+    checks=(
+        ('welcome',lambda:sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView)),
+        ('ideas',lambda:sync_ideas_panel(bot,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)),
+        ('events',lambda:sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel)),
+        ('challenges',lambda:sync_challenge_panel(bot,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel)),
+    )
+    for name,check in checks:
+        try:bot.panel_results[name]=await asyncio.wait_for(check(),timeout=30)
+        except asyncio.TimeoutError:bot.panel_results[name]='timeout'
+        LOG.info('Panel %s: %s',name,bot.panel_results[name])
+    for key in ENTRY_PANELS.views:
+        status=await ENTRY_PANELS.existing(g,key)
+        if status is not None:bot.panel_results[key]=status
+    bot.panel_checked_at=discord.utils.utcnow()
+    return dict(bot.panel_results)
+
+async def initialize_entry_panels(g):
+    async with bot.lock:
+        await sync_all_panels(g)
+        for key in ENTRY_PANELS.views:
+            if bot.panel_results.get(key) in ('not-configured','custom-components-preserved','unmanaged-message','unmanaged-thread','archived-or-locked','entry-tag-required'):
+                bot.panel_results[key]=await ENTRY_PANELS.publish(g,key)
+        bot.panel_checked_at=discord.utils.utcnow()
+        return dict(bot.panel_results)
 
 def check_guild(i):return i.guild is not None and i.guild.id==GUILD_ID and isinstance(i.user,discord.Member)
 def is_staff(i):return check_guild(i) and authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,STAFF)
@@ -109,11 +234,18 @@ async def setup(g):
     if not panel.permissions_for(g.default_role).view_channel or panel.permissions_for(g.default_role).send_messages:raise RuntimeError('Panel musí být veřejný a pouze pro čtení.')
     if not STATE.get('panel_message'):
         m=await panel.send(embed=desk_embed(),view=TicketPanel());STATE.put('panel_message',m.id)
+        panel_result='created'
     else:
         m=await panel.fetch_message(STATE.get('panel_message'))
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
-        await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
+        if safe_ticket_panel(m,g.me.id):
+            await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
+            panel_result='updated'
+        else:
+            LOG.warning('Ticket panel contains custom content or components; preserved without changes.')
+            panel_result='custom-components-preserved'
     LOG.info('Setup verified: statistics, ticket panel, private log and category')
+    return panel_result
 
 def verify_private(g,ch,requester=None):
     expected={g.default_role.id,g.me.id,*[r.id for r in staff_roles(g)]}
@@ -126,33 +258,71 @@ def verify_private(g,ch,requester=None):
 
 @tasks.loop(minutes=10)
 async def stats():
-    try:
-        g=bot.get_guild(GUILD_ID);fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
-        for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
-            c=g.get_channel(STATE.get(k))
-            if isinstance(c,discord.VoiceChannel) and c.category_id==STATE.get('live') and c.name!=name:await c.edit(name=name,reason='POLYGON statistics')
-    except (discord.HTTPException,AttributeError):LOG.warning('Aktualizace statistik selhala.')
+    if bot.installed and bot.is_ready():await HEALTH.run('stats',update_stats)
+
+async def update_stats():
+    g=bot.get_guild(GUILD_ID)
+    if g is None or g.unavailable:raise RuntimeError('Guild unavailable')
+    fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
+    for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
+        c=g.get_channel(STATE.get(k))
+        if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):raise RuntimeError('Statistics channel unavailable')
+        if c.name!=name:await c.edit(name=name,reason='POLYGON statistics')
 
 async def respond(i,text):
     if i.response.is_done():await i.followup.send(text,ephemeral=True)
     else:await i.response.send_message(text,ephemeral=True)
 
-async def open_ticket(i,kind,subject,details):
+async def open_ticket(i,kind,subject,details,specialist=False):
     if not check_guild(i) or not bot.installed or kind not in TICKET_TYPES:return await respond(i,'Služba není dostupná.')
     if not (3<=len(subject)<=100 and 10<=len(details)<=1500):return await respond(i,'Vyplň předmět (3–100 znaků) a popis (10–1500 znaků).')
     if i.user.bot or getattr(i.user,'pending',False):return await respond(i,'Nejdřív dokonči vstup na server.')
     await i.response.defer(ephemeral=True,thinking=True)
     async with bot.lock:
-        g=i.guild;cat=await bot.fetch_channel(STATE.get('cases'))
-        if not isinstance(cat,discord.CategoryChannel):return await respond(i,'Ticket systém není připraven.')
+        g=i.guild
+        try:requester=await g.fetch_member(i.user.id)
+        except discord.HTTPException:return await respond(i,'Členství nelze ověřit.')
+        if requester.id!=i.user.id or requester.bot or requester.pending:return await respond(i,'Nejdřív dokonči vstup na server.')
+        fresh={r.id:r for r in await g.fetch_roles()}
+        base=staff_roles(g)
+        if not {r.id for r in base}<=fresh.keys():return await respond(i,'Chybí bezpečnostní role.')
+        team=service_staff(base,fresh.values(),route_ids(kind,ROLES,specialist))
+        cat=await bot.fetch_channel(STATE.get('cases'))
+        if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Ticket systém není připraven.')
         verify_private(g,cat)
-        tickets=[c for c in await g.fetch_channels() if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
+        current=await g.fetch_channels()
+        for row in CASES.db.execute("SELECT d.id FROM desk_cases d JOIN desk_archive a ON a.id=d.id WHERE d.owner=? AND a.pending IS NOT NULL",(str(i.user.id),)):
+            return await respond(i,'Předchozí ticket čeká na ověření přesunu.')
+        if CASES.db.execute('SELECT 1 FROM desk_cases d JOIN desk_routing r ON r.id=d.id WHERE d.owner=? AND r.revoking=1 LIMIT 1',(str(i.user.id),)).fetchone():
+            return await respond(i,'Předchozí ticket čeká na ověření odvolání souhlasu.')
+        tickets=[c for c in current if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
         for c in tickets:
             if parse_ticket(c.topic)[0]==i.user.id:
-                verify_private(g,c,i.user.id);return await respond(i,f'Již máš otevřený ticket: {c.mention}')
-        if len(tickets)>=40:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
-        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=private_ows(g,i.user),reason='POLYGON private support request')
-        verify_private(g,c,i.user.id)
+                try:existing_team=service_staff(base,fresh.values(),CASES.route(c.id,parse_ticket(c.topic)[1],ROLES))
+                except ValueError:return await respond(i,'Předchozí ticket čeká na ověření přístupu.')
+                if CASES.phase(c.id)=='closed':
+                    m=CASES.meta(c.id)
+                    if m['owner']!=str(i.user.id) or m['kind']!=parse_ticket(c.topic)[1]:return await respond(i,'Evidence případu neodpovídá kanálu. Kontaktuj správce.')
+                    try:
+                        if not detect_acl(c.overwrites,ticket_acl(g,requester,existing_team,False),ticket_acl(g,requester,existing_team,True)):raise ValueError('ACL')
+                    except ValueError:return await respond(i,'Uzavřený případ nemá očekávaná oprávnění. Kontaktuj správce.')
+                    continue
+                if CASES.phase(c.id)!='open':return await respond(i,'Předchozí ticket čeká na ověření správce.')
+                try:
+                    if detect_acl(c.overwrites,ticket_acl(g,requester,existing_team,False),ticket_acl(g,requester,existing_team,True)):raise ValueError('ACL')
+                except ValueError:return await respond(i,'Otevřený případ nemá očekávaná oprávnění. Kontaktuj správce.')
+                existing_kind=parse_ticket(c.topic)[1]
+                # Urgent safety reports are never blocked by an unrelated open routine ticket.
+                if kind=='safety' and existing_kind!='safety':continue
+                if kind!='safety' and existing_kind=='safety':continue
+                return await respond(i,f'Již máš otevřený ticket: {c.mention}')
+        if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
+        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='POLYGON private support request')
+        c=await bot.fetch_channel(c.id)
+        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
+        if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise RuntimeError('Nový ticket není otevřený.')
+        CASES.save(c.id,'open');CASES.track(c.id,i.user.id,kind)
+        if specialist and kind in SPECIALISTS:CASES.record_route(c.id,i.user.id,kind,ROLES)
         m=await c.send(embeds=[case_embed(c.id,kind),intake_embed(subject,details)],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
         CASES.save(c.id,'open',intro=m.id)
         await audit(g,f'Otevřen ticket `{c.id}` | žadatel `{i.user.id}` | typ `{kind}`')
@@ -163,23 +333,44 @@ async def audit(g,text):
     if isinstance(c,discord.TextChannel):
         verify_private(g,c);e=embed('Záznam komunitní služby',text,0x6E7D89,'OPERATIONS / AUDIT');e.timestamp=discord.utils.utcnow();await c.send(embed=e,allowed_mentions=NO_MENTIONS)
 
+def readable_ticket(i):
+    parents={STATE.get('cases'),STATE.get('cases_archive')}-{None}
+    if not check_guild(i) or not bot.installed or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id not in parents:return False
+    data=parse_ticket(i.channel.topic)
+    if not data:return False
+    try:extra=CASES.route(i.channel_id,data[1],ROLES,allow_pending=True)
+    except ValueError:extra=set()
+    return data[0]==i.user.id or is_staff(i) or bool(extra & {r.id for r in i.user.roles})
+
 def closable(i):
     if not check_guild(i) or not bot.installed or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id!=STATE.get('cases'):return False
     data=parse_ticket(i.channel.topic)
-    return bool(data and (data[0]==i.user.id or is_staff(i)))
+    if not data or CASES.phase(i.channel_id)!='open':return False
+    try:extra=CASES.route(i.channel_id,data[1],ROLES)
+    except ValueError:return False
+    return data[0]==i.user.id or is_staff(i) or bool(extra & {r.id for r in i.user.roles})
+
+class DeskLifecycleModal(discord.ui.Modal):
+    def __init__(self,action):
+        super().__init__(title='Uzavřít ticket' if action=='uzavrit' else 'Znovu otevřít ticket',timeout=300)
+        self.action=action
+        self.note=discord.ui.TextInput(label='Důvod viditelný účastníkům',style=discord.TextStyle.paragraph,min_length=3,max_length=500,placeholder='Co bylo vyřešeno nebo proč pokračovat? Bez citlivých údajů.')
+        self.add_item(self.note)
+    async def on_submit(self,i):
+        await DESK_GROUP.get_command(self.action).callback(i,self.note.value)
 
 async def close_ticket(i):
-    if not closable(i):return await respond(i,'Tento ticket nemůžeš uzavřít.')
-    await i.response.defer(ephemeral=True,thinking=True)
-    async with bot.lock:
-        c=await bot.fetch_channel(i.channel_id);data=parse_ticket(c.topic)
-        if not data or c.category_id!=STATE.get('cases') or not (data[0]==i.user.id or is_staff(i)):return await respond(i,'Ticket není dostupný.')
-        verify_private(i.guild,c,data[0]);await audit(i.guild,f'Uzavření ticketu `{c.id}` | žadatel `{data[0]}` | uzavírá `{i.user.id}`')
-        await c.delete(reason='POLYGON ticket closed after confirmation')
-        CASES.remove(c.id)
-        # Original channel no longer exists; response may expire, deletion already completed.
-        try:await respond(i,'Ticket uzavřen a kanál odstraněn.')
-        except discord.HTTPException:pass
+    if not closable(i):return await respond(i,'Ticket není dostupný pro uzavření.')
+    await i.response.send_modal(DeskLifecycleModal('uzavrit'))
+
+async def refresh_case_panel(c,kind):
+    case=CASES.get(c.id)
+    if not case['intro']:return
+    try:
+        m=await c.fetch_message(int(case['intro']))
+        if m.author.id==bot.user.id:
+            await m.edit(embeds=[case_embed(c.id,kind),*m.embeds[1:]],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
+    except discord.HTTPException:LOG.warning('Ticket panel update failed: %s',c.id)
 
 def desk_embed():
     e=embed('Community Desk | Jak ti můžeme pomoci?','Jedno místo pro podporu, bezpečnost, spolupráci i laboratorní žádosti. Vyber službu, vyplň krátký formulář a Polygon ti založí soukromý ticket.',ACCENT,'COMMUNITY SERVICES / 01')
@@ -187,21 +378,28 @@ def desk_embed():
         e.add_field(name=f'{service.emoji}  {service.title}',value=f'{service.summary}\n*Příklady:* {service.examples}',inline=False)
     e.add_field(name='01 / Jak to probíhá',value='Výběr služby → formulář → soukromý kanál → převzetí moderátorem → vyřešení a uzavření. Reagujeme podle možností týmu; nejde o nepřetržitou pohotovost.',inline=False)
     e.add_field(name='02 / Kdy ticket nepoužívat',value=f'Běžné odborné otázky patří do <#{CHANNELS["help"]}>. Veřejné nápady do <#{CHANNELS.get("suggestions",CHANNELS["general"])}>.',inline=False)
-    e.add_field(name='03 / Soukromí a bezpečnost',value='Případ vidí žadatel, pověření moderátoři, bot a správci s oprávněním Administrator. Neposílej hesla, tokeny ani citlivé osobní údaje. Při bezprostředním ohrožení kontaktuj příslušnou pomoc. Po uzavření se kanál smaže; bot nevytváří přepis. V interním logu zůstávají provozní metadata.',inline=False)
+    e.add_field(name='03 / Soukromí a bezpečnost',value='Případ vidí žadatel, pověření moderátoři, bot a správci s oprávněním Administrator. U spolupráce a laboratoře lze výslovně přizvat odborný tým už ve formuláři. Neposílej hesla, tokeny ani citlivé osobní údaje. Při bezprostředním ohrožení kontaktuj příslušnou pomoc. Po uzavření zůstane soukromý kanál pouze pro čtení; lze jej znovu otevřít. Bot nevytváří přepis. Evidence obsahuje stav, důvody a hodnocení.',inline=False)
     return e
 
 def welcome_embed(member):
     e=embed('Vítej v Polygonu!',f'Ahoj, **{discord.utils.escape_markdown(member.display_name)}**. Jsme otevřená česko-slovenská technologická komunita. Znalosti, spolupráce a praktické zkušenosti bez poplatků.',ACCENT,'WELCOME / COMMUNITY')
-    for title,text in [('01 / Začni tady',f'<#{CHANNELS["rules"]}> · <#{CHANNELS["directory"]}>'),('02 / Najdi svoje téma','V Kanály a role si nastav zájmy a oznámení. Role nejsou soutěž o status.'),('03 / Zapoj se',f'<#{CHANNELS["general"]}> · <#{CHANNELS["help"]}> · <#{CHANNELS.get("projects",CHANNELS["general"])}>'),('04 / Potřebuješ pomoc?',f'<#{STATE.get("panel")}> · `/polygon`')]:e.add_field(name=title,value=text,inline=False)
+    for title,text in [('01 / Začni tady',f'<#{CHANNELS["rules"]}> · <#{CHANNELS["directory"]}>'),('02 / Najdi svoje téma','V Kanály a role nebo přes /role si nastav zájmy a oznámení. Role nejsou soutěž o status.'),('03 / Zapoj se',f'<#{CHANNELS["general"]}> · <#{CHANNELS["help"]}> · <#{CHANNELS.get("projects",CHANNELS["general"])}>'),('04 / Potřebuješ pomoc?',f'<#{STATE.get("panel")}> · `/polygon`')]:e.add_field(name=title,value=text,inline=False)
     return e
 
 def case_embed(cid,kind):
     service=SERVICES[kind];case=CASES.get(cid)
     e=embed(f'{service.emoji}  {service.title}',service.next_step,service.color,f'CASE / {cid}')
-    e.add_field(name='Stav',value=STATUS[case['status']],inline=True)
+    meta=CASES.meta(cid);phase=CASES.phase(cid)
+    e.add_field(name='Stav',value=STATUS[case['status']] if phase=='open' else PHASES[phase],inline=True)
+    e.add_field(name='Priorita',value=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal'],inline=True)
+    e.add_field(name='Oblast',value=ROUTING[kind],inline=True)
+    try:routed=CASES.route(cid,kind,ROLES,allow_pending=True)
+    except ValueError:routed=set()
+    team_label=(', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')) if routed else 'Moderace'
+    e.add_field(name='Pověřený tým',value=team_label,inline=True)
     e.add_field(name='Řešitel',value=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato',inline=True)
-    e.add_field(name='Jak pokračovat',value='Doplň relevantní informace v této místnosti. Moderátor může případ převzít, vyžádat doplnění nebo předat k posouzení. Až bude vyřešeno, uzavři ticket tlačítkem nebo příkazem `/ticket-close`.',inline=False)
-    e.add_field(name='Soukromí',value='Neuváděj přístupové údaje. Místnost vidí žadatel, moderátoři, bot a správci s Administrator. Uzavření kanál nevratně odstraní; bot neuchovává přepis.',inline=False)
+    e.add_field(name='Jak pokračovat',value='Doplň relevantní informace v této místnosti. Řešitel může měnit prioritu nebo předat případ. Pro historii, uzavření, znovuotevření a hodnocení použij /desk. Souhlas s odborným týmem můžeš odvolat přes /desk odvolat-souhlas.',inline=False)
+    e.add_field(name='Soukromí',value='Neuváděj přístupové údaje. Místnost vidí žadatel, moderátoři, bot a správci s Administrator. Pokud žadatel souhlasil, také pověřený odborný tým. Uzavření zachová kanál pouze pro čtení. Bot neuchovává vlastní přepis.',inline=False)
     return e
 
 def intake_embed(subject,details):
@@ -219,29 +417,48 @@ class Intake(discord.ui.Modal):
         self.subject=discord.ui.TextInput(label='Stručný předmět',placeholder='Jednou větou: s čím potřebuješ pomoci?',min_length=3,max_length=100)
         self.details=discord.ui.TextInput(label='Popis žádosti (bez tajných údajů)',placeholder=SERVICES[kind].prompt[:100],style=discord.TextStyle.paragraph,min_length=10,max_length=1500)
         self.add_item(self.subject);self.add_item(self.details)
+        self.consent=None
+        if kind in SPECIALISTS:
+            self.consent=discord.ui.TextInput(label='Zapojit odborný tým? Napiš ANO',required=False,max_length=3,placeholder=', '.join(SPECIALISTS[kind])+' uvidí celý ticket. Prázdné = jen moderace.')
+            self.add_item(self.consent)
     async def on_submit(self,i):
-        await open_ticket(i,self.kind,str(self.subject).strip(),str(self.details).strip())
+        await open_ticket(i,self.kind,str(self.subject).strip(),str(self.details).strip(),bool(self.consent and self.consent.value.strip().upper()=='ANO'))
     async def on_error(self,i,error):
         LOG.error('Intake: %s',type(error).__name__);await respond(i,'Žádost se nepodařilo dokončit. Pokud již vznikl ticket, najdeš jej v seznamu kanálů.')
 
 async def case_action(i,action):
-    if not closable(i) or not is_staff(i):return await respond(i,'Tato akce je pouze pro pověřené moderátory v ticketu.')
+    if not closable(i):return await respond(i,'Tato akce je pouze pro pověřený tým v ticketu.')
     await i.response.defer(ephemeral=True,thinking=True)
     async with bot.lock:
-        c=await bot.fetch_channel(i.channel_id);data=parse_ticket(c.topic)
-        if not data or c.category_id!=STATE.get('cases'):return await respond(i,'Neplatný ticket.')
-        verify_private(i.guild,c,data[0]);override=i.user.id==i.guild.owner_id or ROLES['Administrator'] in [r.id for r in i.user.roles]
-        try:case=CASES.change(c.id,action,i.user.id,override)
-        except ValueError as exc:return await respond(i,str(exc))
-        if case['intro']:
-            try:
-                m=await c.fetch_message(int(case['intro']))
-                if m.author.id==bot.user.id:
-                    await m.edit(embeds=[case_embed(c.id,data[1]),*m.embeds[1:]],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
-            except discord.HTTPException:LOG.warning('Ticket panel update failed: %s',c.id)
-        await c.send(embed=embed('Aktualizace případu',f'**{STATUS[case["status"]]}**\nŘešitel: '+(f'<@{case["assignee"]}>' if case['assignee'] else 'nepřidělen'),SERVICES[data[1]].color,'CASE / STATUS'))
-        await audit(i.guild,f'Stav ticketu `{c.id}` | akce `{action}` | člen `{i.user.id}`')
-        await respond(i,'Stav ticketu byl aktualizován.')
+        g=i.guild
+        try:
+            actor,fresh,base,raw=await verified_queue_actor(bot,g,i.user.id,GUILD_ID,ROLES)
+            c=await asyncio.wait_for(bot.fetch_channel(i.channel_id),timeout=10)
+            if not isinstance(c,discord.TextChannel) or c.id!=i.channel_id or c.guild.id!=GUILD_ID or c.category_id!=STATE.get('cases'):raise ValueError('Neplatný ticket.')
+            data=parse_ticket(c.topic)
+            if not data or CASES.phase(c.id)!='open' or CASES.archive_state(c.id)!={'location':'active','pending':None}:raise ValueError('Případ není dostupný.')
+            extra=CASES.route(c.id,data[1],ROLES)
+            if not (actor.id==g.owner_id or raw & (base|extra)) or actor.id==data[0] or not c.permissions_for(actor).view_channel:
+                raise ValueError('Tento případ musí řešit jiný oprávněný člen týmu.')
+            team=service_staff([],fresh.values(),base|extra)
+            requester=await asyncio.wait_for(g.fetch_member(data[0]),timeout=10)
+            requester_raw=getattr(requester,'_roles',None)
+            if requester.id!=data[0] or requester.bot or requester.pending or requester_raw is None or not set(requester_raw)<=fresh.keys():raise ValueError('Žadatele nelze ověřit.')
+            if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError('Ticket je uzavřený.')
+            CASES.track(c.id,*data)
+            case=CASES.change(c.id,action,actor.id,actor.id==g.owner_id or ROLES['Administrator'] in raw)
+        except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,KeyError,AttributeError) as exc:
+            return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ nebo oprávnění nelze ověřit.')
+        # The local workflow and history are already committed. A failed
+        # presentation must not misreport the state or repeat the transition.
+        presented=True
+        try:
+            await asyncio.wait_for(refresh_case_panel(c,data[1]),timeout=20)
+            await asyncio.wait_for(c.send(embed=embed('Aktualizace případu',f'**{STATUS[case["status"]]}**\nŘešitel: '+(f'<@{case["assignee"]}>' if case['assignee'] else 'nepřidělen'),SERVICES[data[1]].color,'CASE / STATUS'),allowed_mentions=NO_MENTIONS),timeout=15)
+            await asyncio.wait_for(audit(g,f'Stav ticketu `{c.id}` | akce `{action}` | člen `{i.user.id}`'),timeout=15)
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
+            presented=False;LOG.warning('Ticket workflow presentation unavailable: %s',c.id)
+        await respond(i,'Stav ticketu byl aktualizován.' if presented else 'Stav a historie byly uloženy. Zobrazení se nepodařilo plně obnovit; ověř aktuální stav před další akcí.')
 
 class TicketPanel(discord.ui.View):
     def __init__(self):
@@ -258,35 +475,26 @@ class ClosePanel(discord.ui.View):
     @discord.ui.button(label='Uzavřít ticket',style=discord.ButtonStyle.secondary,custom_id='polygon:ticket:close:v1')
     async def close(self,i,button):
         if not closable(i):return await respond(i,'Tento ticket nemůžeš uzavřít.')
-        await i.response.send_message('**Uzavření ticketu**\nPřípad bude ukončen a celý kanál nevratně odstraněn. Bot nevytváří přepis. Než pokračuješ, ověř, že už nepotřebuješ další pomoc nebo zachovat důležité podklady.',view=ConfirmClose(i.user.id),ephemeral=True)
+        await close_ticket(i)
+    @discord.ui.button(label='Znovu otevřít',style=discord.ButtonStyle.secondary,custom_id='polygon:case:reopen:v3')
+    async def reopen(self,i,button):
+        if not readable_ticket(i) or CASES.phase(i.channel_id)!='closed':return await respond(i,'Případ není uzavřený nebo není dostupný.')
+        if i.channel.category_id!=STATE.get('cases') or CASES.archive_state(i.channel_id)['location']!='active':
+            return await respond(i,'Archivovaný případ musí vlastník nejprve vrátit do aktivní kategorie (/desk vratit).')
+        await i.response.send_modal(DeskLifecycleModal('otevrit'))
     @discord.ui.button(label='Převzít',emoji='🙋',style=discord.ButtonStyle.primary,custom_id='polygon:case:claim:v2')
     async def claim(self,i,button):await case_action(i,'claim')
     @discord.ui.button(label='Stav případu',emoji='📋',style=discord.ButtonStyle.secondary,custom_id='polygon:case:status:v2')
     async def case_status(self,i,button):
-        if not closable(i):return await respond(i,'Ticket není dostupný.')
+        if not readable_ticket(i):return await respond(i,'Ticket není dostupný.')
         await i.response.send_message(embed=case_embed(i.channel_id,parse_ticket(i.channel.topic)[1]),ephemeral=True)
     @discord.ui.select(placeholder='Moderace: změnit stav případu',custom_id='polygon:case:workflow:v2',row=1,options=[discord.SelectOption(label='V řešení',value='active'),discord.SelectOption(label='Čeká na žadatele',value='waiting'),discord.SelectOption(label='Předáno k posouzení',value='review'),discord.SelectOption(label='Uvolnit převzetí',value='release')])
     async def workflow(self,i,select):await case_action(i,select.values[0])
     async def on_error(self,i,error,item):LOG.error('Close panel: %s',type(error).__name__);await respond(i,'Operace selhala.')
 
-class ConfirmClose(discord.ui.View):
-    def __init__(self,uid):super().__init__(timeout=60);self.uid=uid
-    @discord.ui.button(label='Ano, uzavřít',style=discord.ButtonStyle.danger)
-    async def confirm(self,i,button):
-        if i.user.id!=self.uid:return await respond(i,'Neplatné potvrzení.')
-        await close_ticket(i);self.stop()
-    @discord.ui.button(label='Ponechat otevřený',style=discord.ButtonStyle.secondary)
-    async def cancel(self,i,button):
-        if i.user.id!=self.uid:return await respond(i,'Neplatné potvrzení.')
-        self.stop();await i.response.edit_message(content='Ticket zůstává otevřený. Můžeš v něm dál komunikovat.',view=None)
-    async def on_error(self,i,error,item):LOG.error('Confirmation: %s',type(error).__name__);await respond(i,'Operace selhala.')
-
 @bot.tree.command(name='polygon',description='Rozcestník a služby Polygonu',guild=GUILD_OBJ)
 async def polygon(i:discord.Interaction):
-    if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
-    e=embed('Polygon | Rozcestník','Česká a slovenská komunita pro technologie, znalosti, projekty a spolupráci. Všechny základní komunitní služby jsou bezplatné.',ACCENT,'DIRECTORY')
-    for name,value in [('Komunita',f'<#{CHANNELS["general"]}> · <#{CHANNELS["rules"]}>'),('Znalosti',f'<#{CHANNELS["help"]}> · <#{CHANNELS.get("archive",CHANNELS["directory"])}>'),('Laboratoř',f'<#{CHANNELS.get("projects",CHANNELS["journal"])}> · <#{CHANNELS["labaccess"]}>'),('Síť a příležitosti',f'<#{CHANNELS["events"]}> · <#{CHANNELS.get("opportunities",CHANNELS["directory"])}>'),('Komunitní služby',f'<#{STATE.get("panel")}> · `/ticket` · `/stav` · `/napoveda`')]:e.add_field(name=name,value=value,inline=False)
-    await i.response.send_message(embed=e,ephemeral=True)
+    await NAVIGATOR(i)
 
 @bot.tree.command(name='ticket',description='Otevřít soukromý ticket',guild=GUILD_OBJ)
 @app_commands.choices(duvod=[app_commands.Choice(name=v,value=k) for k,v in TICKET_TYPES.items()])
@@ -295,32 +503,21 @@ async def ticket(i:discord.Interaction,duvod:app_commands.Choice[str]):await beg
 @bot.tree.command(name='ticket-close',description='Uzavřít tento ticket po potvrzení',guild=GUILD_OBJ)
 async def ticket_close(i:discord.Interaction):
     if not closable(i):return await respond(i,'Tento ticket nemůžeš uzavřít.')
-    await i.response.send_message('**Uzavření ticketu**\nCelý kanál bude nevratně odstraněn. Bot nevytváří přepis. Potvrď pouze tehdy, když už ticket nepotřebuješ.',view=ConfirmClose(i.user.id),ephemeral=True)
+    await close_ticket(i)
 
-@bot.tree.command(name='publikovat',description='Publikovat schválenou zprávu do redakčního kanálu',guild=GUILD_OBJ)
+@bot.tree.command(name='publikovat',description='Připravit příspěvek k nezávislému redakčnímu schválení',guild=GUILD_OBJ)
 @app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items()])
-async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str):
+async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str,zdroj:str=''):
     if not check_guild(i) or not bot.installed:return await respond(i,'Služba není dostupná.')
     key=kanal.value
     if key not in PUBLISH:return await respond(i,'Neplatná služba.')
-    label,color,roles=PUBLISH[key]
-    if not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,roles):return await respond(i,'Nemáš redakční oprávnění pro tuto službu.')
-    if not (1<=len(nadpis)<=200 and 1<=len(text)<=3500):return await respond(i,'Nadpis 1–200 znaků, text 1–3500 znaků.')
-    c=i.guild.get_channel(CHANNELS[key])
-    if not isinstance(c,discord.TextChannel):return await respond(i,'Cílový kanál neexistuje.')
-    if not c.permissions_for(i.user).send_messages:return await respond(i,'Nemáš právo publikovat v cílovém kanálu.')
-    if not c.permissions_for(i.guild.me).send_messages:return await respond(i,'Bot nemá právo publikovat v cílovém kanálu. Využij existující webhook nebo nastav botovi lokální přístup.')
-    await preview_article(i,key,nadpis,text,'')
+    if not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Nemáš redakční oprávnění pro tuto službu.')
+    await preview_article(i,key,nadpis,text,zdroj)
 
 async def publication_target(i,key):
     if not check_guild(i) or not bot.installed or key not in PUBLISH:return None
-    # Refresh the member before confirmation: permission changes invalidate a draft.
-    try:member=await i.guild.fetch_member(i.user.id)
-    except discord.HTTPException:return None
-    if not authorized(member.id,i.guild.owner_id,[r.id for r in member.roles],ROLES,PUBLISH[key][2]):return None
-    c=i.guild.get_channel(CHANNELS[key])
-    if not isinstance(c,discord.TextChannel) or not c.permissions_for(member).send_messages or not c.permissions_for(i.guild.me).send_messages:return None
-    return c
+    try:return await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(i.guild,key,[i.user.id])
+    except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
 
 def article_embed(key,title,text,source):
     label,color,_=PUBLISH[key]
@@ -333,23 +530,24 @@ async def preview_article(i,key,title,text,source):
     if not (1<=len(title.strip())<=200 and 1<=len(text.strip())<=3500):return await respond(i,'Nadpis 1–200 znaků, text 1–3500 znaků.')
     try:source=valid_source(source)
     except ValueError as e:return await respond(i,str(e))
+    if key in ('brief','security') and not source:return await respond(i,'Pro tuto službu je veřejný HTTPS zdroj povinný. Použij `/redakce`.')
     await i.response.defer(ephemeral=True,thinking=True)
     c=await publication_target(i,key)
     if c is None:return await respond(i,'Nemáš aktuální oprávnění publikovat do této služby.')
-    await i.followup.send(f'**Náhled — zatím nepublikováno**\nCíl: {c.mention}\n{EDITORIAL[key][1]}\nZkontroluj fakta, odkazy, osobní údaje a jazyk. Potvrzením zprávu zveřejníš.',embed=article_embed(key,title,text,source),view=PublishConfirm(i.user.id,key,title,text,source),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    await i.followup.send(f'**Náhled — zatím nepublikováno**\nCíl: {c.mention}\n{EDITORIAL[key][1]}\nZkontroluj fakta, odkazy, osobní údaje a jazyk. Potvrzením ji předáš k nezávislému schválení. Zatím se nic nezveřejní.',embed=article_embed(key,title,text,source),view=PublishConfirm(i.user.id,key,title,text,source),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 class PublishConfirm(discord.ui.View):
     def __init__(self,uid,key,title,text,source):
         super().__init__(timeout=300);self.uid=uid;self.key=key;self.title=title;self.text=text;self.source=source;self.used=False
-    @discord.ui.button(label='Publikovat',style=discord.ButtonStyle.success)
+    @discord.ui.button(label='Předat ke schválení',style=discord.ButtonStyle.success)
     async def publish(self,i,button):
         if i.user.id!=self.uid or self.used:return await respond(i,'Tento náhled již není dostupný.')
         self.used=True
         await i.response.defer(ephemeral=True,thinking=True)
         c=await publication_target(i,self.key)
         if c is None:return await respond(i,'Oprávnění nebo kanál již nejsou dostupné. Vytvoř nový náhled.')
-        m=await c.send(embed=article_embed(self.key,self.title,self.text,self.source),allowed_mentions=NO_MENTIONS)
-        self.stop();await respond(i,f'✅ Publikováno: {m.jump_url}')
+        article=ARTICLES.submit(self.key,i.user.id,self.title,self.text,self.source)
+        self.stop();await respond(i,f'Koncept **#{article["id"]}** byl uložen. Jiný oprávněný redaktor jej posoudí ve `/redakcni-fronta`. Stav najdeš v `/moje-clanky`.')
     @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
     async def cancel(self,i,button):
         if i.user.id!=self.uid or self.used:return await respond(i,'Náhled není dostupný.')
@@ -373,10 +571,10 @@ async def editorial(i:discord.Interaction,sluzba:app_commands.Choice[str]):
 
 @bot.tree.command(name='ticket-info',description='Zobrazit aktuální stav tohoto ticketu',guild=GUILD_OBJ)
 async def case_info(i:discord.Interaction):
-    if not closable(i):return await respond(i,'Použij uvnitř svého ticketu.')
+    if not readable_ticket(i):return await respond(i,'Použij uvnitř svého ticketu.')
     await i.response.send_message(embed=case_embed(i.channel_id,parse_ticket(i.channel.topic)[1]),ephemeral=True)
 
-@bot.tree.command(name='ticket-prevzit',description='Převzít tento ticket jako moderátor',guild=GUILD_OBJ)
+@bot.tree.command(name='ticket-prevzit',description='Převzít tento ticket jako člen pověřeného týmu',guild=GUILD_OBJ)
 async def case_claim(i:discord.Interaction):await case_action(i,'claim')
 
 @bot.tree.command(name='ticket-stav',description='Změnit stav řešení ticketu',guild=GUILD_OBJ)
@@ -385,52 +583,523 @@ async def case_status_command(i:discord.Interaction,stav:app_commands.Choice[str
 
 @bot.tree.command(name='napoveda',description='Přehled funkcí a pravidel použití bota',guild=GUILD_OBJ)
 async def help_command(i:discord.Interaction):
-    if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
-    e=embed('Polygon | Nápověda','Bot je průvodce komunitou, nikoliv náhrada odborného nebo moderátorského týmu.',ACCENT,'SERVICES / GUIDE')
-    e.add_field(name='Komunita',value='`/polygon` — rozcestník\n`/stav` — dostupnost bota a údaje Discordu\n`/ticket` — kontakt a soukromá žádost',inline=False)
-    e.add_field(name='Uvnitř ticketu',value='`/ticket-info` — přehled\n`/ticket-close` — uzavření po potvrzení. Pozor: kanál bude odstraněn.',inline=False)
-    if is_staff(i):e.add_field(name='Moderace',value='`/ticket-fronta` — přehled případů\n`/ticket-prevzit` — převzetí\n`/ticket-stav` — změna stavu. Používej podle skutečného průběhu řešení.',inline=False)
-    if any(authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2]) for p in PUBLISH.values()):e.add_field(name='Redakce',value='`/redakce` — formulář a náhled\n`/publikovat` — text a náhled. Obě cesty vyžadují potvrzení.',inline=False)
-    await i.response.send_message(embed=e,ephemeral=True)
+    await NAVIGATOR(i)
 
 @bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb Polygon Bota',guild=GUILD_OBJ)
 async def status_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('Polygon | Stav služeb','Aktuální údaje o tomto botovi. Nejde o monitoring CYLAB ani CYRIS.',0x83B9AA,'SYSTEM / LIVE')
-    e.add_field(name='Gateway',value=f'Připojeno · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
-    e.add_field(name='Verze',value=VERSION,inline=True)
-    e.add_field(name='Community Desk',value='Inicializován' if bot.installed else 'Nedostupný',inline=True)
+    e=embed('Polygon | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x83B9AA,'SYSTEM / LIVE')
+    e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
+    e.add_field(name='Platforma',value=f'Polygon 3.0 · jádro {VERSION}',inline=True)
+    e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
+    e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
+    if bot.panel_checked_at:
+        e.add_field(name='Čas kontroly',value=f"<t:{int(bot.panel_checked_at.timestamp())}:R> · {'Všechny panely připojeny při kontrole' if panels_complete(bot.panel_results) else 'Některé panely vyžadují kontrolu'}; nejde o průběžný audit.",inline=False)
     try:
         fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
         e.add_field(name='Členové / online (odhad Discordu)',value=f'{fresh.approximate_member_count if fresh.approximate_member_count is not None else "—"} / {fresh.approximate_presence_count if fresh.approximate_presence_count is not None else "—"}',inline=False)
     except discord.HTTPException:e.add_field(name='Statistiky',value='Discord aktuálně neposkytl údaje.',inline=False)
-    e.timestamp=discord.utils.utcnow();await i.followup.send(embed=e,ephemeral=True)
+    e.timestamp=discord.utils.utcnow();await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
-@bot.tree.command(name='ticket-fronta',description='Přehled otevřených případů pro moderátory',guild=GUILD_OBJ)
-async def queue(i:discord.Interaction):
-    if not bot.installed or not is_staff(i):return await respond(i,'Fronta je dostupná pouze pověřeným moderátorům.')
+async def render_desk_queue(i,page,status_val,mine):
+    if not bot.installed or not check_guild(i):return await respond(i,'Fronta není dostupná.')
+    if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
+    g=i.guild
+    try:
+        actor,fresh,base,raw=await verified_queue_actor(bot,g,i.user.id,GUILD_ID,ROLES)
+        category_id=STATE.get('cases')
+        if not category_id:raise ValueError()
+        cat=await asyncio.wait_for(bot.fetch_channel(category_id),timeout=10)
+        if not isinstance(cat,discord.CategoryChannel) or cat.id!=category_id or cat.guild.id!=g.id:raise ValueError()
+        verify_private(g,cat)
+        channels=await asyncio.wait_for(g.fetch_channels(),timeout=10)
+        rows,skipped=queue_rows(g,actor,fresh,base,raw,channels,category_id,CASES,ROLES)
+        selected,total=queue_page(rows,page,status_val if status_val and status_val!='all' else None,actor.id if mine else None)
+    except (discord.HTTPException,ValueError,RuntimeError,AttributeError,KeyError,TypeError,sqlite3.Error,asyncio.TimeoutError):return await respond(i,'Frontu nelze ověřit.')
+    pages=max(1,(total+9)//10)
+    e=embed('Community Desk | Fronta případů',f'{total} případů pro zvolený filtr · strana {page}/{pages} · '+('Moje přidělené případy' if mine else 'Dostupné případy týmu')+'. Řazení: priorita, potom nejstarší evidence.',ACCENT,'OPERATIONS / QUEUE')
+    for r in selected:
+        age=f" · <t:{r['created']}:R>" if r['created'] else ' · starší evidence'
+        assignment=' · tvoje' if r['assignee']==str(actor.id) else ' · přiděleno' if r['assignee'] else ' · nepřevzato'
+        e.add_field(name=f"{PRIORITIES[r['priority']]} · {SERVICES[r['kind']].title}",value=f"<#{r['id']}> · {STATUS[r['status']]}"+assignment+age,inline=False)
+    if not selected:e.add_field(name='Žádné položky',value='Na této straně nejsou případy.',inline=False)
+    if skipped:e.add_field(name='Kontrola přístupu',value=f'{skipped} případů bylo vynecháno kvůli neověřené evidenci nebo ACL. Správce musí ověřit jejich nastavení.',inline=False)
+    e.add_field(name='Další postup',value=command_links('Otevři dostupný kanál případu. **/ticket-prevzit** · **/desk priorita** · **/desk predat**.',bot.command_ids),inline=False)
+    uid=i.user.id
+    v=discord.ui.View(timeout=300)
+    async def nav(j,new_page,new_mine):
+        if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
+        v.stop();await render_desk_queue(j,new_page,status_val,new_mine)
+    if page>1:
+        prev_b=discord.ui.Button(label='Předchozí',style=discord.ButtonStyle.secondary)
+        prev_b.callback=lambda j:nav(j,page-1,mine);v.add_item(prev_b)
+    if page<pages and page<4:
+        next_b=discord.ui.Button(label='Další',style=discord.ButtonStyle.secondary)
+        next_b.callback=lambda j:nav(j,page+1,mine);v.add_item(next_b)
+    toggle_b=discord.ui.Button(label='Všechny případy' if mine else 'Pouze moje',style=discord.ButtonStyle.primary)
+    toggle_b.callback=lambda j:nav(j,1,not mine);v.add_item(toggle_b)
+    ref_b=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.secondary)
+    ref_b.callback=lambda j:nav(j,page,mine);v.add_item(ref_b)
+    await i.followup.send(embed=validate_embed(e),view=v,ephemeral=True,allowed_mentions=NO_MENTIONS)
+
+@bot.tree.command(name='ticket-fronta',description='Přehled otevřených případů pro pověřené týmy',guild=GUILD_OBJ)
+@app_commands.choices(stav=[app_commands.Choice(name='Všechny stavy',value='all'),*[app_commands.Choice(name=v,value=k) for k,v in STATUS.items()]])
+async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,4]=1,stav:app_commands.Choice[str]|None=None,moje:bool=False):
+    await render_desk_queue(i,strana,stav.value if stav else None,moje)
+
+
+# Editorial workflow: all bot publication paths pass independent review.
+def editorial_services(i):
+    if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out():return []
+    return [k for k,p in PUBLISH.items() if authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2])]
+
+ARTICLE_STATUS={'pending':'Čeká na posouzení','approved':'Schváleno / naplánováno','rejected':'Vráceno','sending':'Odesílá se','published':'Publikováno','blocked':'Pozastaveno — nutná kontrola','withdrawn':'Staženo'}
+
+def article_detail_view(uid,r):
+    v=discord.ui.View(timeout=300)
+    is_author=str(uid)==r['author']
+    if r['status']=='pending' and not is_author:
+        app_b=discord.ui.Button(label='Schválit ihned',style=discord.ButtonStyle.success)
+        async def app_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            await i.response.defer(ephemeral=True,thinking=True)
+            try:cur=ARTICLES.get(r['id'])
+            except ValueError:return await respond(i,'Článek není dostupný.')
+            if cur['status']!='pending' or str(i.user.id)==cur['author'] or await publication_target(i,cur['service']) is None:
+                return await respond(i,'Článek už nelze posoudit.')
+            await i.followup.send('**Nezávislé posouzení — schválit ihned**\nOvěř fakta, zdroj, soukromí a vhodnost pro veřejnou komunitu. Potvrzením uložíš rozhodnutí.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(i.user.id,cur['id'],True,'',0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+        app_b.callback=app_cb;v.add_item(app_b)
+        sch_b=discord.ui.Button(label='Naplánovat',style=discord.ButtonStyle.primary)
+        async def sch_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            m=discord.ui.Modal(title=f'Naplánovat článek #{r["id"]}',timeout=300)
+            mins=discord.ui.TextInput(label='Odklad publikace v minutách (1–43200)',default='60',max_length=5)
+            note=discord.ui.TextInput(label='Poznámka (volitelná)',required=False,max_length=300)
+            m.add_item(mins);m.add_item(note)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                try:
+                    delay=int(str(mins).strip())
+                    if not 1<=delay<=43200:raise ValueError('Odklad musí být 1–43200 minut.')
+                    cur=ARTICLES.get(r['id'])
+                except ValueError as exc:return await respond(j,str(exc))
+                await j.response.defer(ephemeral=True,thinking=True)
+                if cur['status']!='pending' or str(j.user.id)==cur['author'] or await publication_target(j,cur['service']) is None:
+                    return await respond(j,'Článek už nelze posoudit.')
+                await j.followup.send(f'**Nezávislé posouzení — naplánovat (+{delay} min)**\nOvěř fakta, zdroj a vhodnost pro veřejnou komunitu.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],True,str(note).strip(),delay,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        sch_b.callback=sch_cb;v.add_item(sch_b)
+        ret_b=discord.ui.Button(label='Vrátit autorovi',style=discord.ButtonStyle.danger)
+        async def ret_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            m=discord.ui.Modal(title=f'Vrátit článek #{r["id"]}',timeout=300)
+            note=discord.ui.TextInput(label='Důvod vrácení autorovi',style=discord.TextStyle.paragraph,min_length=3,max_length=400)
+            m.add_item(note)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                await j.response.defer(ephemeral=True,thinking=True)
+                try:cur=ARTICLES.get(r['id'])
+                except ValueError:return await respond(j,'Článek není dostupný.')
+                if cur['status']!='pending' or str(j.user.id)==cur['author'] or await publication_target(j,cur['service']) is None:
+                    return await respond(j,'Článek už nelze posoudit.')
+                await j.followup.send('**Nezávislé posouzení — vrátit autorovi**\nČlánek nebude zveřejněn; autor uvidí důvod vrácení.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],False,str(note).strip(),0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        ret_b.callback=ret_cb;v.add_item(ret_b)
+    if is_author and r['status'] in ('rejected','withdrawn'):
+        rev_b=discord.ui.Button(label='Upravit a předat znovu',style=discord.ButtonStyle.primary)
+        async def rev_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            try:cur=ARTICLES.get(r['id'])
+            except ValueError:return await respond(i,'Článek není dostupný.')
+            if cur['status'] not in ('rejected','withdrawn') or str(i.user.id)!=cur['author']:
+                return await respond(i,'Koncept už nelze upravit.')
+            marker='\n\n**Výběr ze zdroje — nikoli úplný soupis**'
+            is_digest=marker in cur['body']
+            m=discord.ui.Modal(title=f'Upravit koncept #{cur["id"]}',timeout=600)
+            head=None;src=None
+            if not is_digest:
+                head=discord.ui.TextInput(label='Nadpis',max_length=200,default=cur['title'][:200])
+                m.add_item(head)
+            body=discord.ui.TextInput(label='Český kontext' if is_digest else 'Text a kontext',style=discord.TextStyle.paragraph,max_length=1200 if is_digest else 3500,default=(cur['body'].partition(marker)[0] if is_digest else cur['body'])[:1200 if is_digest else 3500])
+            m.add_item(body)
+            if not is_digest:
+                src=discord.ui.TextInput(label='Veřejný HTTPS zdroj (volitelný)',required=False,max_length=500,default=(cur['source'] or '')[:500])
+                m.add_item(src)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                await j.response.defer(ephemeral=True,thinking=True)
+                t_val=None if is_digest else str(head)
+                s_val=None if is_digest else str(src)
+                try:
+                    fresh,title,btxt,source=ARTICLES.revision_content(cur['id'],j.user.id,str(body),t_val,s_val)
+                    if await publication_target(j,fresh['service']) is None:return await respond(j,'Oprávnění není dostupné.')
+                except ValueError as exc:return await respond(j,str(exc))
+                await j.followup.send('Náhled nové revize. Potvrzením se koncept vrátí do fronty ke schválení.',embed=article_embed(fresh['service'],title,btxt,source),view=RevisionDecision(j.user.id,cur['id'],fresh['revision'],str(body),t_val,s_val),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        rev_b.callback=rev_cb;v.add_item(rev_b)
+    if is_author and r['status'] in ('pending','approved'):
+        wd_b=discord.ui.Button(label='Stáhnout koncept',style=discord.ButtonStyle.danger)
+        async def wd_cb(i):
+            if i.user.id!=uid:return await respond(i,'Tento panel není dostupný.')
+            m=discord.ui.Modal(title=f'Stáhnout koncept #{r["id"]}',timeout=300)
+            why=discord.ui.TextInput(label='Důvod stažení',min_length=3,max_length=400)
+            m.add_item(why)
+            async def on_sub(j):
+                if j.user.id!=uid:return await respond(j,'Formulář není dostupný.')
+                await j.response.defer(ephemeral=True,thinking=True)
+                try:
+                    cur=ARTICLES.get(r['id'])
+                    access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+                    snapshot=await access.snapshot(j.guild,[j.user.id])
+                    await access.target(j.guild,cur['service'],[j.user.id],snapshot)
+                    override=j.user.id==snapshot[0] or ROLES['Administrator'] in snapshot[2][j.user.id]
+                    ARTICLES.withdraw(cur['id'],j.user.id,str(why),override)
+                except ValueError as exc:return await respond(j,str(exc))
+                except (discord.HTTPException,TypeError,KeyError,AttributeError):return await respond(j,'Aktuální oprávnění nelze ověřit.')
+                await respond(j,f'Koncept #{cur["id"]} byl stažen. Bot jej nezveřejní.')
+            m.on_submit=on_sub;await i.response.send_modal(m)
+        wd_b.callback=wd_cb;v.add_item(wd_b)
+    return v if v.children else None
+
+async def article_listing(i,own):
+    services=editorial_services(i)
+    if not services:return await respond(i,'Redakce je dostupná jen oprávněným týmům.')
     await i.response.defer(ephemeral=True,thinking=True)
-    g=i.guild;cat=await bot.fetch_channel(STATE.get('cases'));verify_private(g,cat)
-    groups={k:[] for k in STATUS};skipped=0
-    for c in await g.fetch_channels():
-        if not isinstance(c,discord.TextChannel) or c.category_id!=cat.id:continue
-        data=parse_ticket(c.topic)
-        if not data:continue
-        try:verify_private(g,c,data[0])
-        except RuntimeError:skipped+=1;continue
-        if not c.permissions_for(i.user).view_channel:continue
-        case=CASES.get(c.id);groups[case['status']].append(f'{c.mention} · {SERVICES[data[1]].title}')
-    e=embed('Community Desk | Fronta případů','Soukromý přehled pro koordinaci moderace. Neobsahuje podklady žádostí ani jejich text.',ACCENT,'OPERATIONS / QUEUE')
-    for key,rows in groups.items():
-        e.add_field(name=f'{STATUS[key]} · {len(rows)}',value='\n'.join(rows[:10])+(f'\n… a dalších {len(rows)-10}' if len(rows)>10 else '') if rows else 'Žádný případ',inline=False)
-    if skipped:e.add_field(name='Kontrola přístupu',value=f'{skipped} případů nebylo zobrazeno kvůli nečekanému ACL. Správce musí ověřit jejich nastavení.',inline=False)
-    await i.followup.send(embed=e,ephemeral=True,allowed_mentions=NO_MENTIONS)
+    access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+    try:snapshot=await access.snapshot(i.guild,[i.user.id])
+    except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return await respond(i,'Aktuální oprávnění nelze ověřit.')
+    verified=[]
+    for key in services:
+        try:await access.target(i.guild,key,[i.user.id],snapshot)
+        except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):continue
+        verified.append(key)
+    if not verified:return await respond(i,'Redakce není dostupná.')
+    services=verified
+    rows=ARTICLES.list(services,author=i.user.id if own else None,pending_only=not own)
+    e=embed('Redakce | Moje články' if own else 'Redakce | Fronta ke schválení','Vyber koncept níže pro náhled a přímé redakční akce.',ACCENT,'EDITORIAL / QUEUE')
+    for r in rows:
+        e.add_field(name=f'#{r["id"]} · {r["title"][:100]}',value=f'{EDITORIAL[r["service"]][0]} · {ARTICLE_STATUS[r["status"]]}',inline=False)
+    if not rows:e.add_field(name='Žádné položky',value='V této frontě nyní nic není.',inline=False)
+    v=discord.ui.View(timeout=300)
+    if rows:
+        uid=i.user.id
+        pick=discord.ui.Select(placeholder='Otevřít detail a akce konceptu',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{EDITORIAL[r['service']][0]} · {ARTICLE_STATUS[r['status']]}"[:100],value=str(r['id'])) for r in rows])
+        async def open_art(j):
+            if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
+            await j.response.defer(ephemeral=True,thinking=True)
+            try:r=ARTICLES.get(int(pick.values[0]))
+            except ValueError:return await respond(j,'Článek není dostupný.')
+            if r['service'] not in editorial_services(j) or await publication_target(j,r['service']) is None:return await respond(j,'Článek není dostupný.')
+            ae=article_embed(r['service'],r['title'],r['body'],r['source'])
+            ae.add_field(name='Stav konceptu',value=f'#{r["id"]} · revize {r["revision"]} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
+            if r['reason']:ae.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
+            dv=article_detail_view(j.user.id,r)
+            dkw=dict(embed=validate_embed(ae),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            if dv is not None:dkw['view']=dv
+            await j.followup.send(**dkw)
+        pick.callback=open_art;v.add_item(pick)
+    kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    if v.children:kw['view']=v
+    await i.followup.send(**kw)
+
+@bot.tree.command(name='redakcni-fronta',description='Zobrazit koncepty čekající na nezávislé schválení',guild=GUILD_OBJ)
+async def review_queue(i:discord.Interaction):await article_listing(i,False)
+
+@bot.tree.command(name='moje-clanky',description='Zobrazit stav vlastních redakčních konceptů',guild=GUILD_OBJ)
+async def my_articles(i:discord.Interaction):await article_listing(i,True)
+
+@bot.tree.command(name='redakcni-detail',description='Zobrazit text, zdroj a stav redakčního konceptu',guild=GUILD_OBJ)
+async def editorial_detail(i:discord.Interaction,cislo:int):
+    services=editorial_services(i)
+    if not services:return await respond(i,'Redakce není dostupná.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:r=ARTICLES.get(cislo)
+    except ValueError:return await respond(i,'Článek není dostupný.')
+    if r['service'] not in services or await publication_target(i,r['service']) is None:return await respond(i,'Článek není dostupný.')
+    e=article_embed(r['service'],r['title'],r['body'],r['source'])
+    e.add_field(name='Stav konceptu',value=f'#{cislo} · revize {r["revision"]} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
+    if r['reason']:e.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
+    if r['publish_at']:e.add_field(name='Termín publikace',value=f'<t:{r["publish_at"]}:F>',inline=False)
+    if r['message_id']:e.add_field(name='Publikace',value=f'https://discord.com/channels/{GUILD_ID}/{r["channel_id"]}/{r["message_id"]}',inline=False)
+    dv=article_detail_view(i.user.id,r)
+    dkw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    if dv is not None:dkw['view']=dv
+    await i.followup.send(**dkw)
+
+@bot.tree.command(name='redakcni-rozhodnuti',description='Schválit nebo vrátit cizí koncept po kontrole obsahu',guild=GUILD_OBJ)
+@app_commands.describe(cislo='Číslo konceptu z fronty',schvalit='Ano = schválit, ne = vrátit',poznamka='U vrácení povinné vysvětlení',za_minut='Odklad publikace v minutách, 0 = co nejdříve')
+async def editorial_review(i:discord.Interaction,cislo:int,schvalit:bool,poznamka:str='',za_minut:app_commands.Range[int,0,43200]=0):
+    if not editorial_services(i):return await respond(i,'Redakce není dostupná.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:r=ARTICLES.get(cislo)
+    except ValueError:return await respond(i,'Článek není dostupný.')
+    if await publication_target(i,r['service']) is None:return await respond(i,'Článek není dostupný.')
+    # Explicit second step with the exact current content.
+    if str(i.user.id)==r['author']:return await respond(i,'Vlastní článek musí posoudit jiný redaktor.')
+    if r['status']!='pending':return await respond(i,'Článek už není ve frontě ke schválení.')
+    await i.followup.send(f'**Nezávislé posouzení — {"schválit" if schvalit else "vrátit"}**\n{"Odklad od potvrzení: "+str(za_minut)+" min." if schvalit else "Článek nebude zveřejněn."}\nOvěř fakta, zdroj, soukromí a vhodnost pro veřejnou komunitu. Potvrzením uložíš rozhodnutí.',embed=article_embed(r['service'],r['title'],r['body'],r['source']),view=ReviewDecision(i.user.id,cislo,schvalit,poznamka,za_minut,r['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+
+class ReviewDecision(discord.ui.View):
+    def __init__(self,uid,aid,approve,note,delay,revision):
+        super().__init__(timeout=300);self.uid=uid;self.aid=aid;self.approve=approve;self.note=note;self.delay=delay;self.revision=revision;self.used=False
+    @discord.ui.button(label='Potvrdit rozhodnutí',style=discord.ButtonStyle.primary)
+    async def confirm(self,i,button):
+        if self.used or i.user.id!=self.uid:return await respond(i,'Toto rozhodnutí není dostupné.')
+        self.used=True
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            r=ARTICLES.get(self.aid)
+            if await publication_target(i,r['service']) is None:return await respond(i,'Oprávnění již není dostupné.')
+            import time
+            now=int(time.time())
+            r=ARTICLES.review(self.aid,i.user.id,self.approve,self.note,now+self.delay*60,now=now,expected_revision=self.revision)
+        except ValueError as exc:return await respond(i,str(exc))
+        self.stop();await respond(i,f'Článek #{self.aid}: {ARTICLE_STATUS[r["status"]]}.')
+    @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
+    async def cancel(self,i,button):
+        if self.used or i.user.id!=self.uid:return await respond(i,'Toto rozhodnutí není dostupné.')
+        self.used=True;self.stop();await i.response.edit_message(content='Posouzení zrušeno.',embed=None,view=None)
+
+class RevisionDecision(discord.ui.View):
+    def __init__(self,uid,aid,rev,body,title,source):
+        super().__init__(timeout=300);self.uid=uid;self.aid=aid;self.rev=rev;self.body=body;self.title=title;self.source=source;self.used=False
+    @discord.ui.button(label='Předat novou revizi',style=discord.ButtonStyle.success)
+    async def confirm(self,i,button):
+        if self.used or i.user.id!=self.uid:return await respond(i,'Náhled není dostupný.')
+        self.used=True;self.stop();await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            r=ARTICLES.get(self.aid)
+            if await publication_target(i,r['service']) is None:return await respond(i,'Oprávnění již není dostupné.')
+            result=ARTICLES.revise(self.aid,i.user.id,self.body,self.title,self.source,self.rev)
+        except ValueError as exc:return await respond(i,str(exc))
+        await respond(i,f"Koncept #{self.aid}, revize {result['revision']}, čeká na nové nezávislé schválení.")
+    @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
+    async def cancel(self,i,button):
+        if self.used or i.user.id!=self.uid:return await respond(i,'Náhled není dostupný.')
+        self.used=True;self.stop();await i.response.edit_message(content='Úprava revize zrušena.',embed=None,view=None)
+@bot.tree.command(name='redakcni-upravit',description='Upravit vlastní vrácený či stažený koncept a předat znovu',guild=GUILD_OBJ)
+async def editorial_revise(i:discord.Interaction,cislo:int,text:str,nadpis:str|None=None,zdroj:str|None=None):
+    if not editorial_services(i):return await respond(i,'Redakce není dostupná.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        r,title,body,source=ARTICLES.revision_content(cislo,i.user.id,text,nadpis,zdroj)
+        if await publication_target(i,r['service']) is None:return await respond(i,'Oprávnění není dostupné.')
+    except ValueError as exc:return await respond(i,str(exc))
+    await i.followup.send('Náhled nové revize. U týdenního digestu zůstává původní výběr a odkazy, mění se pouze český kontext. Potvrzením se koncept vrátí do fronty, nikoli do veřejného kanálu.',embed=article_embed(r['service'],title,body,source),view=RevisionDecision(i.user.id,cislo,r['revision'],text,nadpis,zdroj),ephemeral=True,allowed_mentions=NO_MENTIONS)
+
+@bot.tree.command(name='redakcni-stahnout',description='Zastavit vlastní koncept nebo naplánovanou publikaci',guild=GUILD_OBJ)
+async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
+    if not editorial_services(i):return await respond(i,'Redakce není dostupná.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        r=ARTICLES.get(cislo)
+        access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+        snapshot=await access.snapshot(i.guild,[i.user.id])
+        await access.target(i.guild,r['service'],[i.user.id],snapshot)
+        override=i.user.id==snapshot[0] or ROLES['Administrator'] in snapshot[2][i.user.id]
+        ARTICLES.withdraw(cislo,i.user.id,duvod,override)
+    except ValueError as exc:return await respond(i,str(exc))
+    except (discord.HTTPException,TypeError,KeyError,AttributeError):return await respond(i,'Aktuální oprávnění nelze ověřit.')
+    await respond(i,f'Koncept #{cislo} byl stažen. Bot jej nezveřejní.')
+
+@bot.tree.command(name='redakcni-overit',description='Vlastník: ověřit doručenou zprávu nebo uzavřít neodeslaný blokovaný článek',guild=GUILD_OBJ)
+async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str='',potvrdit:bool=False,neodeslano:bool=False):
+    if not check_guild(i) or not bot.installed or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+    await i.response.defer(ephemeral=True,thinking=True)
+    try:
+        r=ARTICLES.get(cislo)
+        if r['status']!='blocked' or not r['reviewer'] or r['reviewer']==r['author']:raise ValueError('Článek nečeká na ověření.')
+        access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
+        snapshot=await access.snapshot(i.guild,[i.user.id])
+        if i.user.id!=snapshot[0]:raise ValueError('Oprávnění již není dostupné.')
+        if neodeslano:
+            if not potvrdit:return await respond(i,f'Označení blokovaného článku #{cislo} jako neodeslaného jej přesune do stavu staženo bez dalšího odesílání. Nejprve ověř cílový kanál a potvrď potvrdit:true.')
+            ARTICLES.discard_blocked(cislo,i.user.id,zprava or 'Ověřeno vlastníkem — zpráva v kanálu neexistuje.')
+            return await respond(i,f'Blokovaný článek #{cislo} uzavřen jako neodeslaný. Autor jej nyní může upravit přes /redakcni-upravit.')
+        mid=snowflake(zprava)
+        c=await access.target(i.guild,r['service'],[i.user.id],snapshot)
+        m=await asyncio.wait_for(c.fetch_message(mid),timeout=15)
+        if not matches_delivery(m,r,article_embed(r['service'],r['title'],r['body'],r['source']),bot.user.id,GUILD_ID,c.id,mid):
+            raise ValueError('Zpráva neodpovídá evidovanému článku a revizi.')
+        if not potvrdit:return await respond(i,'Přesná zpráva ověřena. Opakuj s potvrdit:true pro zaevidování doručení. Bot nic neodešle.')
+        if i.guild.owner_id!=i.user.id:raise ValueError('Oprávnění již není dostupné.')
+        ARTICLES.reconcile_delivered(cislo,r['revision'],i.user.id,c.id,mid)
+    except ValueError as exc:return await respond(i,str(exc))
+    except (discord.HTTPException,asyncio.TimeoutError,TypeError,KeyError,AttributeError):return await respond(i,'Zprávu nelze spolehlivě ověřit.')
+    await respond(i,'Existující doručená zpráva zaevidována. Nic nebylo znovu odesláno.')
+
+@tasks.loop(seconds=60)
+async def editorial_worker():
+    if bot.installed and bot.is_ready():await HEALTH.run('editorial',publish_due_articles)
+
+async def publish_due_articles():
+    g=bot.get_guild(GUILD_ID)
+    if g is None or g.unavailable:raise RuntimeError('Guild unavailable')
+    for r in ARTICLES.due():
+        if not bot.is_ready() or g.unavailable:break
+        if not ARTICLES.claim(r['id']):continue
+        try:
+            if r['author']==r['reviewer']:raise ValueError('Chybí nezávislé schválení.')
+            c=await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(g,r['service'],[int(r['author']),int(r['reviewer'])])
+            e=article_embed(r['service'],r['title'],r['body'],r['source'])
+            e.set_footer(text=receipt_footer(r))
+            m=await c.send(embed=e,allowed_mentions=NO_MENTIONS)
+            ARTICLES.finish(r['id'],c.id,m.id)
+        except asyncio.CancelledError:
+            ARTICLES.fail(r['id'],'Odeslání přerušeno. Před novým pokusem ověř cílový kanál.')
+            raise
+        except Exception as exc:
+            LOG.warning('Editorial article %s paused: %s',r['id'],type(exc).__name__)
+            ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
+
+register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
+INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
+WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE)
+
+register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
+DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel,MODERATION)
+
+CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
+
+VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_guild)
+VOICE.register()
+
+@tasks.loop(seconds=30)
+async def voice_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('voice',lambda:VOICE.sweep(g))
+
+EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
+OPPORTUNITIES=Opportunities(EVENTS)
+register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
+
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,Observatory(ARTICLES),embed,respond,check_guild,publication_target,os.environ.get('POLYGON_OBSERVATORY','0')=='1')
+OBSERVATORY.register()
+
+@tasks.loop(hours=1)
+async def observatory_worker():
+    if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
+
+CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
+
+NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled,actions={
+    'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
+    'profile':lambda i:bot.tree.get_command('profil',guild=GUILD_OBJ).callback(i),
+    'tickets':lambda i:DESK_GROUP.get_command('moje').callback(i),
+    'control':lambda i:CONTROL_CENTRE(i),
+})
+
+register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
+
+RECOGNITION=Recognition(CULTURE)
+register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_guild)
+
+register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_guild,ROLES)
+DIGESTS=Digests(CULTURE)
+DIGESTS.recover()
+DIGEST_SERVICE=DigestService(bot,GUILD_OBJ,DIGESTS,INTELLIGENCE,embed,respond,check_guild)
+DIGEST_SERVICE.register()
+
+GATEWAY=Gateway(gateway_config(os.environ))
+register_gateway(bot,GUILD_OBJ,GATEWAY,embed,respond,check_guild)
+
+@tasks.loop(minutes=5)
+async def gateway_worker():
+    if bot.installed:await HEALTH.run('gateway',GATEWAY.collect)
+
+NOTICES=Notices(EVENTS)
+NOTICES.recover()
+NOTIFICATIONS=NotificationService(bot,GUILD_OBJ,CHANNELS.get('events'),NOTICES,os.environ.get('POLYGON_EVENT_DM','0')=='1')
+NOTIFICATIONS.register(embed,respond,check_guild)
+
+@tasks.loop(seconds=30)
+async def notification_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('notifications',lambda:NOTIFICATIONS.collect(g))
+
+AUDIT_STORE=AuditStream(MODERATION,CASES)
+AUDIT_STORE.recover()
+AUDIT=AuditService(bot,GUILD_OBJ,STATE,ROLES,CHANNELS,AUDIT_STORE,MOD_GUARD)
+AUDIT.register(embed,respond,check_guild)
+RETENTION=Retention(AUDIT_STORE)
+RETENTION_SERVICE=RetentionService(bot,GUILD_OBJ,AUDIT,RETENTION)
+RETENTION_SERVICE.register(embed,respond,check_guild)
+AUDIT_SOURCES=Sources(AUDIT_STORE,AUDIT,GUILD_OBJ)
+KNOWLEDGE.audit=AUDIT_STORE
+RECOGNITION.audit=AUDIT_STORE
+GUARD_STORE=Guard(AUDIT_STORE)
+GUARD=GuardService(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES,AUDIT_MEMBERS,GUARD_LINKS)
+GUARD.register(embed,respond,check_guild)
+CONTAINMENT=Containment(GUARD_STORE)
+ContainmentService(bot,GUILD_OBJ,AUDIT,CONTAINMENT).register(embed,respond,check_guild)
+GUARD_REACTIONS=Reactions(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES)
+
+@tasks.loop(seconds=30)
+async def audit_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:
+        await HEALTH.run('audit',lambda:collect_audit(g))
+
+async def collect_audit(g):
+    AUDIT_SOURCES.poll(GATEWAY,HEALTH,WORKERS,NOTICES)
+    await AUDIT.collect(g,embed)
+
+@tasks.loop(minutes=5)
+async def retention_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('retention',lambda:RETENTION_SERVICE.sweep(g))
+
+@tasks.loop(minutes=5)
+async def digest_worker():
+    g=bot.get_guild(GUILD_ID)
+    if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('digest',lambda:DIGEST_SERVICE.collect(g))
+
+HEALTH=WorkerHealth()
+WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
+for name,interval,enabled in (
+    ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
+    ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
+    HEALTH.add(name,interval,enabled)
+register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+from culture_ui import SEED_TEXT as IDEAS_SEED
+from challenge_ui import SEED_TEXT as CHALLENGE_SEED
+ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
+    {'desk':TicketPanel,'welcome':WelcomeView,'ideas':IdeasPanel,'events':EventsPanel,'challenges':ChallengePanel},
+    {'desk':desk_embed,
+     'welcome':lambda:embed('Vítej v Polygonu','Začni pravidly a průvodcem, nastav si své zájmy a najdi cestu k odborné komunitě. Použij tlačítka níže.',ACCENT,'ENTRY / WELCOME'),
+     'ideas':lambda:embed('Komunitní návrhy','Prohlédni si návrhy, hlasuj a zjisti, jak přispět ke zlepšení Polygonu.',ACCENT,'ENTRY / IDEAS'),
+     'events':lambda:embed('Kalendář akcí','Najdi bezplatné akce, registrace a události přímo na Discordu.',ACCENT,'ENTRY / EVENTS'),
+     'challenges':lambda:embed('Výzvy a studijní trasy','Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',ACCENT,'ENTRY / CHALLENGES')},
+    {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED})
+CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
+    'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,
+    'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
+    'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
+    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,
+    'flags':lambda:{
+        'Uvítání nových členů':WELCOME,
+        'Sledování příchodů členů':AUDIT_MEMBERS,
+        'Analýza obsahu zpráv':GUARD_LINKS,
+        'Observatory – sběr zdrojů':OBSERVATORY.enabled,
+        'Soukromá upozornění na akce':NOTIFICATIONS.enabled,
+        'Externí Gateway adaptéry (vypnuto pro samostatný provoz)':any(e.url for e in GATEWAY.endpoints.values()),
+    },
+},embed,respond,check_guild,sync_all_panels)
 
 @bot.tree.error
-async def error(i,error):
-    LOG.error('Command failed: %s',type(error).__name__)
-    try:await respond(i,'Operace selhala. Zkus to znovu nebo kontaktuj moderátora.')
+async def error(i,err):
+    cmd=getattr(getattr(i,'command',None),'qualified_name','unknown')
+    LOG.error('Command %s failed: %s',cmd,type(err).__name__)
+    if isinstance(err,app_commands.CommandOnCooldown):
+        msg=f'Příkaz byl použit příliš rychle. Zkus to znovu za {max(1,int(err.retry_after))} s.'
+    elif isinstance(err,(app_commands.MissingPermissions,app_commands.CheckFailure)):
+        msg='K této akci nemáš potřebné oprávnění.'
+    elif isinstance(err,app_commands.TransformerError):
+        msg='Zadaná hodnota parametru není platná. Zkontroluj vstup a zkus to znovu.'
+    else:
+        msg='Operace selhala. Zkus to znovu nebo otevři /polygon pro přehled dostupných služeb.'
+    try:await respond(i,msg)
     except discord.HTTPException:pass
 
 if __name__=='__main__':
