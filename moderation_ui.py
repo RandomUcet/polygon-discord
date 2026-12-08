@@ -76,7 +76,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         if i.response.is_done():await i.followup.send(*args,**kwargs)
         else:await i.response.send_message(*args,**kwargs)
     def case_card(r,private=False):
-        e=embed(f"Moderátorský případ #{r['id']}",'Záznam rozhodnutí Polygonu. Nejde o veřejné označení člena.',0xE18484,'OPERATIONS / MODERATION')
+        e=embed(f"Moderátorský případ #{r['id']}",'Záznam rozhodnutí Polygonu. Nejde o veřejné označení člena.',0xAB400D,'OPERATIONS / MODERATION')
         e.add_field(name='Opatření',value=ACTIONS[r['kind']]+(f" · {r['minutes']} min" if r['minutes'] else ''))
         remedy=store.remedy(r['id'])
         e.add_field(name='Stav',value=REMEDIES[remedy['outcome']] if remedy else STATUS[r['status']])
@@ -139,7 +139,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
                 LOG.warning('Moderation timeout case %s requires reconciliation',r['id'])
             store.finish(r['id'],confirmed)
             return f"Případ #{r['id']}: "+('timeout potvrzen.' if confirmed else 'zásah není ověřen. Správce musí zkontrolovat audit Discordu; bot jej nebude automaticky opakovat.')
-        e=embed('Připravovaný moderátorský zásah','Před potvrzením zkontroluj pravidla, přiměřenost opatření a dostupné důkazy. Bot znovu ověří oprávnění a hierarchii.',0xE18484,'OPERATIONS / DECISION')
+        e=embed('Připravovaný moderátorský zásah','Před potvrzením zkontroluj pravidla, přiměřenost opatření a dostupné důkazy. Bot znovu ověří oprávnění a hierarchii.',0xAB400D,'OPERATIONS / DECISION')
         e.add_field(name='Dotčený člen',value=f'<@{uid}> · {uid}',inline=False)
         e.add_field(name='Opatření',value=ACTIONS.get(opatreni.value,'Neplatné')+(f' · {minuty} min' if minuty else ''),inline=False)
         e.add_field(name='Důvod pro člena',value=safe(reason),inline=False)
@@ -151,7 +151,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         return store.listing(**scope,page=page,before=before,case_id=case_id)
     def queue_card(rows,queue,page,before):
         title='Moje moderátorské případy' if queue is None else 'Moderátorské centrum'
-        e=embed(title,(QUEUES[queue] if queue else 'Vlastní evidovaná opatření')+f' · strana {page}. Vyber případ nebo pokračuj ke starším záznamům.',0xE18484,'OPERATIONS / MODERATION')
+        e=embed(title,(QUEUES[queue] if queue else 'Vlastní evidovaná opatření')+f' · strana {page}. Vyber případ nebo pokračuj ke starším záznamům.',0xAB400D,'OPERATIONS / MODERATION')
         for r in rows:
             remedy=store.remedy(r['id'])
             a=store.get_appeal(r['id'])
@@ -214,7 +214,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         if not await verified(i):return await respond(i,'Přehled není dostupný.')
         try:rows=store.member_history(clen.id,i.user.id,strana,pred)
         except (ValueError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Evidenci nelze ověřit.')
-        e=embed('Moderátorské centrum | Historie člena',f'Člen <@{clen.id}> (`{clen.id}`) · strana {strana}.',0xE18484,'OPERATIONS / MODERATION')
+        e=embed('Moderátorské centrum | Historie člena',f'Člen <@{clen.id}> (`{clen.id}`) · strana {strana}.',0xAB400D,'OPERATIONS / MODERATION')
         for r in rows:
             remedy=store.remedy(r['id'])
             a=store.get_appeal(r['id'])
@@ -264,7 +264,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
                     async def op(m_i):
                         store.appeal(r['id'],m_i.user.id,reason)
                         return 'Odvolání uloženo. Posoudí je jiný moderátor. Stav zjistíš přes /moderace detail.'
-                    pe=embed(f"Odvolání k případu #{r['id']}",safe(reason),0x92B6DA,'COMMUNITY / APPEAL')
+                    pe=embed(f"Odvolání k případu #{r['id']}",safe(reason),0x313131,'COMMUNITY / APPEAL')
                     await k.response.send_message(embed=pe,view=Confirm(uid,op),ephemeral=True,allowed_mentions=none)
                 modal.on_submit=submitted
                 await j.response.send_modal(modal)
@@ -340,7 +340,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         async def operation(j):
             store.appeal(cislo,j.user.id,reason)
             return 'Odvolání uloženo. Posoudí je jiný moderátor. Stav zjistíš přes /moderace detail; nejde o nepřetržitou pohotovost.'
-        e=embed(f'Odvolání k případu #{cislo}',safe(reason),0x92B6DA,'COMMUNITY / APPEAL')
+        e=embed(f'Odvolání k případu #{cislo}',safe(reason),0x313131,'COMMUNITY / APPEAL')
         e.add_field(name='Co bude následovat',value='Odvolání uvidí pověření moderátoři. Nepřidávej citlivé údaje. Podání samo nezruší opatření.',inline=False)
         await i.response.send_message(embed=e,view=Confirm(i.user.id,operation),ephemeral=True,allowed_mentions=none)
     @group.command(name='posoudit',description='Nezávisle posoudit odvolání; zásah se automaticky nemění')

@@ -21,7 +21,7 @@ class DigestService:
             result['operations']={k:int(ops[k]) for k in OPS}
         return result
     def render(self,kind,start,end,payload):
-        e=self.embed('Polygon | '+NAMES[kind],f'<t:{start}:D> až <t:{end-1}:D> · kalendář UTC\n'+LIMITS,0xE6C57C,'INTELLIGENCE / DIGEST')
+        e=self.embed('Polygon | '+NAMES[kind],f'<t:{start}:D> až <t:{end-1}:D> · kalendář UTC\n'+LIMITS,0xE15C19,'INTELLIGENCE / DIGEST')
         for k,label in AGG.items():e.add_field(name=label,value=str(payload['metrics'][k]),inline=True)
         for k,n in payload.get('operations',{}).items():e.add_field(name='Nyní · '+OPS[k],value=str(n),inline=True)
         e.add_field(name='Nastavení',value='Automatické souhrny můžeš vypnout přes /prehledy digest. Provozní fronty jsou aktuální při výpočtu, nikoli historické.')
@@ -65,7 +65,7 @@ class DigestService:
                 if zapnout is not None:
                     if typ is None or not potvrdit:return await self.respond(i,'Vyber typ a potvrď potvrdit:true. Souhrny obsahují neveřejné agregované provozní údaje a chodí do tvých DM. Bez zpětného rozesílání.')
                     self.store.configure(typ.value,i.user.id,zapnout)
-                e=self.embed('Polygon | Automatické souhrny','Týden: pondělí UTC. Měsíc: první den UTC. První souhrn až po příštím začátku období; doručovací okno 48 hodin. Neověřený pokus se neopakuje.',0xE6C57C,'INTELLIGENCE / DIGEST')
+                e=self.embed('Polygon | Automatické souhrny','Týden: pondělí UTC. Měsíc: první den UTC. První souhrn až po příštím začátku období; doručovací okno 48 hodin. Neověřený pokus se neopakuje.',0xE15C19,'INTELLIGENCE / DIGEST')
                 for k,p in self.store.policies().items():
                     e.add_field(name=NAMES[k],value='Zapnuto' if p['enabled'] and p['owner']==str(i.user.id) else 'Vypnuto',inline=False)
                 for r in self.store.history(i.user.id):

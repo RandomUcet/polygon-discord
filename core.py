@@ -17,12 +17,12 @@ def connect_sqlite(path,*,foreign_keys=True,secure_delete=False,wal=False,busy_t
 GUILD = 1579192544305221632
 STAFF = ('Administrator', 'Moderator')
 PUBLISH = {
-    'brief': ('POLYGON / Brief', 0x91B2D0, ('Media & Design','Community Manager','Administrator')),
-    'security': ('POLYGON / Security Radar', 0xE18484, ('Research','Community Manager','Administrator')),
-    'journal': ('POLYGON / Lab Journal', 0x83B9AA, ('Infrastructure','Engineering','Administrator')),
-    'events': ('POLYGON / Events', 0xC2AFE8, ('Events Team','Community Manager','Administrator')),
-    'news': ('POLYGON / Bulletin', 0xE6C57C, ('Media & Design','Community Manager','Administrator')),
-    'labaccess': ('POLYGON / Open Lab', 0x83B9AA, ('Infrastructure','Administrator')),
+    'brief': ('POLYGON / Brief', 0x313131, ('Media & Design','Community Manager','Administrator')),
+    'security': ('POLYGON / Security Radar', 0xAB400D, ('Research','Community Manager','Administrator')),
+    'journal': ('POLYGON / Lab Journal', 0x313131, ('Infrastructure','Engineering','Administrator')),
+    'events': ('POLYGON / Events', 0xE15C19, ('Events Team','Community Manager','Administrator')),
+    'news': ('POLYGON / Bulletin', 0xE15C19, ('Media & Design','Community Manager','Administrator')),
+    'labaccess': ('POLYGON / Open Lab', 0x313131, ('Infrastructure','Administrator')),
 }
 ROLE_KEYS = set(STAFF).union(*(set(x[2]) for x in PUBLISH.values()))
 CHANNEL_KEYS = {'feedback','general','rules','directory','help','support',*PUBLISH}
