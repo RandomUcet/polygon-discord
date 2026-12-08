@@ -61,3 +61,5 @@ Native event discovery: on-demand actual Discord events, fresh role/channel ACL 
 Desk/Moderation internal linkage: explicit verified safety-ticket association, independent current base moderator and native permission, no ACL or sanction changes, no reporter ticket ID in member or moderation-detail views or audit projections. Live staging and retention remain required.
 
 Safety linkage follow-up: even a sanctioned member later promoted to moderator does not see their own linked ticket association in the ticket listing or moderation detail; re-read exact channel identity/ACL before recording. This is application-level privacy, not a way to restrict a privileged administrator who can read server channels/audit logs independently.
+
+Desk capacity and local note retention: common all-child category limit, current owner capacity/identity inventory, explicit held/linked/pending-safe local note minimization of older archived routine tickets. No Discord deletion or automatic cleanup, no global retention approval. Live checks and finite capacity policy remain open.

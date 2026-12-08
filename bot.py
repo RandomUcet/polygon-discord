@@ -37,7 +37,7 @@ from gateway_ui import register as register_gateway
 from intelligence_ui import register as register_intelligence
 from recognition_ui import register as register_recognition
 from culture_ui import register as register_culture, sync_ideas_panel
-from desk import Desk, PHASES, PRIORITIES, ROUTING, SPECIALISTS, route_ids
+from desk import Desk, PHASES, PRIORITIES, ROUTING, SPECIALISTS, route_ids,CATEGORY_LIMIT,category_usage
 from desk_ui import register as register_desk, ticket_acl, detect_acl, service_staff
 from moderation import Moderation
 from moderation_ui import register as register_moderation
@@ -273,7 +273,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
                     if detect_acl(c.overwrites,ticket_acl(g,requester,existing_team,False),ticket_acl(g,requester,existing_team,True)):raise ValueError('ACL')
                 except ValueError:return await respond(i,'Otevřený případ nemá očekávaná oprávnění. Kontaktuj správce.')
                 return await respond(i,f'Již máš otevřený ticket: {c.mention}')
-        if len(tickets)>=40:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
+        if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
         c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='POLYGON private support request')
         c=await bot.fetch_channel(c.id)
         if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')

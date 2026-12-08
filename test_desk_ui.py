@@ -375,3 +375,42 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(f'Případ #{cid}',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
         await self.cmd('moderace',self.interaction(self.other),cid,True,True)
         self.assertEqual(self.moderation.ticket_links(300),[cid])
+
+    async def aged_archive(self):
+        import time
+        from audit_stream import AuditStream
+        self.audit=AuditStream(self.moderation,self.store)
+        await self.archive_fixture()
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        now=int(time.time())
+        with self.store.db:self.store.db.execute('UPDATE desk_cases SET created=?,closed=?',(now-92*86400,now-91*86400))
+        self.c.edit.reset_mock()
+    async def test_minimize_owner_preview_confirm_and_no_discord_edit(self):
+        await self.aged_archive()
+        await self.cmd('minimalizovat',self.interaction(self.moderator),True)
+        await self.cmd('minimalizovat',self.interaction(self.owner),False)
+        self.assertIsNotNone(self.store.meta(300)['resolution'])
+        await self.cmd('minimalizovat',self.interaction(self.owner),True)
+        self.assertIsNone(self.store.meta(300)['resolution'])
+        self.assertEqual(self.store.get(300)['intro'],'42')
+        self.c.edit.assert_not_awaited()
+    async def test_note_hold_and_acl_drift_block_minimization(self):
+        await self.aged_archive()
+        await self.cmd('retence-ochrana',self.interaction(self.owner),True,True)
+        await self.cmd('minimalizovat',self.interaction(self.owner),True)
+        self.assertIsNotNone(self.store.meta(300)['resolution'])
+        await self.cmd('retence-ochrana',self.interaction(self.owner),False,True)
+        self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        await self.cmd('minimalizovat',self.interaction(self.owner),True)
+        self.assertIsNotNone(self.store.meta(300)['resolution'])
+        self.c.edit.assert_not_awaited()
+    async def test_owner_capacity_report_counts_all_children(self):
+        await self.archive_fixture()
+        log=MagicMock(spec=discord.TextChannel);log.id=302;log.category_id=400;log.guild=self.g
+        self.g.fetch_channels.return_value=[self.active,self.archive,self.c,log]
+        i=self.interaction(self.owner);await self.cmd('prehled',i)
+        card=str(i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertIn('2/40 kanálů',card);self.assertIn('0/40 kanálů',card)
+        self.assertIn('0 nesrovnalostí',card)
+        j=self.interaction(self.moderator);await self.cmd('prehled',j)
+        self.assertNotIn('2/40 kanálů',str(j.followup.send.call_args.kwargs['embed'].to_dict()))

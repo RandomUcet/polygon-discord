@@ -1,5 +1,11 @@
 """Additive case lifecycle metadata; legacy cases table remains unchanged."""
 import time
+
+CATEGORY_LIMIT=40
+NOTE_MIN_AGE=90*86400
+
+def category_usage(channels,category_id):
+    return sum(getattr(c,'category_id',None)==category_id for c in channels) if category_id is not None else 0
 from experience import Cases,SERVICES
 
 SPECIALISTS={'lab':('Infrastructure','Engineering'),'collab':('Community Manager',)}
@@ -42,6 +48,11 @@ class Desk(Cases):
           id TEXT PRIMARY KEY REFERENCES desk_cases(id) ON DELETE CASCADE,
           location TEXT NOT NULL CHECK(location IN ('active','archive')),
           pending TEXT CHECK(pending IN ('active','archive')), actor TEXT
+        );
+        CREATE TABLE IF NOT EXISTS desk_note_retention(
+          id TEXT PRIMARY KEY REFERENCES desk_cases(id) ON DELETE CASCADE,
+          hold INTEGER NOT NULL DEFAULT 0 CHECK(hold IN (0,1)),
+          minimized INTEGER
         );
         CREATE INDEX IF NOT EXISTS desk_event_case ON desk_events(id,seq);
         """)
@@ -203,6 +214,43 @@ class Desk(Cases):
         with self.db:
             self.db.execute('UPDATE desk_cases SET rating=?,updated=? WHERE id=?',(rating,int(time.time()),str(cid)))
             self.event(cid,actor,'rated')
+    def note_state(self,cid):
+        row=self.db.execute('SELECT hold,minimized FROM desk_note_retention WHERE id=?',(str(cid),)).fetchone()
+        return dict(row) if row else {'hold':0,'minimized':None}
+    def note_hold(self,cid,actor,enabled):
+        if not self.meta(cid) or type(enabled) is not bool:raise ValueError('Případ není dostupný.')
+        with self.db:
+            if bool(self.note_state(cid)['hold'])==enabled:return
+            self.db.execute('INSERT INTO desk_note_retention(id,hold) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET hold=excluded.hold',(str(cid),int(enabled)))
+            self.event(cid,actor,'notes_hold' if enabled else 'notes_hold_removed')
+    def note_candidate(self,cid,moderation,now=None):
+        now=int(time.time()) if now is None else now
+        m=self.meta(cid);placement=self.archive_state(cid)
+        if not m or m['kind'] not in ('support','lab','collab') or m['phase']!='closed' or not m['closed'] or m['closed']>now-NOTE_MIN_AGE or m['closed']<m['created']:
+            raise ValueError('Pouze běžný případ uzavřený nejméně 90 dní.')
+        if placement['location']!='archive' or placement['pending'] or self.route_pending(cid) or m['pending_actor'] or m['pending_reason']:
+            raise ValueError('Případ musí být stabilní a archivovaný.')
+        if self.note_state(cid)['hold']:raise ValueError('Případ má ochranu záznamů.')
+        if moderation is None:raise ValueError('Moderátorskou a auditní evidenci nelze ověřit.')
+        tables={r[0] for r in moderation.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {'moderation_ticket_links','audit_outbox'}<=tables:raise ValueError('Moderátorskou a auditní evidenci nelze ověřit.')
+        if moderation.db.execute('SELECT 1 FROM moderation_ticket_links WHERE ticket=? LIMIT 1',(str(cid),)).fetchone():
+            raise ValueError('Případ má historii vazeb na moderaci.')
+        if moderation.db.execute("SELECT 1 FROM audit_outbox WHERE stream='tickets' AND object_id=? AND retention_hold=1 LIMIT 1",(str(cid),)).fetchone():
+            raise ValueError('Případ má chráněný auditní záznam.')
+        count=self.db.execute('SELECT COUNT(*) FROM desk_events WHERE id=? AND note IS NOT NULL',(str(cid),)).fetchone()[0]
+        if not count and m['resolution'] is None:raise ValueError('Nejsou žádné místní poznámky k minimalizaci.')
+        return {'notes':count,'resolution':m['resolution'] is not None}
+    def minimize_notes(self,cid,actor,moderation,now=None):
+        now=int(time.time()) if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            result=self.note_candidate(cid,moderation,now)
+            self.db.execute('UPDATE desk_cases SET resolution=NULL WHERE id=?',(str(cid),))
+            self.db.execute('UPDATE desk_events SET note=NULL WHERE id=?',(str(cid),))
+            self.db.execute('INSERT INTO desk_note_retention(id,minimized) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET minimized=excluded.minimized',(str(cid),now))
+            self.event(cid,actor,'notes_minimized')
+        return result
     def history(self,cid):
         return [dict(r) for r in self.db.execute('SELECT * FROM desk_events WHERE id=? ORDER BY seq DESC LIMIT 15',(str(cid),))]
     def metrics(self):

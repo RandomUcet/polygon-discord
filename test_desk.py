@@ -88,3 +88,66 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(self.d.route(1,'lab',mapped),{101,102})
         self.d.begin(1,20,'close','Hotovo')
         with self.assertRaises(ValueError):self.d.revoke_begin(1,20,'lab',mapped)
+
+    def aged_archived(self):
+        from moderation import Moderation
+        from audit_stream import AuditStream
+        import time
+        self.mod=Moderation(Path(self.tmp.name)/'moderation.sqlite3')
+        self.addCleanup(self.mod.db.close)
+        self.audit=AuditStream(self.mod,self.d)
+        self.d.triage(1,10,'high','Důvěrná poznámka')
+        self.d.begin(1,20,'close','Důvěrný důvod');self.d.finish(1,True)
+        self.d.archive_begin(1,99,'archive');self.d.archive_finish(1,'archive')
+        now=int(time.time())
+        with self.d.db:self.d.db.execute('UPDATE desk_cases SET created=?,closed=? WHERE id=1',(now-91*86400,now-90*86400))
+        return now
+    def test_exact_capacity_all_children(self):
+        from types import SimpleNamespace
+        from desk import category_usage,CATEGORY_LIMIT
+        rows=[SimpleNamespace(category_id=400) for _ in range(CATEGORY_LIMIT)]+[SimpleNamespace(category_id=401),SimpleNamespace()]
+        self.assertEqual(category_usage(rows,400),40)
+        self.assertEqual(category_usage(rows,401),1)
+        self.assertEqual(category_usage(rows,None),0)
+    def test_note_minimization_preserves_identity_and_action_history(self):
+        now=self.aged_archived()
+        with self.assertRaises(ValueError):self.d.note_candidate(1,self.mod,now-1)
+        before=self.d.get(1);events=len(self.d.history(1))
+        self.assertEqual(self.d.note_candidate(1,self.mod,now),{'notes':2,'resolution':True})
+        self.d.minimize_notes(1,99,self.mod,now)
+        self.assertEqual(self.d.get(1),before)
+        self.assertEqual(self.d.meta(1)['owner'],'20')
+        self.assertEqual(self.d.meta(1)['phase'],'closed')
+        self.assertIsNone(self.d.meta(1)['resolution'])
+        self.assertEqual(len(self.d.history(1)),events+1)
+        self.assertTrue(all(r['note'] is None for r in self.d.history(1)))
+        self.d.db.close();self.d=Desk(self.path)
+        self.assertEqual(self.d.note_state(1)['minimized'],now)
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)
+    def test_note_hold_and_link_history_protect_records(self):
+        now=self.aged_archived()
+        self.d.note_hold(1,99,True)
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)
+        self.d.note_hold(1,99,False)
+        cid=self.mod.create(30,10,'warning',0,'Test')['id']
+        self.mod.ticket_link(cid,1,10,20)
+        self.mod.ticket_link(cid,1,10,20,True)
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)
+        self.assertEqual(self.d.meta(1)['resolution'],'Důvěrný důvod')
+    def test_notes_protect_audit_hold_safety_and_pending(self):
+        now=self.aged_archived()
+        self.audit.start();self.audit.record('tickets','closed',object_id=1)
+        with self.mod.db:self.mod.db.execute("UPDATE audit_outbox SET retention_hold=1")
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)
+        with self.mod.db:self.mod.db.execute("UPDATE audit_outbox SET retention_hold=0")
+        with self.d.db:self.d.db.execute("UPDATE desk_cases SET kind='safety'")
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)
+        with self.d.db:self.d.db.execute("UPDATE desk_cases SET kind='support'")
+        self.d.archive_begin(1,99,'active')
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)
+        self.assertIsNotNone(self.d.meta(1)['resolution'])
+    def test_note_minimization_requires_available_moderation_and_archive(self):
+        now=self.aged_archived()
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,None,now)
+        self.d.archive_begin(1,99,'active');self.d.archive_finish(1,'active')
+        with self.assertRaises(ValueError):self.d.minimize_notes(1,99,self.mod,now)

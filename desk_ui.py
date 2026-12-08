@@ -3,11 +3,11 @@ import asyncio,logging
 import discord
 from discord import app_commands
 from core import parse_ticket
-from desk import PRIORITIES,PHASES,ROUTING,reason
+from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage
 
 LOG=logging.getLogger('polygon.desk')
 ARCHIVE_NAME='━━・🔒 CASE ARCHIVE・━━'
-ARCHIVE_LIMIT=40
+ARCHIVE_LIMIT=CATEGORY_LIMIT
 def closed_ow():
     return discord.PermissionOverwrite(view_channel=True,read_message_history=True,
         send_messages=False,send_messages_in_threads=False,create_public_threads=False,
@@ -193,12 +193,14 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         try:g,c,actor,requester,m,*_=await context(i)
         except (ValueError,discord.HTTPException):return await respond(i,'Případ není dostupný.')
         e=embed('Historie případu',PHASES[m['phase']]+' · '+ROUTING[m['kind']]+' · '+PRIORITIES[m['priority']],0x83B9AA,'CASE / HISTORY')
-        labels={'specialist_consent':'Souhlas se zapojením týmu','specialist_revoke_requested':'Zahájeno odvolání souhlasu','specialist_revoked':'Přístup odborného týmu odebrán','archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno'}
+        labels={'specialist_consent':'Souhlas se zapojením týmu','specialist_revoke_requested':'Zahájeno odvolání souhlasu','specialist_revoked':'Přístup odborného týmu odebrán','archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno','notes_hold':'Zapnuta ochrana poznámek','notes_hold_removed':'Ukončena ochrana poznámek','notes_minimized':'Místní poznámky minimalizovány'}
         for row in store.history(c.id)[:8]:
             action=row['action']
             label=labels.get(action,'Změna řešitele' if action.startswith('transfer:') else 'Změna priority' if action.startswith('priority:') else 'Změna stavu')
             e.add_field(name=label,value=f"<t:{row['created']}:F>"+('\n'+safe(row['note'],450) if row['note'] else ''),inline=False)
         if m['resolution']:e.add_field(name='Důvod uzavření',value=safe(m['resolution']),inline=False)
+        ns=store.note_state(c.id)
+        if ns['minimized']:e.add_field(name='Retence',value=f"Místní poznámky minimalizovány <t:{ns['minimized']}:D>. Zprávy Discordu zůstaly zachovány.",inline=False)
         await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
     @group.command(name='hodnoceni',description='Ohodnotit vyřízení vlastního uzavřeného případu')
     async def rate(i:discord.Interaction,hvezdy:app_commands.Range[int,1,5]):
@@ -223,10 +225,11 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         if not local(i) or i.user.id!=i.guild.owner_id or i.user.is_timed_out():return False
         await ack(i)
         try:
-            m=await current_member(i.guild,i.user.id,await role_snapshot(i.guild))
-            fresh=await bot.fetch_guild(i.guild.id)
+            roles_now=await asyncio.wait_for(role_snapshot(i.guild),timeout=10)
+            m=await asyncio.wait_for(current_member(i.guild,i.user.id,roles_now),timeout=10)
+            fresh=await asyncio.wait_for(bot.fetch_guild(i.guild.id),timeout=10)
             return m.id==i.guild.owner_id==fresh.owner_id and fresh.id==i.guild.id and eligible_staff(m)
-        except (discord.HTTPException,ValueError):return False
+        except (discord.HTTPException,ValueError,asyncio.TimeoutError):return False
     @group.command(name='odvolat-souhlas',description='Žadatel nebo vlastník: odebrat odbornému týmu přístup k ticketu')
     async def revoke(i:discord.Interaction,potvrdit:bool=False):
         if not local(i) or i.user.is_timed_out():return await respond(i,'Případ není dostupný.')
@@ -308,7 +311,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 target=archived if destination=='archive' else await bot.fetch_channel(state.get('cases'))
                 if not isinstance(target,discord.CategoryChannel) or target.guild.id!=g.id or target.id==c.category_id:raise ValueError('Cílová kategorie není dostupná.')
                 if destination=='active' and (target.id!=state.get('cases') or acl_shape(target.overwrites)!=acl_shape(ticket_acl(g,None,staff_roles(g),False))):raise ValueError('Aktivní kategorie nemá očekávaná ACL.')
-                if sum(x.category_id==target.id for x in await g.fetch_channels() if hasattr(x,'category_id'))>=ARCHIVE_LIMIT:raise ValueError('Cílová kategorie je naplněna.')
+                if category_usage(await g.fetch_channels(),target.id)>=ARCHIVE_LIMIT:raise ValueError('Cílová kategorie je naplněna.')
                 if await c.webhooks():raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
                 store.archive_begin(c.id,actor.id,destination)
                 try:
@@ -379,6 +382,35 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             except ValueError as exc:return await respond(i,str(exc))
             except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Interní evidenci nelze ověřit.')
         await respond(i,'Interní vazba aktualizována. Oprávnění, zprávy ani sankce nebyly změněny.')
+    @group.command(name='retence-ochrana',description='Vlastník: chránit místní poznámky konkrétního ticketu')
+    async def notes_hold(i:discord.Interaction,zapnout:bool=True,potvrdit:bool=False):
+        if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
+        async with bot.lock:
+            try:
+                g,c,actor,requester,m,*_=await asyncio.wait_for(context(i),timeout=25)
+                if not await owner(i):raise ValueError('Aktuální vlastnictví nelze ověřit.')
+                if not potvrdit:return await respond(i,f"Ochrana místních poznámek: {'zapnuta' if store.note_state(c.id)['hold'] else 'vypnuta'}. Změnu potvrď potvrdit:true. Nejde o ochranu zpráv nebo jiných kopií.")
+                store.note_hold(c.id,actor.id,zapnout)
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Případ nebo oprávnění nelze ověřit.')
+        await respond(i,'Ochrana místních poznámek aktualizována. Discord nebyl změněn.')
+    @group.command(name='minimalizovat',description='Vlastník: náhled a odstranění místních poznámek starého archivovaného ticketu')
+    async def minimize_notes(i:discord.Interaction,potvrdit:bool=False):
+        if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
+        async with bot.lock:
+            try:
+                g,c,actor,requester,m,opened,closed,actual=await asyncio.wait_for(context(i),timeout=25)
+                if not actual:raise ValueError('Případ není uzavřený.')
+                await asyncio.wait_for(archive_category(g),timeout=10)
+                if not await owner(i):raise ValueError('Aktuální vlastnictví nelze ověřit.')
+                latest=await asyncio.wait_for(bot.fetch_channel(c.id),timeout=10)
+                if not isinstance(latest,discord.TextChannel) or latest.id!=c.id or latest.guild.id!=g.id or latest.category_id!=c.category_id or latest.topic!=c.topic or acl_shape(latest.overwrites)!=acl_shape(closed):
+                    raise ValueError('Identita nebo ACL případu se změnily.')
+                plan=store.note_candidate(c.id,moderation)
+                if not potvrdit:return await respond(i,f"Náhled: {plan['notes']} místních poznámek, důvod uzavření: {'ano' if plan['resolution'] else 'ne'}. Zachová ID, historii akcí, hodnocení, Discord zprávy i zálohy. Nevratnou změnu potvrď pouze po schválení retenční politiky: potvrdit:true.")
+                store.minimize_notes(c.id,actor.id,moderation)
+            except ValueError as exc:return await respond(i,str(exc))
+            except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Případ nelze ověřit.')
+        await respond(i,'Místní poznámky odstraněny. Zprávy, kanál, oprávnění a zálohy se nezměnily.')
     @group.command(name='prehled',description='Provozní přehled evidence Community Desk')
     async def metrics(i:discord.Interaction):
         if not local(i):return await respond(i,'Přehled není dostupný.')
@@ -390,6 +422,29 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         e=embed('Community Desk | Provoz','Souhrn evidovaných případů. Starší dosud neevidované tickety nejsou zahrnuty. Nejde o garantovanou dostupnost služby.',0x83B9AA,'OPERATIONS / DESK')
         for k,v in PHASES.items():e.add_field(name=v,value=str(counts.get(k,0)))
         e.add_field(name='Zpětná vazba',value=f'{avg:.1f}/5 · {n} hodnocení' if n else 'Zatím bez hodnocení',inline=False)
+        # Capacity counts every category child, including the metadata log.
+        # Only the owner sees actual capacity and inventory discrepancies.
+        if actor.id==i.guild.owner_id and await owner(i):
+            try:
+                current=await asyncio.wait_for(i.guild.fetch_channels(),timeout=10)
+                by_id={c.id:c for c in current}
+                for key,label in [('cases','Aktivní kategorie'),('cases_archive','Archiv')]:
+                    cid=state.get(key)
+                    if cid is None:e.add_field(name=label,value='Neaktivováno',inline=False);continue
+                    category=by_id.get(cid)
+                    if not isinstance(category,discord.CategoryChannel) or category.guild.id!=i.guild.id or acl_shape(category.overwrites)!=acl_shape(ticket_acl(i.guild,None,staff_roles(i.guild),key=='cases_archive')):
+                        e.add_field(name=label,value='Nelze ověřit identitu nebo ACL',inline=False);continue
+                    used=category_usage(current,cid)
+                    e.add_field(name=label,value=f'{used}/{CATEGORY_LIMIT} kanálů · {max(0,CATEGORY_LIMIT-used)} volných míst',inline=False)
+                missing_cases=0;pending_cases=0
+                for row in store.db.execute('SELECT id,owner,kind,phase FROM desk_cases'):
+                    placement=store.archive_state(row['id'])
+                    if placement['pending'] or store.route_pending(row['id']) or row['phase'] not in ('open','closed'):pending_cases+=1;continue
+                    ch=by_id.get(int(row['id']))
+                    expected=state.get('cases_archive' if placement['location']=='archive' else 'cases')
+                    if not isinstance(ch,discord.TextChannel) or ch.guild.id!=i.guild.id or not expected or ch.category_id!=expected or parse_ticket(ch.topic)!=(int(row['owner']),row['kind']):missing_cases+=1
+                e.add_field(name='Evidence k prověření',value=f'{pending_cases} rozpracovaných operací · {missing_cases} nesrovnalostí identity nebo umístění. Nejde o úplný audit ACL.',inline=False)
+            except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError):e.add_field(name='Kapacita',value='Aktuální obsazenost nelze ověřit.',inline=False)
         await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
     bot.tree.add_command(group,guild=guild)
     return group
