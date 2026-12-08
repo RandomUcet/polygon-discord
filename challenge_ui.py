@@ -423,6 +423,23 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 await j.response.send_message(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
             pick.callback=pick_req;v.add_item(pick)
         await i.response.send_message(embed=validate_embed(e),view=v if v.children else None,ephemeral=True,allowed_mentions=none)
+    @group.command(name='startovni-balicek',description='Vlastník: zkontrolovat a schválit 12 startovních výzev Polygonu')
+    async def starter_pack(i:discord.Interaction,potvrdit:bool=False):
+        if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():
+            return await respond(i,'Pouze vlastník serveru.')
+        from challenge_catalog import preview,install,PACK,ITEMS
+        import io
+        if not potvrdit:
+            await i.response.send_message('Balíček obsahuje 12 výzev ve čtyřech trasách. Projdi celé zadání a kritéria v příloze; po schválení použij tento příkaz s potvrdit:true. Existující výzvy se nepřepisují.',file=discord.File(io.BytesIO(preview().encode('utf-8')),filename=PACK+'.txt'),ephemeral=True,allowed_mentions=none)
+            return
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            fresh=await bot.fetch_guild(guild.id)
+            actor=await i.guild.fetch_member(i.user.id)
+            if fresh.owner_id!=actor.id or actor.id!=i.user.id or actor.bot or actor.pending or actor.is_timed_out():return await respond(i,'Oprávnění vlastníka nelze ověřit.')
+            count=install(store,bot.user.id,actor.id)
+        except (discord.HTTPException,ValueError) as exc:return await respond(i,'Balíček nebyl zaveden: '+type(exc).__name__)
+        await respond(i,f'Zveřejněno {count} výzev.' if count else 'Startovní balíček již existuje. Žádné výzvy nebyly přepsány.')
     class ChallengePanel(discord.ui.View):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Prohlédnout výzvy',style=discord.ButtonStyle.primary,custom_id='polygon:challenges:browse:v1')
