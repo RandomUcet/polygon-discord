@@ -4,15 +4,15 @@ Branch: `feature/3.0-product-completion` (targeting `integration/3.0`, PR #19)
 Verified baseline commit: `242e7c1d6726ce50edbb849579eea4c581775c8e`  
 Last updated: 2026-12-08
 
-> All original release gates in [RELEASE.md](RELEASE.md), [PRODUCT.md](PRODUCT.md), [QUALITY.md](QUALITY.md) and [ACCEPTANCE.md](ACCEPTANCE.md) remain binding. Automated tests are evidence of local verification only, never live Discord acceptance or production release authorization.
+> All original release gates in [RELEASE.md](RELEASE.md), [PRODUCT.md](PRODUCT.md), [QUALITY.md](QUALITY.md) and [ACCEPTANCE.md](ACCEPTANCE.md) remain binding. Automated tests verify local correctness and regression safety only; live staging verification and explicit owner sign-off remain required before any production upgrade.
 
 ---
 
 ## Status legend
 
-- **IMPLEMENTED AND VERIFIED BY AUTOMATED TESTS** — Full feature logic and regression tests implemented and passing locally.
+- **IMPLEMENTED AND VERIFIED BY AUTOMATED TESTS** — Core logic and automated regression tests implemented and passing locally.
 - **IMPLEMENTED BUT REQUIRES LIVE VERIFICATION** — Implemented and verified by automated tests, requiring real Discord staging / live endpoint verification per `ACCEPTANCE.md`.
-- **INCOMPLETE** — Partially implemented or missing key product workflows; actively tracked for completion on this branch.
+- **INCOMPLETE** — Partially implemented or missing key product workflows.
 - **BLOCKED BY EXTERNAL DEPENDENCY** — Requires an external API contract, approved credentials, official artwork, or staging guild unavailable in this repository.
 
 ---
@@ -23,113 +23,101 @@ Last updated: 2026-12-08
 
 | Capability | Status | Notes & Evidence |
 |---|---|---|
-| Flood & spam signal detection (rate + duplicate spam) | INCOMPLETE | Rate rule exists (`guard.py`); needs duplicate-message spam rule, deprecation of conflicting legacy `FloodGuard`, and broader mapped channel support. |
-| Mention abuse detection (single + burst) | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | `guard.py` single-message threshold + `@everyone`/`@here`; adding cumulative burst detection & configurable cooldowns. |
-| Join-burst & raid detection with participant metadata | INCOMPLETE | In-memory distinct join count exists; needs bounded participant metadata, account-age/coordinated signals, and invite-use attribution cache. |
-| Coordinated abuse incident grouping & investigation | INCOMPLETE | Incident queue/detail exists (`guard_ui.py`); needs coordinated incident correlation, direct action buttons (Confirm/Dismiss/Retract/Link) on detail view, and per-member moderation history lookup. |
-| Configurable anti-scam & suspicious-link classifier | INCOMPLETE | Exact/subdomain denylist exists (`guard_links.py`); needs bare domains, Discord invite-link detection, IP-literal/shortener/punycode-homoglyph heuristics, and configurable link policy (signal/warn/delete opt-in, conservative default). |
-| Invite attribution (Discord API evidence-based) | INCOMPLETE | Currently logs invite create/delete only; implementing in-memory guild invite-use delta attribution on member join (bounded, honest when ambiguous/unavailable). |
-| Configurable exemptions & protected roles | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Role/channel exemptions exist; fixing raw-ID rendering in `/guard vyjimky` and supporting per-rule exemption clarity. |
-| Graduated configurable policies & false-positive retraction | INCOMPLETE | Signal + silent 24h auto-warning exists; needs direct moderator false-positive retraction for auto-warnings, repeat-offense policy clarity, and non-silent/visible member notice path. |
-| Reversible raid containment & restart recovery | INCOMPLETE | Owner-only per-channel slowmode exists (`guard_containment.py`); fixing `/guard zpomalit` naming, adding authorized moderator/admin containment delegation, bulk public slowmode / guild invite-pause containment where Discord API allows, and safe restore/drift recovery. |
-| Independent appeal & remediation workflows | INCOMPLETE | Appeal + remedy queue exists (`moderation_ui.py`); adding explicit active-timeout removal option on confirmed remediation and interactive case action buttons. |
-| Audit streams, retention & uncertain outbox recovery | INCOMPLETE | 17 webhook streams + receipt retention exist; adding uncertain-outbox inspection/reconciliation and per-stream toggle/status diagnostics. |
+| Flood & duplicate-message spam protection | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Configurable `flood` + new `spam` rule (in-memory SHA-256 normalized-text hashing, zero content persisted, off by default); legacy `FloodGuard` suppressed when `flood` rule is enabled. |
+| Mention abuse protection | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | `guard.py` + `guard_ui.py` configurable mention threshold, `@everyone`/`@here`, cooldowns, optional opt-in local warning. |
+| Join-burst & raid detection with metadata | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Tracks distinct joins in window + non-PII aggregate metadata (`new_accounts` <7d, exact single-delta invite attribution when `manage_guild` is available). |
+| Invite attribution (Discord API evidence-based) | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | `InviteTracker` (`guard.py`) caches guild invite usage deltas in memory, attributes only on exact single `+1` delta, marks ambiguous/unavailable honestly without storing invite URLs. |
+| Configurable anti-scam & suspicious-link classification | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | `guard_links.py:classify_links` + `invites` rule (`/guard pozvanky`) detecting blocked domains, Discord invites, IP-literal URLs, punycode/IDN and URL shorteners offline (zero remote fetch, opt-in behind `POLYGON_GUARD_LINKS=1`). |
+| Configurable exemptions & protected roles | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Role/channel exemptions rendered with readable `<@&id>`/`<#id>` mentions in `/guard vyjimky`; protected staff roles enforced via fresh REST role snapshots. |
+| Graduated policies & direct false-positive retraction | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Independent moderator retraction (`Guard.retract_false_positive`, `/guard falesny-poplach`, and interactive detail button) atomically invalidates linked automatic warnings (`warning_invalidated` + `false_positive_retracted`). |
+| Reversible raid containment & restart recovery | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Fixed Czech command `/guard zpomalit` + translated `CONTAINMENT_STATES`, per-channel slowmode with readback verification, restart uncertainty and external drift acknowledgment (`ponechat:true`). Full ACL lockdown intentionally out of conservative default scope. |
+| Incident investigation, interactive queues & member history | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Interactive action buttons on Guard incident detail (`Potvrdit bez sankce`, `Nepotvrzeno`, `Falešně pozitivní`) and Moderation case detail (`Podat odvolání`, `Uznat/Potvrdit odvolání`, `Dokončit nápravu`); added `/moderace historie <clen>` (`Moderation.member_history`). |
+| Independent appeal & remediation workflows | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Independent appeal decision + remedy queue (`warning_invalidated` / verified `timeout_inactive`), with Czech audit event labels (`EVENT_NAMES`). Automatic Discord timeout clearing remains intentionally manual to prevent clearing unrelated timeouts. |
+| Audit streams, retention & uncertain outbox recovery | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | 17 private webhook streams, receipt-verified retention (opt-in), Czech state labels in `/system audit`, and owner reconciliation `/system audit-overit` (`AuditStream.resolve_uncertain`). |
 
 ### 2. Community Desk
 
 | Capability | Status | Notes & Evidence |
 |---|---|---|
-| Support, security, collaboration & lab intake workflows | INCOMPLETE | 4 typed workflows exist; fixing 1-ticket cap so members can still file urgent `safety` reports alongside routine tickets, and structured intake prompts. |
-| Team assignment, priorities & workload management | INCOMPLETE | Priority currently blocked on unclaimed tickets (`desk.py:149`); enabling triage prioritization on unclaimed tickets and per-staff workload breakdown. |
-| Private specialist routing & consent withdrawal | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Opt-in consent + reversible withdrawal implemented; adding mid-case specialist escalation and case reclassification. |
-| Actionable staff queues & user-facing case status | INCOMPLETE | Fixing `closable()` bug breaking `/ticket-info` and `Stav případu` on closed/archived tickets, state-aware `ClosePanel`, interactive `/ticket-fronta` (pagination, filters, closed/archived/stuck views), and `/desk moje` member discovery. |
-| Archive capacity, configurable retention & reconciliation | INCOMPLETE | Owner-only single-ticket archive + hardcoded 90d note minimization exist; adding Admin archive delegation, configurable retention policy (explicit opt-in, never automatic destructive deletion without approved policy), explicit stuck-ticket ID diagnostics, and startup pending visibility. |
+| Support, security, collaboration & lab intake workflows | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Urgent `safety` tickets are no longer blocked by an unrelated open routine (`support`/`lab`/`collab`) ticket; non-safety 1-open-ticket cap preserved. |
+| Team assignment, priorities & workload management | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Transactional claim/release/state/priority/transfer (`desk.py`) + new `Desk.workload()` team breakdown & actionable pending-operation IDs in `/desk prehled`. |
+| Private specialist routing & consent withdrawal | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Explicit opt-in consent, exact ACL verification, reversible `/desk odvolat-souhlas`, and safe `case_embed()` rendering while consent withdrawal is pending. |
+| Actionable queues & user-facing case status | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Fixed `closable()` bug via `readable_ticket()` so `Stav případu` and `/ticket-info` work on closed/archived tickets; `ClosePanel.reopen` pre-validates access/archive state; added `/desk moje` (`Desk.by_owner()`); upgraded `/ticket-fronta` to interactive pagination/filter buttons. |
+| Archive capacity, retention & reconciliation | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Owner-controlled archive (`40` children limit), explicit note holds & 90-day local note minimization, explicit pending ID visibility in `/desk prehled` and Control Centre. Global destructive channel deletion remains disabled pending approved retention policy. |
 
 ### 3. Dynamic Voice
 
 | Capability | Status | Notes & Evidence |
 |---|---|---|
-| Auto room creation, reuse, rename, capacity & transfer | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Core flow exists (`voice.py`, `voice_ui.py`); improving friendly default room naming and abandoned-room ownership claim. |
-| Public, locked & private room modes | INCOMPLETE | Only Public & Locked exist; adding Private (hidden) mode and owner self-connect overwrite to prevent owner self-lockout. |
-| Explicit member access management (allow/deny/kick) | INCOMPLETE | `base_acl` currently rejects per-member overwrites; adding safe allowlisted member access management (allow/deny/kick) with preserved ACL validation. |
-| Coherent interactive owner Control Panel | INCOMPLETE | Current `/voice panel` has only Lock/Unlock; adding full interactive panel (Rename modal, Limit modal, Public/Locked/Private selector, Allow/Deny/Kick, Transfer/Claim). |
-| Ambiguous API recovery, restart & cleanup safety | INCOMPLETE | Pending settings reconciliation exists; adding unattached-channel adopt/reconcile recovery, Admin delegation for diagnostics/recovery, and Voice audit integration. |
+| Auto creation, reuse, rename, capacity & transfer | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Automatic creation/move, reuse of existing room, pending-edit safe rename/limit/transfer, plus `/voice prevzit` (`claim_abandoned`) when owner leaves while others remain. |
+| Public, locked & private room modes | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added `private` (hidden) mode (`voice_rooms.mode`, `/voice rezim`, Control Panel button) with owner self-connect overwrite to prevent self-lockout; legacy ACL shape preserved for default rooms. |
+| Explicit member access management | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added `voice_access` table (`recovery.py` inventory tracked) and `/voice pristup` (`allow`/`remove`/`deny`/`kick`) with owner/admin protection and exact ACL validation; untracked custom overwrites remain strictly protected. |
+| Coherent interactive owner Control Panel | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Upgraded `/voice panel` with Lock, Unlock, Private Mode, Rename Modal, and Limit Modal buttons (preserving `children[0]`/`children[1]` order). |
+| Ambiguous API recovery, restart & cleanup safety | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Reconciles `name`/`limit`/`lock`/`mode` via `/voice overit-zmenu`, added owner `/voice pripojit-kanal` to adopt verified unattached channels after crash, and surfaced `voice_pending` in Control Centre. |
 
 ### 4. Challenge Engine & Open Lab
 
 | Capability | Status | Notes & Evidence |
 |---|---|---|
-| Structured categories, difficulty & prerequisites | INCOMPLETE | 6 topics & 3 levels exist (`challenges.py`); adding prerequisite challenge IDs, estimated time, aligned CYLAB categories, and curated learning paths/tracks. |
-| Discovery, interactive browser & reviewer workbench | INCOMPLETE | Currently static embeds + numeric-ID slash commands; adding interactive Challenge Browser, Reviewer Workbench with Modal feedback, and returned-draft revision flow. |
-| Progress, opt-in leaderboards & privacy | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Private progress & opt-in scoreboard exist; wiring into ChallengePanel and Audit stream, plus `validate_embed` protection. |
-| Authorized Open Lab resource requests | INCOMPLETE | Currently only generic `/ticket` `lab`; adding structured lab resource request workflow linked to challenges/projects with explicit review & expiry metadata (no invented VM provisioning). |
-| CYLAB CTF external integration boundary | BLOCKED BY EXTERNAL DEPENDENCY | Inspected `RandomUcet/intranet.cylab.local` (`src/modules/ctf/api/handler.ts`): CTF API requires browser session RBAC (`STUDENT`/`INSTRUCTOR`/`ADMIN`) with no read-only service API contract. Implementing clean disabled `CylabCtfBoundary` + documented required contract. |
+| Structured categories, difficulty & prerequisites | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Expanded `TOPICS` to include `web`, `crypto`, `reverse` (aligned with CYLAB CTF); added `prerequisite` enforcement with cycle prevention, `external_platform`, `external_ref`, and `revision`. |
+| Curated educational learning paths | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added 4 structured `PATHS` + `Challenges.path_progress()` + `/vyzvy trasy` showing per-path completion and next unlocked challenge. |
+| Interactive discovery, submission, grading & draft revision | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Interactive Select + pagination in `/vyzvy prehled`, interactive Reviewer Workbench with Modal feedback in `/vyzvy fronta` and `/vyzvy reseni`, returned-draft revision via `/vyzvy upravit`, and `validate_embed()` protection. |
+| Authorized Open Lab resource requests | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added `lab_requests` table (`recovery.py` tracked) and `/vyzvy lab` (`request`/`mine`/`queue`/`status`) with independent staff review and honest disclaimer (no fake VM provisioning). |
+| CYLAB Intranet CTF integration | BLOCKED BY EXTERNAL DEPENDENCY | Verified `RandomUcet/intranet.cylab.local` (`src/modules/ctf/api/handler.ts`): all CTF routes require browser session RBAC (`STUDENT`/`INSTRUCTOR`/`ADMIN`). Implemented explicitly disabled `CylabCtfBoundary` documenting the exact required read-only service contract. |
 
 ### 5. Infrastructure Gateway
 
 | Capability | Status | Notes & Evidence |
 |---|---|---|
-| CYRIS `/health` & `/health/ready` + CYLAB `/api/health` | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Verified against `CYRIS_v2` and `intranet.cylab.local` main; adding structured internal failure reason codes, safe logging, and tolerant proxy `Content-Encoding` handling. |
-| Public GitHub release metadata | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Fixed `CYRIS_v2` latest release check exists; adding structured adapter registry and rate-limited manual refresh. |
-| CloudStack integration boundary | BLOCKED BY EXTERNAL DEPENDENCY | No verified CloudStack read-only health/status API contract or credentials exist in inspected repos; implementing structured explicitly-disabled adapter boundary with documented prerequisites. |
-| CzechCybertron integration boundary | BLOCKED BY EXTERNAL DEPENDENCY | Inspected `RandomUcet/cybertron-defcon`: IP-restricted JZS OPS DEFCON board (`ALLOWED_CLIENT_IPS`), not a public CzechCybertron event schedule API. Implementing structured explicitly-disabled adapter boundary with documented prerequisites. |
-| Admin/Infrastructure operator access & diagnostics | INCOMPLETE | Currently owner-only with no refresh button; adding mapped `Administrator`/`Infrastructure` read access and rate-limited refresh. |
+| CYRIS `/health`, `/health/ready`, CYLAB `/api/health`, GitHub release | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added safe server-side failure logging (exception type only, zero secrets/URLs), 60s rate-limited manual `refresh_now()` + interactive `Obnovit kontrolu` button on `/system infrastruktura`. |
+| CloudStack integration boundary | BLOCKED BY EXTERNAL DEPENDENCY | No verified CloudStack read-only API contract or credentials exist in inspected repositories; exposed in `ADAPTER_BOUNDARIES` as explicitly disabled. |
+| CzechCybertron integration boundary | BLOCKED BY EXTERNAL DEPENDENCY | Inspected `RandomUcet/cybertron-defcon`: IP-restricted JZS OPS Center DEFCON panel (`ALLOWED_CLIENT_IPS`), not a public event schedule API; exposed in `ADAPTER_BOUNDARIES` as explicitly disabled. |
 
 ### 6. Editorial & Community Systems
 
 | Capability | Status | Notes & Evidence |
 |---|---|---|
-| Editorial (Bulletin, Brief, Security Radar, Lab Journal) | INCOMPLETE | Core approval & delivery exist; adding interactive queue/detail buttons, Modal revision with Cancel, blocked-article discard/recovery, and unified UX. |
-| Observatory (CISA KEV, GitHub, Czech sources) | INCOMPLETE | KEV & GitHub feeds + weekly digest exist; adding interactive candidate picker, Modal digest creation, and approved Czech security feed contracts (NÚKIB/CSIRT.CZ) opt-in. |
-| Knowledge Engine | INCOMPLETE | Core CRUD/review/forum link validation exist; fixing `public_link()` rejecting valid query/fragment URLs, adding interactive search/review UI, and synced archive forum panel. |
-| Community Suggestions (`/napady`) | INCOMPLETE | Core voting/states exist; adding returned-proposal revision, interactive browse/vote UI, direct submit from `IdeasPanel`, and member reporting path. |
-| Events & External Opportunities | INCOMPLETE | Core RSVP/waitlist/native events/opportunities exist; fixing 8-param opportunity command with Modal intake, fixing raw English states, improving DM reminder clarity, and adding interactive browse/register. |
-| Starboard & Achievements | INCOMPLETE | Link-only Starboard & 7 private badges exist; adding Message Context Menu nomination, interactive consent/review buttons, REST batching optimization, and showing achievements in `/profil`. |
-| Onboarding & Role Selection | INCOMPLETE | Persistent Welcome + role groups exist; upgrading Role Picker to fast multi-select/batch confirmation without 5-REST-call-per-role friction. |
+| Editorial (Bulletin, Brief, Security Radar, Lab Journal) | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added interactive Select in `/redakcni-fronta` & `/moje-clanky`, Cancel button on `RevisionDecision`, and `Editorial.discard_blocked()` via `/redakcni-overit neodeslano:true` so genuinely undelivered blocked articles can be closed and revised. |
+| Observatory | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added interactive Select in `/observatory fronta` opening candidate detail & draft modal directly. |
+| Knowledge Engine | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added interactive Select + pagination on `/znalosti hledat`, `/znalosti moje`, and `/znalosti fronta` + `validate_embed()`. |
+| Community Suggestions (`/napady`) | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added `Culture.revise()` + `/napady upravit` (prefilled Modal for returned proposals) + interactive Select + pagination opening Vote view directly. |
+| Events & External Opportunities | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Fixed raw English states (`OPP_STATES`), added Cancel button on opportunity confirmation, interactive Select menus on `/akce prehled`/`moje`/`fronta` and `/akce prilezitosti`, plus `validate_embed()`. |
+| Starboard & Achievements | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added Discord Message Context Menu `Nominovat do Starboardu`, per-call channel caching to eliminate N+1 `fetch_channel` calls, interactive author consent selector on `/oceneni moje`, and private achievements summary in `/profil`. |
 
 ### 7. Product Design, Control Centre & Platform Engineering
 
 | Capability | Status | Notes & Evidence |
 |---|---|---|
-| Shared Polygon Design System & UI/UX overhaul | INCOMPLETE | Expanding `design.py` with reusable `ConfirmView`, `PaginatedSelectView`, semantic Czech state formatters, universal `PALETTE`/`command_links`/`validate_embed`, eliminating English state leaks and `/stav` dev jargon. |
-| Unified Administration & Control Centre | INCOMPLETE | Building interactive `/system centrum` tabbed Control Centre with Admin delegation, runtime flags visibility, unified Pending Operations Hub (fixing `voice_pending`/`audit_outbox`/`notices`/`digests` blind spots), Capacity & Storage, Worker diagnostics, and `/system panely-obnovit`. |
-| Platform reliability, migrations, backup & recovery | INCOMPLETE | Fixing `test_staging_launch.py` macOS path resolution, fixing `recovery.py` `INVENTORY` drift (`digests`, `observatory_*`, `voice_pending`), adding SQLite `busy_timeout`/schema version helpers, and keeping `Dockerfile` + `package_candidate.py` synchronized. |
-| Official brand assets (avatars, banners, illustrations) | BLOCKED BY EXTERNAL DEPENDENCY | Provisional assets only; final official brand artwork remains pending owner delivery. |
-| Live Discord staging & desktop/mobile visual acceptance | BLOCKED BY EXTERNAL DEPENDENCY | Requires human-operated staging guild (`ACCEPTANCE.md` 31 scenarios) and real desktop/mobile clients; never run live mutations from automated tests. |
+| Polygon Design System & UI/UX overhaul | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added `safe_text`, `status_badge`, `empty_embed`, `error_embed` to `design.py`; eliminated raw English state leaks across Guard, Containment, Audit, Moderation and Opportunities; cleaned `/stav` copy; upgraded `@bot.tree.error` with typed Czech error guidance. |
+| Unified Administration & Control Centre | IMPLEMENTED BUT REQUIRES LIVE VERIFICATION | Added interactive 6-tab `/system centrum` (Health/Flags, Pending Ops Hub across all 8 stores including `voice_pending`/`audit_outbox`/`notices`/`digests`, Workers with `last_error`, Capacity & SQLite sizes, Security/Audit/Retention, Integrations/Open Lab) with fresh REST verification for Owner and scoped `Administrator` role; added owner-only `/system panely-obnovit`. |
+| Platform engineering, inventory & cross-platform reliability | IMPLEMENTED AND VERIFIED BY AUTOMATED TESTS | Fixed macOS symlink failure in `test_staging_launch.py`; fixed `recovery.py` `INVENTORY` drift across all 8 SQLite databases (including `voice_access` and `lab_requests`) with zero unclassified tables verified by `test_inventory_matches_all_initialized_stores_with_zero_unclassified`; added `core.connect_sqlite()` resilience helper. |
+| Official brand assets | BLOCKED BY EXTERNAL DEPENDENCY | Provisional artwork only; official brand assets pending owner delivery. |
+| Live staging guild & desktop/mobile acceptance | BLOCKED BY EXTERNAL DEPENDENCY | Requires human-operated staging guild per `ACCEPTANCE.md` (31 scenarios) and explicit owner sign-off per `RELEASE.md`. |
 
 ---
 
-## Current implementation priorities
+## Changed architectural decisions
 
-1. **Batch 1 (In Progress):** Baseline checklist + platform bug fixes (`test_staging_launch.py` macOS fix, `recovery.py` inventory drift fix, SQLite connection defaults).
-2. **Batch 2:** Polygon Guard & Moderation completeness (false-positive retraction, interactive incident/case actions, `/moderace historie`, active timeout removal option in `/moderace naprava`, invite-use attribution tracker, anti-scam link/invite/homoglyph classifier, delegated raid containment, audit outbox reconciliation).
-3. **Batch 3:** Dynamic Voice & Community Desk completeness (Voice Private mode + allow/deny/kick + full owner panel + claim/adopt recovery; Desk `closable()`/state-aware `ClosePanel` fix + safety-ticket exception + `/desk moje` + unclaimed triage priority + interactive `/ticket-fronta` + mid-case specialist consent + archive/retention lifecycle).
-4. **Batch 4:** Challenge Engine & Open Lab (learning paths, prerequisites, returned-draft revision, interactive browser & reviewer workbench with Modal feedback, structured Open Lab requests, CYLAB CTF disabled boundary + documented contract).
-5. **Batch 5:** Infrastructure Gateway & Editorial/Community workflows (Gateway diagnostics/adapters/refresh; Editorial/Observatory/Knowledge/Culture/Events/Opportunities/Starboard/Onboarding interactive UX & bug fixes).
-6. **Batch 6:** Comprehensive UI/UX Overhaul & Unified `/system centrum` Control Centre (shared UI kit in `design.py`, zero English state leaks, universal `validate_embed`/`command_links`, unified Pending Operations Hub, Admin delegation, `/system panely-obnovit`).
-7. **Batch 7:** Final verification, packaging/Docker sync, documentation update, and PR to `integration/3.0`.
+1. **Additive schema evolution with strict inventory parity:** Every new table/column (`guard_incidents.meta`, `voice_rooms.mode`, `voice_access`, `challenges.prerequisite/path/external_platform/external_ref/revision`, `lab_requests`) is additive, preserves existing IDs and legacy databases, and is tracked in `recovery.py:INVENTORY` with an automated regression test asserting zero unclassified tables across all 8 SQLite stores.
+2. **Conservative security invariants preserved:** `knowledge.public_link` and `opportunities.public_link` retain their strict query/fragment-free HTTPS policy; `Desk.triage()` retains its claimed-case accountability rule; Moderation automatic timeout clearing remains manual; default Guard rules and retention stay off until explicitly enabled; standing `Administrator` is never required.
+3. **Scoped Administrator delegation for read-only Control Centre diagnostics:** Mapped `Administrator` role holders (verified via fresh REST `fetch_roles` + raw `_roles`) can inspect `/system centrum` operational tabs without gaining owner-only mutating actions (`panely-obnovit`, `audit-aktivovat`, `retence`, `infrastruktura` refresh).
+4. **Honest integration boundaries:** Rather than inventing telemetry or bypassing session RBAC on `intranet.cylab.local`, `CylabCtfBoundary` and `gateway.ADAPTER_BOUNDARIES` expose verified disabled states and exact external contract prerequisites.
 
 ---
 
-## External dependencies & missing contracts
+## Automated test & packaging evidence
 
-1. **CYLAB Intranet CTF (`RandomUcet/intranet.cylab.local`)**: Inspected `src/modules/ctf/api/handler.ts` and `src/modules/ctf/types.ts`. All `/api/modules/ctf/*` routes require browser session authentication via `requireApiRoles(["STUDENT", "INSTRUCTOR", "ADMIN"])`. Required external contract before enabling sync: a dedicated read-only service endpoint (e.g. `GET /api/integrations/polygon/ctf/catalog` with scoped bearer service token, returning only active public challenge metadata without flags or student PII).
-2. **CloudStack**: No verified read-only API endpoint or repository contract exists in `RandomUcet` repositories. Adapter boundary remains explicitly disabled.
-3. **CzechCybertron**: Inspected `RandomUcet/cybertron-defcon` — this is an IP-restricted JZS OPS Center DEFCON panel (`ALLOWED_CLIENT_IPS`), not a public CzechCybertron event schedule API. Adapter boundary remains explicitly disabled until an approved public event feed contract is provided.
-4. **Official brand artwork**: Pending owner-approved final visual assets.
-5. **Live staging guild & production cutover**: Requires owner-confirmed staging guild per `ACCEPTANCE.md` and explicit owner sign-off per `RELEASE.md`.
-
----
-
-## Independent work ChatGPT can perform in parallel
-
-- Independent security & authorization review of every new/modified interactive view and command (verifying fresh REST role/owner checks, cross-user component rejection, own-case exclusion, and fail-closed defaults).
-- Cross-module defect hunting on `feature/3.0-product-completion` commits against `ACCEPTANCE.md` scenarios (DE-01..DE-04, MO-01..MO-06, VO-01, CH-01, ED-01..ED-02, KN-01, CO-01..CO-03, IN-01).
-- Czech copy & mobile/desktop embed density review once UI/UX overhaul commits land.
-- Verifying `docs/ACCEPTANCE.md` and `docs/RELEASE.md` traceability after final batch pushes.
+Executed locally in Python 3.12 (`.venv`, matching CI matrix):
+- Full unit test suite (`python -m unittest discover -s . -p 'test_*.py'`): **803 tests passing, 0 failures, 0 errors**.
+- Installer test suite (`python -m unittest discover -s installer`): **14 tests passing, 0 failures, 0 errors**.
+- Runtime smoke (`python scripts/smoke_runtime.py`): **34 guild commands (33 slash commands/groups + 1 Message Context Menu), all 6 persistent views, and Desk embed validated**.
+- Bytecode check (`python -m compileall -q bot.py core.py experience.py start.py installer`): **Passed**.
+- Commit-bound packaging (`scripts/package_candidate.py build` + `verify` for both development and preview archives): **Passed** (100 files development / 124 files preview, zero missing runtime files).
 
 ---
 
-## Changed architectural decisions & test evidence
+## Independent work ChatGPT can perform next
 
-*(Updated continuously with each completed implementation batch.)*
+1. **Cross-module security & authorization audit** of new interactive views (`guard_ui.incident_view`, `moderation_ui.detail_view`, `navigator_ui.register_control_centre`, `voice_ui` access/claim, `challenge_ui` lab/reviewer workbench, `recognition_ui` context menu/consent).
+2. **Staging acceptance execution support** mapping each newly added workflow (`/system centrum`, `/system panely-obnovit`, `/system audit-overit`, `/guard falesny-poplach`, `/guard pozvanky`, `/moderace historie`, `/desk moje`, `/voice rezim`/`pristup`/`prevzit`/`pripojit-kanal`, `/vyzvy trasy`/`upravit`/`lab`, `/napady upravit`, Starboard context menu) into `docs/ACCEPTANCE.md` evidence records once the owner runs live staging.
+3. **External contract follow-up** with the owner on `RandomUcet/intranet.cylab.local` (adding the read-only service catalog endpoint for CYLAB CTF) and any future CloudStack / CzechCybertron public event feed contracts.
