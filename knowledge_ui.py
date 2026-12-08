@@ -3,6 +3,7 @@ import asyncio,re
 import discord
 from discord import app_commands
 from knowledge import TOPICS, LANGUAGES, KINDS, STATES,public_link
+from design import TEAL,validate_embed
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=app_commands.Group(name='znalosti',description='Otevřený český a slovenský katalog znalostí')
@@ -95,16 +96,46 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Položka není dostupná.')
         if r['author']!=str(i.user.id) or r['status']!='returned':return await respond(i,'Upravit lze pouze vlastní vrácený návrh.')
         await i.response.send_message('Upravíš stejný návrh a znovu jej odešleš k nezávislé kontrole. Potvrď souhlas se zveřejněním upraveného názvu, shrnutí, odkazu, kreditu a licence. Předchozí posouzení už nebude platit.',embed=resource(r,True),view=Consent(i.user.id,r['topic'],r['language'],r['kind'],r),ephemeral=True,allowed_mentions=none)
+    def list_view(uid,rows,page,page_size,fetcher):
+        v=discord.ui.View(timeout=300)
+        if rows:
+            pick=discord.ui.Select(placeholder='Otevřít detail zdroje',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{TOPICS[r['topic']]} · {STATES[r['status']]}"[:100],value=str(r['id'])) for r in rows])
+            async def opened(j):
+                if j.user.id!=uid or not can_read(j):return await respond(j,'Znalostní katalog není dostupný.')
+                try:r=store.get(int(pick.values[0]))
+                except ValueError:return await respond(j,'Položka není dostupná.')
+                own=r['author']==str(j.user.id)
+                if r['status']!='published' and not (own or can_review(j)):return await respond(j,'Položka není dostupná.')
+                await j.response.send_message(embed=validate_embed(resource(r,own or can_review(j))),ephemeral=True,allowed_mentions=none)
+            pick.callback=opened;v.add_item(pick)
+        if page>1:
+            pb=discord.ui.Button(label='Předchozí',style=discord.ButtonStyle.secondary,row=1)
+            async def prev_cb(j):
+                if j.user.id!=uid or not can_read(j):return await respond(j,'Přehled není dostupný.')
+                await fetcher(j,page-1)
+            pb.callback=prev_cb;v.add_item(pb)
+        if len(rows)==page_size and page<100:
+            nb=discord.ui.Button(label='Další',style=discord.ButtonStyle.secondary,row=1)
+            async def next_cb(j):
+                if j.user.id!=uid or not can_read(j):return await respond(j,'Přehled není dostupný.')
+                await fetcher(j,page+1)
+            nb.callback=next_cb;v.add_item(nb)
+        return v if v.children else None
     @group.command(name='hledat',description='Najít odborně posouzené návody a zdroje')
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],jazyk=[app_commands.Choice(name=v,value=k) for k,v in LANGUAGES.items()])
     async def search(i:discord.Interaction,dotaz:str='',oblast:app_commands.Choice[str]|None=None,jazyk:app_commands.Choice[str]|None=None,strana:app_commands.Range[int,1,100]=1):
-        if not can_read(i):return await respond(i,'Znalostní katalog není dostupný.')
-        try:rows=store.search(dotaz,oblast.value if oblast else None,jazyk.value if jazyk else None,strana)
-        except ValueError as exc:return await respond(i,str(exc))
-        e=embed('Znalostní katalog',f'Strana {strana} · až 5 výsledků. Pro plný popis použij /znalosti detail s číslem záznamu.',0x83B9AA,'KNOWLEDGE')
-        if not rows:e.description='Nic jsme nenašli. Zkus obecnější výraz, jiný filtr nebo nabídni materiál přes /znalosti pridat.'
-        for r in rows:e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=TOPICS[r['topic']]+' · '+LANGUAGES[r['language']]+'\n'+safe(r['summary'],450),inline=False)
-        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
+        async def run_search(j,p):
+            if not can_read(j):return await respond(j,'Znalostní katalog není dostupný.')
+            try:rows=store.search(dotaz,oblast.value if oblast else None,jazyk.value if jazyk else None,p)
+            except ValueError as exc:return await respond(j,str(exc))
+            e=embed('Znalostní katalog',f'Strana {p} · až 5 výsledků. Vyber zdroj ze seznamu níže nebo použij /znalosti detail.',TEAL,'KNOWLEDGE')
+            if not rows:e.description='Nic jsme nenašli. Zkus obecnější výraz, jiný filtr nebo nabídni materiál přes /znalosti pridat.'
+            for r in rows:e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=TOPICS[r['topic']]+' · '+LANGUAGES[r['language']]+'\n'+safe(r['summary'],450),inline=False)
+            v=list_view(j.user.id,rows,p,5,run_search)
+            kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+            if v is not None:kw['view']=v
+            await j.response.send_message(**kw)
+        await run_search(i,strana)
     @group.command(name='detail',description='Zobrazit detail schváleného nebo vlastního návrhu')
     async def detail(i:discord.Interaction,cislo:int):
         if not can_read(i):return await respond(i,'Znalostní katalog není dostupný.')
@@ -112,14 +143,17 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Položka není dostupná.')
         own=r['author']==str(i.user.id)
         if r['status']!='published' and not (own or can_review(i)):return await respond(i,'Položka není dostupná.')
-        await i.response.send_message(embed=resource(r,own or can_review(i)),ephemeral=True,allowed_mentions=none)
+        await i.response.send_message(embed=validate_embed(resource(r,own or can_review(i))),ephemeral=True,allowed_mentions=none)
     async def listing(i,review,page):
         if not can_read(i) or (review and not can_review(i)):return await respond(i,'Tento přehled není dostupný.')
         rows=store.listing(author=i.user.id,pending=review,page=page)
-        e=embed('Fronta odborného posouzení' if review else 'Moje návrhy',f'Strana {page} · /znalosti detail zobrazí celý návrh. '+('Před schválením ověř veřejnost zdroje, přínos, bezpečnost a práva autora.' if review else 'Vrácený návrh opravíš přes /znalosti upravit; záznam můžeš stáhnout.'),0x83B9AA,'KNOWLEDGE')
+        e=embed('Fronta odborného posouzení' if review else 'Moje návrhy',f'Strana {page} · Vyber položku níže pro celý detail. '+('Před schválením ověř veřejnost zdroje, přínos, bezpečnost a práva autora.' if review else 'Vrácený návrh opravíš přes /znalosti upravit; záznam můžeš stáhnout.'),TEAL,'KNOWLEDGE')
         for r in rows:e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=STATES[r['status']]+' · '+TOPICS[r['topic']],inline=False)
         if not rows:e.add_field(name='Žádné položky',value='Na této straně není žádný záznam.',inline=False)
-        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
+        v=list_view(i.user.id,rows,page,10,lambda j,p:listing(j,review,p))
+        kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+        if v is not None:kw['view']=v
+        await i.response.send_message(**kw)
     @group.command(name='moje',description='Stav vlastních návrhů')
     async def mine(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):await listing(i,False,strana)
     @group.command(name='fronta',description='Návrhy čekající na odborné posouzení')

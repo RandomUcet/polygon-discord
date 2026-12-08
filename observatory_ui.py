@@ -69,11 +69,26 @@ class ObservatoryService:
             await ack(i)
             keys=await services(i)
             if not keys:return await svc.respond(i,'Redakční fronta není dostupná.')
-            e=svc.embed('Polygon Observatory','Podněty z posledních 14 dnů. Nejde o automatické články. /observatory detail otevře zdroj a formulář.',0x92B6DA,'EDITORIAL / OBSERVATORY')
-            for r in svc.store.queue(keys,strana):
+            rows=svc.store.queue(keys,strana)
+            e=svc.embed('Polygon Observatory','Podněty z posledních 14 dnů. Nejde o automatické články. Vyber podnět níže pro otevření zdroje a formuláře.',0x92B6DA,'EDITORIAL / OBSERVATORY')
+            for r in rows:
                 e.add_field(name=f"#{r['id']} · "+safe(r['title'])[:200],value=SOURCES[r['feed']][0]+f" · <t:{r['published']}:D>",inline=False)
-            if not e.fields:e.add_field(name='Žádné nové podněty',value='Fronta je prázdná. Stav zdrojů najdeš přes /observatory stav.')
-            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=svc.none)
+            if not rows:e.add_field(name='Žádné nové podněty',value='Fronta je prázdná. Stav zdrojů najdeš přes /observatory stav.')
+            v=discord.ui.View(timeout=300)
+            if rows:
+                uid=i.user.id
+                pick=discord.ui.Select(placeholder='Otevřít podnět',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=SOURCES[r['feed']][0],value=str(r['id'])) for r in rows])
+                async def opened(j):
+                    if j.user.id!=uid or not eligible(j):return await svc.respond(j,'Podnět není dostupný.')
+                    await ack(j)
+                    try:r=svc.store.get(int(pick.values[0]))
+                    except ValueError:return await svc.respond(j,'Podnět není dostupný.')
+                    if not await allowed(j,SOURCES[r['feed']][1]):return await svc.respond(j,'Podnět není dostupný.')
+                    await j.followup.send(embed=card(r),view=Actions(j.user.id,r['id']) if r['status']=='pending' else None,ephemeral=True,allowed_mentions=svc.none)
+                pick.callback=opened;v.add_item(pick)
+            kw=dict(embed=e,ephemeral=True,allowed_mentions=svc.none)
+            if v.children:kw['view']=v
+            await i.followup.send(**kw)
         @group.command(name='detail',description='Otevřít podnět a připravit nezávisle schvalovaný článek')
         async def detail(i:discord.Interaction,cislo:int):
             await ack(i)

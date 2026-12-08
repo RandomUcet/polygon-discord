@@ -6,6 +6,9 @@ from events import TYPES,parse_time
 from publication_access import PublicationAccess
 from permission_audit import effective,missing
 from permission_audit_ui import acl
+from design import VIOLET,validate_embed
+
+OPP_STATES={'pending':'Čeká na schválení','published':'Zveřejněno','rejected':'Zamítnuto','withdrawn':'Staženo'}
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=bot.tree.get_command('akce',guild=guild)
@@ -27,7 +30,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
     def safe(s,n=1400):return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:n]
     def card(r,staff=False):
-        e=embed(f"#{r['id']} · "+safe(r['title'],200),safe(r['body']),0xC2AFE8,'COMMUNITY / OPPORTUNITIES')
+        e=embed(f"#{r['id']} · "+safe(r['title'],200),safe(r['body']),VIOLET,'COMMUNITY / OPPORTUNITIES')
         e.add_field(name='Pořadatel',value=safe(r['organizer'],200))
         e.add_field(name='Typ',value=TYPES[r['kind']])
         e.add_field(name='Termín',value=f"<t:{r['starts']}:F>",inline=False)
@@ -35,9 +38,9 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         e.add_field(name='Podmínky',value='Bezplatné dle redakčně kontrolované nabídky. Registrace a případné změny výhradně u externího pořadatele. Polygon neověřuje účast.',inline=False)
         e.add_field(name='Oficiální odkaz pořadatele',value=f"<{r['url']}>",inline=False)
         if staff:
-            e.add_field(name='Interní stav',value=r['status'])
+            e.add_field(name='Interní stav',value=OPP_STATES.get(r['status'],r['status']))
             if r['note']:e.add_field(name='Poznámka',value=safe(r['note'],900),inline=False)
-        return e
+        return validate_embed(e)
     class Confirm(discord.ui.View):
         def __init__(self,uid,oid,approve,note):
             super().__init__(timeout=180);self.uid=uid;self.oid=oid;self.approve=approve;self.note=note;self.used=False
@@ -49,6 +52,10 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             try:store.review(self.oid,i.user.id,self.approve,self.note)
             except ValueError as exc:return await respond(i,str(exc))
             await respond(i,'Příležitost byla zpřístupněna v katalogu.' if self.approve else 'Návrh byl zamítnut.')
+        @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
+        async def cancel(self,i,button):
+            if self.used or i.user.id!=self.uid:return await respond(i,'Potvrzení není dostupné.')
+            self.used=True;self.stop();await i.response.edit_message(content='Rozhodnutí zrušeno.',embed=None,view=None)
     @group.command(name='prilezitost-pridat',description='Redakce: připravit bezplatnou externí příležitost')
     @app_commands.choices(typ=[app_commands.Choice(name=v,value=k) for k,v in TYPES.items()])
     async def create(i:discord.Interaction,typ:app_commands.Choice[str],nazev:str,popis:str,poradatel:str,odkaz:str,termin:str,uzaverka:str,zdarma:bool):
@@ -62,11 +69,26 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def listing(i:discord.Interaction,rezim:app_commands.Choice[str]|None=None,strana:app_commands.Range[int,1,100]=1):
         await ack(i);mode=rezim.value if rezim else 'public'
         if not await authorized(i,mode!='public'):return await respond(i,'Přehled není dostupný.')
-        e=embed('Polygon | Příležitosti','Externí akce · bezplatné · registrace u pořadatele. /akce prilezitost-detail zobrazí podmínky.',0xC2AFE8,'COMMUNITY / OPPORTUNITIES')
-        for r in store.list(mode,i.user.id,strana):
-            e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=f"{TYPES[r['kind']]} · <t:{r['starts']}:D>\nUzávěrka <t:{r['deadline']}:D>"+(f" · {r['status']}" if mode!='public' else ''),inline=False)
-        if not e.fields:e.add_field(name='Žádné položky',value='Na této straně není žádná aktuální nabídka.')
-        await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+        rows=store.list(mode,i.user.id,strana)
+        e=embed('Polygon | Příležitosti','Externí akce · bezplatné · registrace u pořadatele. Vyber položku níže pro podmínky a odkaz.',VIOLET,'COMMUNITY / OPPORTUNITIES')
+        for r in rows:
+            e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=f"{TYPES[r['kind']]} · <t:{r['starts']}:D>\nUzávěrka <t:{r['deadline']}:D>"+(f" · {OPP_STATES.get(r['status'],r['status'])}" if mode!='public' else ''),inline=False)
+        if not rows:e.add_field(name='Žádné položky',value='Na této straně není žádná aktuální nabídka.')
+        v=discord.ui.View(timeout=300)
+        if rows:
+            uid=i.user.id
+            pick=discord.ui.Select(placeholder='Otevřít příležitost',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=TYPES[r['kind']],value=str(r['id'])) for r in rows])
+            async def opened(j):
+                if j.user.id!=uid:return await respond(j,'Přehled není dostupný.')
+                await ack(j)
+                if not await authorized(j,mode!='public'):return await respond(j,'Příležitost není dostupná.')
+                try:r=store.get(int(pick.values[0]))
+                except ValueError:return await respond(j,'Příležitost není dostupná.')
+                await j.followup.send(embed=card(r,mode!='public'),ephemeral=True,allowed_mentions=none)
+            pick.callback=opened;v.add_item(pick)
+        kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+        if v.children:kw['view']=v
+        await i.followup.send(**kw)
     @group.command(name='prilezitost-detail',description='Podmínky a oficiální odkaz externího pořadatele')
     async def detail(i:discord.Interaction,cislo:int):
         await ack(i)

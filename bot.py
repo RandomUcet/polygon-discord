@@ -660,11 +660,28 @@ async def article_listing(i,own):
     if not verified:return await respond(i,'Redakce není dostupná.')
     services=verified
     rows=ARTICLES.list(services,author=i.user.id if own else None,pending_only=not own)
-    e=embed('Redakce | Moje články' if own else 'Redakce | Fronta ke schválení','Pouze soukromý přehled. Detail zobrazíš pomocí `/redakcni-detail`. Nezávislé posouzení: `/redakcni-rozhodnuti`.',ACCENT,'EDITORIAL / QUEUE')
+    e=embed('Redakce | Moje články' if own else 'Redakce | Fronta ke schválení','Pouze soukromý přehled. Vyber koncept níže pro náhled, nebo použij `/redakcni-rozhodnuti`.',ACCENT,'EDITORIAL / QUEUE')
     for r in rows:
         e.add_field(name=f'#{r["id"]} · {r["title"][:100]}',value=f'{EDITORIAL[r["service"]][0]} · {ARTICLE_STATUS[r["status"]]}',inline=False)
     if not rows:e.add_field(name='Žádné položky',value='V této frontě nyní nic není.',inline=False)
-    await i.followup.send(embed=e,ephemeral=True,allowed_mentions=NO_MENTIONS)
+    v=discord.ui.View(timeout=300)
+    if rows:
+        uid=i.user.id
+        pick=discord.ui.Select(placeholder='Otevřít detail konceptu',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{EDITORIAL[r['service']][0]} · {ARTICLE_STATUS[r['status']]}"[:100],value=str(r['id'])) for r in rows])
+        async def open_art(j):
+            if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
+            await j.response.defer(ephemeral=True,thinking=True)
+            try:r=ARTICLES.get(int(pick.values[0]))
+            except ValueError:return await respond(j,'Článek není dostupný.')
+            if r['service'] not in editorial_services(j) or await publication_target(j,r['service']) is None:return await respond(j,'Článek není dostupný.')
+            ae=article_embed(r['service'],r['title'],r['body'],r['source'])
+            ae.add_field(name='Stav konceptu',value=f'#{r["id"]} · revize {r["revision"]} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
+            if r['reason']:ae.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
+            await j.followup.send(embed=validate_embed(ae),ephemeral=True,allowed_mentions=NO_MENTIONS)
+        pick.callback=open_art;v.add_item(pick)
+    kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    if v.children:kw['view']=v
+    await i.followup.send(**kw)
 
 @bot.tree.command(name='redakcni-fronta',description='Zobrazit koncepty čekající na nezávislé schválení',guild=GUILD_OBJ)
 async def review_queue(i:discord.Interaction):await article_listing(i,False)
@@ -734,6 +751,10 @@ class RevisionDecision(discord.ui.View):
             result=ARTICLES.revise(self.aid,i.user.id,self.body,self.title,self.source,self.rev)
         except ValueError as exc:return await respond(i,str(exc))
         await respond(i,f"Koncept #{self.aid}, revize {result['revision']}, čeká na nové nezávislé schválení.")
+    @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
+    async def cancel(self,i,button):
+        if self.used or i.user.id!=self.uid:return await respond(i,'Náhled není dostupný.')
+        self.used=True;self.stop();await i.response.edit_message(content='Úprava revize zrušena.',embed=None,view=None)
 @bot.tree.command(name='redakcni-upravit',description='Upravit vlastní vrácený či stažený koncept a předat znovu',guild=GUILD_OBJ)
 async def editorial_revise(i:discord.Interaction,cislo:int,text:str,nadpis:str|None=None,zdroj:str|None=None):
     if not editorial_services(i):return await respond(i,'Redakce není dostupná.')
@@ -759,17 +780,21 @@ async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
     except (discord.HTTPException,TypeError,KeyError,AttributeError):return await respond(i,'Aktuální oprávnění nelze ověřit.')
     await respond(i,f'Koncept #{cislo} byl stažen. Bot jej nezveřejní.')
 
-@bot.tree.command(name='redakcni-overit',description='Vlastník: ověřit konkrétní již doručenou zprávu blokovaného článku',guild=GUILD_OBJ)
-async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str,potvrdit:bool=False):
+@bot.tree.command(name='redakcni-overit',description='Vlastník: ověřit doručenou zprávu nebo uzavřít neodeslaný blokovaný článek',guild=GUILD_OBJ)
+async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str='',potvrdit:bool=False,neodeslano:bool=False):
     if not check_guild(i) or not bot.installed or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
     await i.response.defer(ephemeral=True,thinking=True)
     try:
-        mid=snowflake(zprava)
         r=ARTICLES.get(cislo)
         if r['status']!='blocked' or not r['reviewer'] or r['reviewer']==r['author']:raise ValueError('Článek nečeká na ověření.')
         access=PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS)
         snapshot=await access.snapshot(i.guild,[i.user.id])
         if i.user.id!=snapshot[0]:raise ValueError('Oprávnění již není dostupné.')
+        if neodeslano:
+            if not potvrdit:return await respond(i,f'Označení blokovaného článku #{cislo} jako neodeslaného jej přesune do stavu staženo bez dalšího odesílání. Nejprve ověř cílový kanál a potvrď potvrdit:true.')
+            ARTICLES.discard_blocked(cislo,i.user.id,zprava or 'Ověřeno vlastníkem — zpráva v kanálu neexistuje.')
+            return await respond(i,f'Blokovaný článek #{cislo} uzavřen jako neodeslaný. Autor jej nyní může upravit přes /redakcni-upravit.')
+        mid=snowflake(zprava)
         c=await access.target(i.guild,r['service'],[i.user.id],snapshot)
         m=await asyncio.wait_for(c.fetch_message(mid),timeout=15)
         if not matches_delivery(m,r,article_embed(r['service'],r['title'],r['body'],r['source']),bot.user.id,GUILD_ID,c.id,mid):

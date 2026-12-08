@@ -94,12 +94,28 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def listing(i,mode,page):
         if not read(i) or (mode in ('draft','organizer') and not staff(i)):return await respond(i,'Přehled není dostupný.')
         rows=store.listing(mode,i.user.id,page)
-        e=embed({'public':'Kalendář Polygonu','mine':'Moje registrace','draft':'Koncepty ke schválení','organizer':'Moje připravené akce'}[mode],f'Strana {page} · /akce detail zobrazí program a registraci.',0xC2AFE8,'COMMUNITY / EVENTS')
+        e=embed({'public':'Kalendář Polygonu','mine':'Moje registrace','draft':'Koncepty ke schválení','organizer':'Moje připravené akce'}[mode],f'Strana {page} · Vyber akci níže pro program a registraci.',0xC2AFE8,'COMMUNITY / EVENTS')
         for r in rows:
             c=store.counts(r['id'])
             e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=f"<t:{r['starts']}:f> · {STATES[r['status']]} · {c['confirmed']}/{r['capacity']}"+('\nTvoje registrace: '+('místo' if store.registration(r['id'],i.user.id)=='confirmed' else 'čekací listina') if mode=='mine' else ''),inline=False)
         if not rows:e.add_field(name='Žádné položky',value='Na této straně není žádná akce.',inline=False)
-        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
+        v=discord.ui.View(timeout=300)
+        if rows:
+            uid=i.user.id
+            pick=discord.ui.Select(placeholder='Otevřít detail akce',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=STATES[r['status']],value=str(r['id'])) for r in rows])
+            async def opened(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Akce není dostupná.')
+                try:r=store.get(int(pick.values[0]))
+                except ValueError:return await respond(j,'Akce není dostupná.')
+                if r['status']=='draft' and not staff(j):return await respond(j,'Akce není dostupná.')
+                kw={'embed':card(r,j.user.id),'ephemeral':True,'allowed_mentions':none}
+                if r['status']=='open' and r['starts']>time.time() and eligible(j):
+                    kw.update(view=RSVP(j.user.id,r['id']),content='Registrací souhlasíš s evidencí svého Discord ID a stavu registrace pro pořadatele. Účast je dobrovolná a zdarma.')
+                await j.response.send_message(**kw)
+            pick.callback=opened;v.add_item(pick)
+        kw=dict(embed=e,ephemeral=True,allowed_mentions=none)
+        if v.children:kw['view']=v
+        await i.response.send_message(**kw)
     @group.command(name='prehled',description='Nadcházející schválené akce')
     async def upcoming(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):await listing(i,'public',strana)
     async def native_listing(i,page):

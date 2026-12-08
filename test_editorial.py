@@ -98,3 +98,13 @@ class EditorialTests(unittest.TestCase):
         self.store.review(aid,REVIEWER,True,now=100);self.store.claim(aid,100);self.store.fail(aid,'Neověřeno')
         with self.assertRaises(ValueError):self.store.reconcile_delivered(aid,2,REVIEWER,CHANNEL,MESSAGE)
         self.assertEqual(self.store.get(aid)['status'],'blocked')
+    def test_discard_blocked_allows_author_revision(self):
+        aid=self.store.submit('news',AUTHOR,'Zpráva','Krátký text bez zdroje.','',now=100)['id']
+        self.store.review(aid,REVIEWER,True,'OK',100,now=100)
+        self.assertTrue(self.store.claim(aid,100))
+        self.store.fail(aid,'Timeout před odesláním')
+        self.assertEqual(self.store.get(aid)['status'],'blocked')
+        res=self.store.discard_blocked(aid,REVIEWER,'Zpráva v kanálu neexistuje')
+        self.assertEqual(res['status'],'withdrawn')
+        rev=self.store.revise(aid,AUTHOR,'Upravený text článku.',expected_revision=1,now=200)
+        self.assertEqual((rev['status'],rev['revision']),('pending',2))

@@ -165,3 +165,17 @@ class Editorial:
     def recover(self):
         with self.db:
             self.db.execute("UPDATE articles SET status='blocked',reason='Přerušené odeslání; zkontroluj cílový kanál před dalším pokusem.' WHERE status='sending'")
+    def discard_blocked(self, aid, actor, reason):
+        """Explicit owner/admin closure of a blocked article verified as NOT delivered in Discord."""
+        actor = str(snowflake(actor))
+        reason = reason.strip()
+        if not 3 <= len(reason) <= 500:
+            raise ValueError('Uveď důvod uzavření blokovaného článku (3–500 znaků).')
+        with self.db:
+            r = self.get(aid)
+            if r['status'] != 'blocked':
+                raise ValueError('Uzavřít lze pouze blokovaný článek po kontrole cílového kanálu.')
+            cur = self.db.execute("UPDATE articles SET status='withdrawn',reason=? WHERE id=? AND status='blocked'", (f'Neodesláno (ověřeno {actor}): {reason}'[:500], aid))
+            if cur.rowcount != 1:
+                raise ValueError('Stav článku se mezitím změnil.')
+        return self.get(aid)

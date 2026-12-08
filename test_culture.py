@@ -69,3 +69,10 @@ class CultureTests(unittest.TestCase):
         self.assertEqual(self.c.get(p)['status'],'hidden')
         with self.assertRaises(ValueError):self.c.vote(p,3,'no')
         self.assertEqual(self.c.counts(p)['yes'],1)
+    def test_revise_returned_proposal_under_same_id(self):
+        p=self.c.submit(1,'education','Nový workshop','Detailní popis komunitního workshopu pro začátečníky.',True,True)['id']
+        self.c.review(p,2,False,'Upřesni délku a cílovou skupinu.')
+        self.assertEqual(self.c.get(p)['status'],'returned')
+        with self.assertRaises(ValueError):self.c.revise(p,2,'Cizí','Pokus cizího uživatele o úpravu.',True,True)
+        rev=self.c.revise(p,1,'Nový workshop (90 min)','Upřesněný popis komunitního workshopu pro začátečníky.',False,True)
+        self.assertEqual((rev['id'],rev['status'],rev['credit']),(p,'pending',0))

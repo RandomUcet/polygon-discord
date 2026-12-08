@@ -55,6 +55,21 @@ class Culture:
             cur=self.db.execute('INSERT INTO proposals(author,topic,title,body,credit,created,updated) VALUES(?,?,?,?,?,?,?)',(str(author),topic,title,body,int(credit),now,now))
             self.event(cur.lastrowid,author,'submitted');self.db.commit();return self.get(cur.lastrowid)
         except Exception:self.db.rollback();raise
+    def revise(self,pid,author,title,body,credit,consent):
+        """Allow original author to revise a returned proposal under the same ID for fresh independent review."""
+        if consent is not True:raise ValueError('Bez souhlasu návrh neuložíme.')
+        if type(credit) is not bool:raise ValueError('Neplatná volba autora.')
+        title,body=clean(title,100,3),clean(body,1200,20)
+        now=int(time.time())
+        with self.db:
+            r=self.get(pid)
+            if r['author']!=str(author) or r['status']!='returned':
+                raise ValueError('Upravit lze pouze vlastní vrácený návrh.')
+            if self.db.execute("SELECT COUNT(*) FROM proposals WHERE author=? AND status='pending'",(str(author),)).fetchone()[0]>=3:
+                raise ValueError('Máš tři návrhy čekající na kontrolu.')
+            self.db.execute("UPDATE proposals SET title=?,body=?,credit=?,status='pending',note=NULL,updated=? WHERE id=? AND status='returned'",(title,body,int(credit),now,pid))
+            self.event(pid,author,'revised')
+        return self.get(pid)
     def review(self,pid,actor,approve,note):
         note=clean(note,500)
         with self.db:

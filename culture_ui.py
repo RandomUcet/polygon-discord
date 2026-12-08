@@ -4,6 +4,7 @@ from pathlib import Path
 import discord
 from discord import app_commands
 from culture import TOPICS,STATES,TRANSITIONS,VOTES,clean
+from design import TEAL,RED,validate_embed,command_links
 
 PUBLIC={'open','review','accepted','declined','implemented'}
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
@@ -93,10 +94,57 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def listing(i,mode,page):
         if not read(i) or (mode=='pending' and not reviewer(i)):return await respond(i,'Přehled není dostupný.')
         rows=store.listing(mode,page,i.user.id)
-        e=embed({'public':'Nápady komunity','mine':'Moje návrhy','pending':'Fronta návrhů'}[mode],f'Strana {page} · /napady detail otevře návrh a případné hlasování.',0x83B9AA,'COMMUNITY / IDEAS')
+        e=embed({'public':'Nápady komunity','mine':'Moje návrhy','pending':'Fronta návrhů'}[mode],f'Strana {page} · Vyber návrh níže pro detail a případné hlasování.',TEAL,'COMMUNITY / IDEAS')
         for r in rows:e.add_field(name=f"#{r['id']} · "+(safe(r['title'],200) or 'Stažený návrh'),value=TOPICS[r['topic']]+' · '+STATES[r['status']],inline=False)
         if not rows:e.add_field(name='Žádné položky',value='Na této straně není žádný návrh.',inline=False)
-        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
+        uid=i.user.id;v=discord.ui.View(timeout=300)
+        if rows:
+            pick=discord.ui.Select(placeholder='Otevřít návrh',options=[discord.SelectOption(label=f"#{r['id']} · {(r['title'] or 'Stažený návrh')}"[:100],description=f"{TOPICS[r['topic']]} · {STATES[r['status']]}"[:100],value=str(r['id'])) for r in rows])
+            async def opened(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Návrh není dostupný.')
+                try:r=store.get(int(pick.values[0]))
+                except ValueError:return await respond(j,'Návrh není dostupný.')
+                priv=r['author']==str(j.user.id) or reviewer(j)
+                if r['status'] not in PUBLIC and not priv:return await respond(j,'Návrh není dostupný.')
+                kw={'embed':validate_embed(card(r,priv)),'ephemeral':True,'allowed_mentions':none}
+                if r['status']=='open' and participate(j):kw['view']=Vote(j.user.id,r['id'])
+                await j.response.send_message(**kw)
+            pick.callback=opened;v.add_item(pick)
+        if page>1:
+            pb=discord.ui.Button(label='Předchozí',style=discord.ButtonStyle.secondary,row=1)
+            async def prev_cb(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+                await listing(j,mode,page-1)
+            pb.callback=prev_cb;v.add_item(pb)
+        if len(rows)==10 and page<100:
+            nb=discord.ui.Button(label='Další',style=discord.ButtonStyle.secondary,row=1)
+            async def next_cb(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+                await listing(j,mode,page+1)
+            nb.callback=next_cb;v.add_item(nb)
+        kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+        if v.children:kw['view']=v
+        await i.response.send_message(**kw)
+    @group.command(name='upravit',description='Upravit vlastní vrácený návrh pro nové posouzení')
+    async def revise_cmd(i:discord.Interaction,cislo:int,uvest_autora:bool|None=None):
+        if not participate(i):return await respond(i,'Úprava není dostupná.')
+        try:r=store.get(cislo)
+        except ValueError:return await respond(i,'Návrh není dostupný.')
+        if r['author']!=str(i.user.id) or r['status']!='returned':
+            return await respond(i,'Upravit lze pouze vlastní vrácený návrh.')
+        credit=bool(r['credit']) if uvest_autora is None else uvest_autora
+        modal=discord.ui.Modal(title=f'Upravit návrh #{cislo}',timeout=300)
+        ti=discord.ui.TextInput(label='Název návrhu',min_length=3,max_length=100,default=r['title'][:100])
+        bi=discord.ui.TextInput(label='Problém, návrh a přínos',style=discord.TextStyle.paragraph,min_length=20,max_length=1200,default=r['body'][:1200])
+        modal.add_item(ti);modal.add_item(bi)
+        uid=i.user.id
+        async def on_sub(j):
+            if j.user.id!=uid or not participate(j):return await respond(j,'Formulář již není dostupný.')
+            try:updated=store.revise(cislo,j.user.id,ti.value,bi.value,credit,True)
+            except ValueError as exc:return await respond(j,str(exc))
+            await j.response.send_message('Upravený návrh byl znovu odeslán ke kontrole týmem.',embed=validate_embed(card(updated,True)),ephemeral=True,allowed_mentions=none)
+        modal.on_submit=on_sub
+        await i.response.send_modal(modal)
     @group.command(name='prehled',description='Prohlédnout zveřejněné návrhy a rozhodnutí')
     async def public(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):await listing(i,'public',strana)
     @group.command(name='moje',description='Přehled vlastních návrhů')

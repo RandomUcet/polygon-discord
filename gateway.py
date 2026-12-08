@@ -1,15 +1,22 @@
 """Read-only, operator-configured infrastructure checks. No request URLs from Discord."""
-import argparse,asyncio,json,os,re,time
+import argparse,asyncio,json,logging,os,re,time
 from dataclasses import dataclass
 from datetime import datetime,timezone
 from urllib.parse import urlsplit
 import aiohttp
 
+LOG=logging.getLogger('polygon.gateway')
 MAX_BYTES=256*1024
 FRESH=900
 SOURCE_FRESH=300
+REFRESH_COOLDOWN=60
 GITHUB='https://api.github.com/repos/RandomUcet/CYRIS_v2/releases/latest'
 LABELS={'cyris':'CYRIS API','readiness':'CYRIS readiness','intranet':'CYLAB intranet','release':'CYRIS · GitHub release'}
+ADAPTER_BOUNDARIES={
+    'cloudstack':{'name':'CYLAB / CloudStack','state':'disabled_missing_contract','detail':'bez ověřeného adaptéru a read-only API kontraktu.'},
+    'czechcybertron_events':{'name':'CzechCybertron / akce','state':'disabled_missing_contract','detail':'bez ověřeného adaptéru (cybertron-defcon je IP-omezený DEFCON panel, nikoli veřejné API kalendáře akcí).'},
+    'cylab_ctf':{'name':'CYLAB / CTF','state':'disabled_missing_contract','detail':'vyžaduje přihlášenou relaci (RBAC) bez servisního read-only endpointu.'},
+}
 DEPENDENCIES=('postgres','redis','typesense','storage')
 VERSION=re.compile(r'v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]{1,60})?')
 
@@ -118,7 +125,14 @@ def interpret(key,http,payload,now):
 class Gateway:
     def __init__(self,endpoints,transport=fetch,clock=time.time):
         self.endpoints,self.transport,self.clock=endpoints,transport,clock
-        self.results={};self.lock=asyncio.Lock()
+        self.results={};self.lock=asyncio.Lock();self.last_manual_refresh=0
+    def can_manual_refresh(self):
+        return int(self.clock())-self.last_manual_refresh>=REFRESH_COOLDOWN
+    async def refresh_now(self):
+        if not self.can_manual_refresh():return False
+        self.last_manual_refresh=int(self.clock())
+        await self.collect()
+        return True
     async def probe(self,key,endpoint):
         if not endpoint.url:return
         old=self.results.get(key)
@@ -128,7 +142,9 @@ class Gateway:
             state,detail=interpret(key,status,payload,now)
             source=stamp(payload['timestamp']) if key!='release' and 'timestamp' in payload else None
             self.results[key]=Result(state,now,detail,now,source)
-        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,OverflowError,OSError,RecursionError):
+        except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,OverflowError,OSError,RecursionError) as exc:
+            # Never log endpoint URLs, credentials, or response bodies.
+            LOG.warning('Gateway probe unavailable for %s: %s',key,type(exc).__name__)
             self.results[key]=Result('unavailable',int(self.clock()),(),old.last_verified if old else None)
     async def collect(self):
         if self.lock.locked():return
