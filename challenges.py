@@ -34,7 +34,74 @@ class Challenges:
         CREATE UNIQUE INDEX IF NOT EXISTS one_solved ON attempts(challenge,member) WHERE status='accepted';
         CREATE TABLE IF NOT EXISTS leaderboard_members(member TEXT PRIMARY KEY);
         """)
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS challenge_prerequisites(
+          challenge INTEGER NOT NULL REFERENCES challenges(id),
+          required INTEGER NOT NULL REFERENCES challenges(id),
+          PRIMARY KEY(challenge,required), CHECK(challenge<>required)
+        );
+        CREATE INDEX IF NOT EXISTS challenge_required ON challenge_prerequisites(required);
+        """)
+        if 'revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(challenges)')}:
+            self.db.execute('ALTER TABLE challenges ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
         self.db.commit()
+    def prerequisites(self,cid,member=None):
+        return [dict(r) for r in self.db.execute("""SELECT c.id,c.title,c.status,
+          EXISTS(SELECT 1 FROM attempts a WHERE a.challenge=c.id AND a.member=? AND a.status='accepted') solved
+          FROM challenge_prerequisites p JOIN challenges c ON c.id=p.required
+          WHERE p.challenge=? ORDER BY c.id""",(str(member),cid))]
+    def set_prerequisites(self,cid,actor,required,expected):
+        actor=str(snowflake(actor))
+        if len(required)>3 or len(set(required))!=len(required) or any(type(x) is not int or x<=0 or x==cid for x in required):
+            raise ValueError('Vyber nejvýše tři různé zveřejněné výzvy.')
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            r=self.get(cid)
+            if r['author']!=actor or r['status']!='draft' or r['revision']!=expected:
+                raise ValueError('Upravit lze pouze vlastní aktuální koncept.')
+            # Prerequisites must already be published. Published edges are
+            # immutable, so the resulting graph cannot contain a cycle.
+            for other in required:
+                if self.get(other)['status']!='open':raise ValueError('Předchozí výzva musí být otevřená.')
+            self.db.execute('DELETE FROM challenge_prerequisites WHERE challenge=?',(cid,))
+            self.db.executemany('INSERT INTO challenge_prerequisites VALUES(?,?)',[(cid,x) for x in required])
+            self.db.execute('UPDATE challenges SET revision=revision+1 WHERE id=?',(cid,))
+    def revise(self,cid,actor,expected,title,task,scope,rubric):
+        actor=str(snowflake(actor))
+        fields=[clean(title,100,3),clean(task,1800,20),clean(scope,500,10),clean(rubric,1000,10)]
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            r=self.get(cid)
+            if r['author']!=actor or r['status'] not in ('draft','returned') or r['revision']!=expected:
+                raise ValueError('Koncept byl mezitím změněn nebo není tvůj.')
+            self.db.execute("""UPDATE challenges SET title=?,task=?,scope=?,rubric=?,status='draft',
+              note=NULL,reviewer=NULL,revision=revision+1 WHERE id=?""",(*fields,cid))
+        return self.get(cid)
+    def learning_state(self,cid,member):
+        r=self.get(cid)
+        status=self.db.execute("""SELECT status FROM attempts WHERE challenge=? AND member=?
+          AND status IN ('accepted','pending') ORDER BY id DESC LIMIT 1""",(cid,str(member))).fetchone()
+        if status:return 'solved' if status[0]=='accepted' else 'pending'
+        if r['status']!='open':return 'closed'
+        if str(member) in (r['author'],r['reviewer']):return 'staff'
+        return 'locked' if any(not p['solved'] for p in self.prerequisites(cid,member)) else 'ready'
+    def learning(self,member,page=1,topic=None,level=None,ready_only=False):
+        if type(page) is not int or not 1<=page<=100:raise ValueError('Neplatná strana.')
+        where=["c.status='open'"];params=[]
+        if topic is not None:
+            if topic not in TOPICS:raise ValueError('Neplatná oblast.')
+            where.append('c.topic=?');params.append(topic)
+        if level is not None:
+            if level not in LEVELS:raise ValueError('Neplatná obtížnost.')
+            where.append('c.level=?');params.append(level)
+        if ready_only:
+            where.append("c.author<>? AND c.reviewer<>?");params.extend([str(member),str(member)])
+            where.append("NOT EXISTS(SELECT 1 FROM attempts a WHERE a.challenge=c.id AND a.member=? AND a.status IN ('accepted','pending'))");params.append(str(member))
+            where.append("""NOT EXISTS(SELECT 1 FROM challenge_prerequisites p WHERE p.challenge=c.id AND NOT EXISTS(
+              SELECT 1 FROM attempts a WHERE a.challenge=p.required AND a.member=? AND a.status='accepted'))""");params.append(str(member))
+        rows=self.db.execute("SELECT c.id,c.title,c.topic,c.level FROM challenges c WHERE "+' AND '.join(where)+
+          " ORDER BY CASE c.level WHEN 'beginner' THEN 0 WHEN 'intermediate' THEN 1 ELSE 2 END,c.id LIMIT 10 OFFSET ?",params+[(page-1)*10])
+        return [dict(r,learning_state=self.learning_state(r['id'],member)) for r in rows]
     def get(self,cid):
         r=self.db.execute('SELECT * FROM challenges WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Výzva není dostupná.')
@@ -46,17 +113,20 @@ class Challenges:
         with self.db:
             c=self.db.execute('INSERT INTO challenges(author,title,task,scope,rubric,topic,level,created) VALUES(?,?,?,?,?,?,?,?)',(author,*fields,topic,level,int(time.time())))
         return self.get(c.lastrowid)
-    def publish(self,cid,actor,approve,note):
+    def publish(self,cid,actor,approve,note,expected=None):
         actor=str(snowflake(actor));note=clean(note,500)
         with self.db:
             r=self.get(cid)
-            if r['author']==actor or r['status']!='draft':raise ValueError('Posoudit lze pouze cizí koncept.')
+            if r['author']==actor or r['status']!='draft' or (expected is not None and r['revision']!=expected):raise ValueError('Posoudit lze pouze cizí aktuální koncept.')
+            if approve and any(p['status']!='open' for p in self.prerequisites(cid)):raise ValueError('Předchozí výzva již není otevřená.')
             self.db.execute('UPDATE challenges SET status=?,reviewer=?,note=? WHERE id=?',('open' if approve else 'returned',actor,note,cid))
     def retire(self,cid,actor,note,override=False):
         note=clean(note,500);actor=str(snowflake(actor))
         with self.db:
             r=self.get(cid)
             if r['status']!='open' or (r['author']!=actor and not override):raise ValueError('Výzvu může uzavřít autor nebo správce.')
+            if self.db.execute("SELECT 1 FROM challenge_prerequisites p JOIN challenges c ON c.id=p.challenge WHERE p.required=? AND c.status='open' LIMIT 1",(cid,)).fetchone():
+                raise ValueError('Nejprve uzavři zveřejněné navazující výzvy.')
             self.db.execute("UPDATE challenges SET status='retired',note=? WHERE id=?",(note,cid))
     def listing(self,mode,page=1,author=None,topic=None,level=None):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
@@ -82,6 +152,7 @@ class Challenges:
             self.db.execute('BEGIN IMMEDIATE')
             r=self.get(cid)
             if r['status']!='open' or member in (r['author'],r['reviewer']):raise ValueError('Řešení této výzvy není dostupné.')
+            if any(not p['solved'] for p in self.prerequisites(cid,member)):raise ValueError('Nejprve dokonči předchozí výzvy.')
             if self.db.execute("SELECT 1 FROM attempts WHERE challenge=? AND member=? AND status IN ('pending','accepted')",(cid,member)).fetchone():
                 raise ValueError('Řešení již čeká na posouzení nebo bylo uznáno.')
             if self.db.execute('SELECT COUNT(*) FROM attempts WHERE member=? AND created>?',(member,now-86400)).fetchone()[0]>=5:

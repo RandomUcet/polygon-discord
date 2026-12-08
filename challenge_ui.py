@@ -3,6 +3,8 @@ from pathlib import Path
 import discord
 from discord import app_commands
 from challenges import LEVELS,TOPICS,POINTS
+from design import validate_embed
+LEARNING_STATES={'ready':'Připraveno k řešení','locked':'Nejprve předchozí výzvy','solved':'Splněno','pending':'Čeká na hodnocení','staff':'Nesoutěžní výzva','closed':'Uzavřeno'}
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=app_commands.Group(name='vyzvy',description='Praktické vzdělávací výzvy Polygonu')
@@ -17,16 +19,19 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def admin(i):return staff(i) and (i.user.id==i.guild.owner_id or roles.get('Administrator') in {r.id for r in i.user.roles})
     def safe(s,n=1000):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:n]
-    def card(r,private=False):
+    def card(r,private=False,member=None):
         e=embed(f"#{r['id']} · "+safe(r['title'],200),safe(r['task'],3000),0x83B9AA,'LEARNING / CHALLENGE')
         e.add_field(name='Obtížnost',value=LEVELS[r['level']]);e.add_field(name='Oblast',value=TOPICS[r['topic']])
         e.add_field(name='Body za uznané řešení',value=str(POINTS[r['level']]))
         e.add_field(name='Povolené prostředí',value=safe(r['scope']),inline=False)
         e.add_field(name='Bezpečnost',value='Pouze vlastní nebo výslovně povolené izolované prostředí. Žádné cizí účty, produkční cíle, tajné klíče ani osobní údaje. Discord výzva sama neuděluje přístup do CYLAB.',inline=False)
+        prerequisites=store.prerequisites(r['id'],member)
+        if prerequisites:
+            e.add_field(name='Předchozí výzvy',value='\n'.join(('✓ ' if p['solved'] else '○ ')+f"#{p['id']} · "+safe(p['title'],180) for p in prerequisites),inline=False)
         if private:
             e.add_field(name='Interní hodnoticí kritéria',value=safe(r['rubric']),inline=False)
             if r['note']:e.add_field(name='Poznámka týmu',value=safe(r['note']),inline=False)
-        return e
+        return validate_embed(e)
     class Confirm(discord.ui.View):
         def __init__(self,uid,op,check):
             super().__init__(timeout=180);self.uid=uid;self.op=op;self.check=check;self.used=False
@@ -53,6 +58,42 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             try:r=store.create(i.user.id,self.heading.value,self.task.value,self.scope.value,self.rubric.value,self.topic,self.level)
             except ValueError as exc:return await respond(i,str(exc))
             await i.response.send_message('Koncept uložen. Jiný pedagog musí ověřit bezpečnost, oprávnění k prostředí a kritéria hodnocení.',embed=card(r,True),ephemeral=True,allowed_mentions=none)
+    class Revise(discord.ui.Modal,title='Upravit koncept výzvy'):
+        def __init__(self,uid,r):
+            super().__init__(timeout=300);self.uid=uid;self.cid=r['id'];self.revision=r['revision']
+            self.fields=[]
+            for key,label,limit in (('title','Název',100),('task','Zadání a očekávaný výsledek',1800),('scope','Povolené prostředí',500),('rubric','Interní kritéria hodnocení',1000)):
+                field=discord.ui.TextInput(label=label,default=r[key],max_length=limit,style=discord.TextStyle.short if key=='title' else discord.TextStyle.paragraph)
+                self.fields.append(field);self.add_item(field)
+        async def on_submit(self,i):
+            if i.user.id!=self.uid or not staff(i):return await respond(i,'Formulář není dostupný.')
+            try:r=store.revise(self.cid,i.user.id,self.revision,*(field.value for field in self.fields))
+            except ValueError as exc:return await respond(i,str(exc))
+            await i.response.send_message('Koncept upraven; čeká na nové nezávislé schválení.',embed=card(r,True),ephemeral=True,allowed_mentions=none)
+    @group.command(name='upravit',description='Upravit vlastní koncept nebo vrácenou výzvu')
+    async def revise(i:discord.Interaction,cislo:int):
+        if not staff(i):return await respond(i,'Výzva není dostupná.')
+        try:r=store.get(cislo)
+        except ValueError:return await respond(i,'Výzva není dostupná.')
+        if r['author']!=str(i.user.id) or r['status'] not in ('draft','returned'):return await respond(i,'Upravit lze jen vlastní nezveřejněný koncept.')
+        await i.response.send_modal(Revise(i.user.id,r))
+    @group.command(name='navaznost',description='Nastavit předchozí výzvy vlastního konceptu')
+    async def prerequisites(i:discord.Interaction,cislo:int,prvni:int|None=None,druha:int|None=None,treti:int|None=None):
+        if not staff(i):return await respond(i,'Výzva není dostupná.')
+        try:
+            r=store.get(cislo)
+            store.set_prerequisites(cislo,i.user.id,[x for x in (prvni,druha,treti) if x is not None],r['revision'])
+        except ValueError as exc:return await respond(i,str(exc))
+        await i.response.send_message('Návaznost uložena. Bez zadaných předchozích výzev je koncept samostatný.',embed=card(store.get(cislo),True),ephemeral=True,allowed_mentions=none)
+    @group.command(name='koncepty',description='Vlastní výzvy včetně vrácených konceptů')
+    async def drafts(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):
+        if not staff(i):return await respond(i,'Přehled není dostupný.')
+        rows=store.listing('mine',strana,author=i.user.id)
+        labels={'draft':'Čeká na schválení','returned':'Vráceno k úpravě','open':'Zveřejněno','retired':'Uzavřeno'}
+        e=embed('Moje výzvy','Vrácený koncept otevři přes /vyzvy detail a uprav přes /vyzvy upravit.',0x83B9AA,'LEARNING / AUTHOR')
+        for r in rows:e.add_field(name=f"#{r['id']} · "+safe(r['title'],180),value=labels[r['status']],inline=False)
+        if not rows:e.add_field(name='Bez výzev',value='Vytvoř koncept přes /vyzvy pripravit.')
+        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
     class Submit(discord.ui.Modal,title='Odevzdej vlastní řešení'):
         answer=discord.ui.TextInput(label='Postup, výsledek a ověření',style=discord.TextStyle.paragraph,min_length=10,max_length=1800,placeholder='Vysvětli vlastní postup. Nevkládej hesla, klíče ani údaje z cizích systémů.')
         def __init__(self,uid,cid):
@@ -68,6 +109,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         @discord.ui.button(label='Odevzdat řešení',style=discord.ButtonStyle.primary)
         async def solve(self,i,button):
             if i.user.id!=self.uid or not participate(i) or staff(i):return await respond(i,'Formulář není dostupný.')
+            if store.learning_state(self.cid,i.user.id)!='ready':return await respond(i,'Výzva ještě není připravena k odevzdání nebo už čeká na hodnocení.')
             await i.response.send_modal(Submit(self.uid,self.cid))
     @group.command(name='pripravit',description='Připravit koncept praktické výzvy')
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],obtiznost=[app_commands.Choice(name=v,value=k) for k,v in LEVELS.items()])
@@ -81,16 +123,46 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Výzva není dostupná.')
         if r['status']!='draft' or r['author']==str(i.user.id):return await respond(i,'Posoudit lze pouze cizí koncept.')
         def op(j):
-            store.publish(cislo,j.user.id,schvalit,duvod);return 'Rozhodnutí uloženo.'
+            store.publish(cislo,j.user.id,schvalit,duvod,expected=r['revision']);return 'Rozhodnutí uloženo.'
         await i.response.send_message('Ověř izolaci, oprávnění k prostředí, zadání bez úniku řešení a přiměřenost hodnocení. Schválením zpřístupníš zadání, nikoli hodnoticí kritéria.',embed=card(r,True),view=Confirm(i.user.id,op,staff),ephemeral=True,allowed_mentions=none)
+    class Browse(discord.ui.View):
+        def __init__(self,uid,rows,page,topic,level,ready_only):
+            super().__init__(timeout=300);self.uid=uid
+            if rows:
+                pick=discord.ui.Select(placeholder='Otevřít výzvu',options=[discord.SelectOption(label=f"#{r['id']} · "+r['title'][:80],value=str(r['id']),description=LEARNING_STATES[r['learning_state']]) for r in rows])
+                allowed={r['id'] for r in rows}
+                async def selected(i):
+                    if i.user.id!=uid or not read(i):return await respond(i,'Přehled není dostupný.')
+                    cid=int(pick.values[0])
+                    if cid not in allowed:return await respond(i,'Výzva není dostupná.')
+                    await detail.callback(i,cid)
+                pick.callback=selected;self.add_item(pick)
+            for label,destination in [('Předchozí',page-1),('Další',page+1)]:
+                if destination<1 or destination>100 or (destination>page and len(rows)<10):continue
+                button=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,row=1)
+                async def navigate(i,destination=destination):
+                    if i.user.id!=uid:return await respond(i,'Přehled není dostupný.')
+                    await browse(i,destination,topic,level,ready_only)
+                button.callback=navigate;self.add_item(button)
+        async def interaction_check(self,i):
+            if i.user.id==self.uid and read(i):return True
+            await respond(i,'Přehled není dostupný.');return False
+    async def browse(i,page,topic,level,ready_only):
+        if not read(i):return await respond(i,'Přehled není dostupný.')
+        rows=store.learning(i.user.id,page,topic,level,ready_only)
+        e=embed('Další krok' if ready_only else 'Vzdělávací výzvy',f'Strana {page} · '+('Výzvy, které můžeš začít řešit.' if ready_only else 'Vyber zadání. Návazné výzvy se odemknou uznáním předchozích řešení.'),0x83B9AA,'LEARNING / CHALLENGES')
+        for r in rows:e.add_field(name=f"#{r['id']} · "+safe(r['title'],180),value=f"{LEVELS[r['level']]} · {TOPICS[r['topic']]} · {LEARNING_STATES[r['learning_state']]}",inline=False)
+        if not rows:e.add_field(name='Žádné výzvy',value='V tomto přehledu nejsou další výzvy. Zkus jiné filtry nebo se vrať do katalogu.')
+        await i.response.send_message(embed=validate_embed(e),view=Browse(i.user.id,rows,page,topic,level,ready_only),ephemeral=True,allowed_mentions=none)
     @group.command(name='prehled',description='Dostupné schválené výzvy')
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],obtiznost=[app_commands.Choice(name=v,value=k) for k,v in LEVELS.items()])
     async def listing(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1,oblast:app_commands.Choice[str]|None=None,obtiznost:app_commands.Choice[str]|None=None):
-        if not read(i):return await respond(i,'Přehled není dostupný.')
-        e=embed('Challenge Engine','Vyber výzvu podle obtížnosti a oblasti. /vyzvy detail zobrazí zadání a odevzdání.',0x83B9AA,'LEARNING / CHALLENGES')
-        for r in store.listing('public',strana,topic=oblast.value if oblast else None,level=obtiznost.value if obtiznost else None):e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=LEVELS[r['level']]+' · '+TOPICS[r['topic']]+f" · {POINTS[r['level']]} bodů",inline=False)
-        if not e.fields:e.add_field(name='Zatím bez výzev',value='Vzdělávací tým zatím nezveřejnil žádné zadání.')
-        await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=none)
+        await browse(i,strana,oblast.value if oblast else None,obtiznost.value if obtiznost else None,False)
+    @group.command(name='cesta',description='Výzvy navazující na tvůj současný pokrok')
+    @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()])
+    async def path(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1,oblast:app_commands.Choice[str]|None=None):
+        if not participate(i) or staff(i):return await respond(i,'Vzdělávací cesta je určena účastníkům.')
+        await browse(i,strana,oblast.value if oblast else None,None,True)
     @group.command(name='detail',description='Zadání výzvy a neveřejné odevzdání')
     async def detail(i:discord.Interaction,cislo:int):
         if not read(i):return await respond(i,'Výzva není dostupná.')
@@ -99,8 +171,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         # Staff who can grade may see rubrics; staff cannot submit competitive attempts.
         private=staff(i)
         if r['status']!='open' and not private:return await respond(i,'Výzva není dostupná.')
-        kw=dict(embed=card(r,private),ephemeral=True,allowed_mentions=none)
-        if r['status']=='open' and participate(i) and not private:
+        e=card(r,private,i.user.id)
+        state=store.learning_state(cislo,i.user.id)
+        if not private:e.add_field(name='Tvůj stav',value=LEARNING_STATES[state],inline=False)
+        kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+        if state=='ready' and participate(i) and not private:
             kw.update(view=Solve(i.user.id,cislo),content='Řešení a Discord ID jsou dostupné pověřeným hodnotitelům. Žebříček je dobrovolný; řešení se veřejně nepublikuje.')
         await i.response.send_message(**kw)
     @group.command(name='fronta',description='Koncepty výzev nebo řešení k posouzení')
@@ -114,7 +189,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @group.command(name='moje',description='Tvoje odevzdaná řešení a stav hodnocení')
     async def mine(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):
         if not read(i):return await respond(i,'Přehled není dostupný.')
-        e=embed('Moje řešení','Podrobnosti a zpětnou vazbu zobrazíš přes /vyzvy reseni.',0x83B9AA,'LEARNING / PROGRESS')
+        e=embed('Moje řešení','Podrobnosti a zpětná vazba: /vyzvy reseni. Další doporučené výzvy: /vyzvy cesta.',0x83B9AA,'LEARNING / PROGRESS')
         counts,points,visible=store.progress(i.user.id)
         e.add_field(name='Tvůj pokrok',value=f'{points} bodů · {sum(counts.values())} uznaných výzev\n'+' · '.join(f'{LEVELS[k]}: {v}' for k,v in counts.items())+'\nŽebříček: '+('zveřejněno' if visible else 'skryto'),inline=False)
         labels={'pending':'Čeká na posouzení','accepted':'Uznáno','returned':'Vráceno','withdrawn':'Staženo'}
