@@ -60,7 +60,7 @@ class EntryPanels:
             thumb=actual.get('thumbnail',{})
             if thumb.get('url')!=attachment.url or attachment.size!=(BRAND_DIR/name).stat().st_size:
                 return 'custom-components-preserved'
-            if await attachment.read()!=(BRAND_DIR/name).read_bytes():return 'custom-components-preserved'
+            if await asyncio.wait_for(attachment.read(),timeout=8)!=(BRAND_DIR/name).read_bytes():return 'custom-components-preserved'
             actual.pop('thumbnail',None)
         if actual==comparable(new.to_dict()):return 'already-current'
         known=[x.copy().set_footer(text=footer('ENTRY / '+key.upper())) for x in self.legacy_embeds(key)]

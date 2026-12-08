@@ -250,7 +250,10 @@ async def setup(g):
     else:
         m=await panel.fetch_message(STATE.get('panel_message'))
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
-        if safe_ticket_panel(m,g.me.id):
+        def comparable(e):
+            return {k:v for k,v in e.to_dict().items() if k not in ('type','flags')}
+        known=[desk_embed(),*old_entry_embeds('desk')]
+        if safe_ticket_panel(m,g.me.id) and any(comparable(m.embeds[0])==comparable(e) for e in known):
             await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
             panel_result='updated'
         else:
@@ -416,7 +419,7 @@ def welcome_embed(member):
         f'Ahoj, **{name}**! Polygon je otevřená technologická komunita pro Česko a Slovensko.\n\n'
         f'`01`　Přečti si <#{CHANNELS["rules"]}> a projdi <#{CHANNELS["directory"]}>.\n\n'
         '`02`　Vyber si zájmy v nabídce Kanály a role nebo přes /role.\n\n'
-        f'`03`　Začni v <#{CHANNELS["general"]}>, vyber výzvu v <#{CHANNELS["challenges"]}> nebo se zeptej v <#{CHANNELS["help"]}>.\n\n'
+        f'`03`　Začni v <#{CHANNELS["general"]}> nebo se zeptej v <#{CHANNELS["help"]}>. Výzvy najdeš v rozcestníku.\n\n'
         '*Představení je dobrovolné. Nemusíš být expert ani sdílet osobní údaje.*'
     )
     return validate_embed(embed('Vítej v Polygonu',copy,ACCENT,'WELCOME / COMMUNITY'))
@@ -1199,7 +1202,7 @@ async def publish_rules(g):
 def public_entry(key):
     # Each public message is editorial copy with actual destinations, not
     # a uniform collection of dashboard fields.
-    link=lambda k:f'<#{CHANNELS[k]}>'
+    link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
     entries={
         'welcome':('Vítej v Polygonu',
             'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
@@ -1260,7 +1263,8 @@ def old_entry_embeds(key):
     # Exact shipped copy, including pre-brand palette, for safe in-place refresh.
     if key=='desk':
         original=legacy_desk_embed()
-        return [original,original.copy().set_footer(text=footer('ENTRY / DESK'))]
+        old=original.copy();old.color=discord.Color(0xE6C57C)
+        return [original,old]
     previous={
         'welcome':('Vítej v Polygonu','Otevřená česko-slovenská technologická komunita, bezplatné vzdělávání, výzvy a otevřená laboratoř. Vyber si další krok níže.',ACCENT),
         'ideas':('Komunitní návrhy','Prohlédni si návrhy, hlasuj a navrhni zlepšení Polygonu.',0x313131),

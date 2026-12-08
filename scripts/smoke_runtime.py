@@ -6,7 +6,7 @@ from core import ROLE_KEYS, CHANNEL_KEYS
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp); state=root/'state'; state.mkdir(); guild=100000000000000000
     roles={k:str(guild+1+i) for i,k in enumerate(sorted(ROLE_KEYS))}
-    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS))}
+    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS | {'welcome','intro','show','projects','archive','challenges','opportunities','schools','suggestions'}))}
     (state/f'{guild}.json').write_text(json.dumps(roles))
     (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
     os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
