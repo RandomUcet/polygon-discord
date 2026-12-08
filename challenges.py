@@ -124,6 +124,8 @@ class Challenges:
         initialize_journey(self.db)
         from challenge_forum import initialize as initialize_forum
         initialize_forum(self.db)
+        from learning_review import initialize as initialize_review
+        initialize_review(self.db)
     def get(self,cid):
         r=self.db.execute('SELECT * FROM challenges WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Výzva není dostupná.')
@@ -249,10 +251,16 @@ class Challenges:
         except Exception:self.db.rollback();raise
     def grade(self,aid,reviewer,accepted,feedback):
         reviewer=str(snowflake(reviewer));feedback=clean(feedback,1000)
-        with self.db:
+        from learning_review import ensure_available
+        try:
+            self.db.execute('BEGIN IMMEDIATE')
             a=self.attempt(aid)
             if a['member']==reviewer or a['status']!='pending':raise ValueError('Vlastní nebo již hodnocené řešení nelze posoudit.')
+            ensure_available(self.db,aid,reviewer)
             self.db.execute('UPDATE attempts SET status=?,reviewer=?,feedback=?,reviewed=? WHERE id=?',('accepted' if accepted else 'returned',reviewer,feedback,int(time.time()),aid))
+            self.db.execute('DELETE FROM challenge_review_claims WHERE attempt=?',(aid,))
+            self.db.commit()
+        except Exception:self.db.rollback();raise
     def attempts(self,member=None,pending=False,page=1):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
         if pending:where,params="a.status='pending'",[]
@@ -264,6 +272,7 @@ class Challenges:
             a=self.attempt(aid)
             if a['member']!=str(member) or a['status']!='pending':raise ValueError('Stáhnout lze vlastní čekající řešení.')
             self.db.execute("UPDATE attempts SET status='withdrawn',answer='' WHERE id=?",(aid,))
+            self.db.execute('DELETE FROM challenge_review_claims WHERE attempt=?',(aid,))
     def visibility(self,member,enabled):
         member=str(snowflake(member))
         with self.db:

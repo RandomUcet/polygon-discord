@@ -150,11 +150,14 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         def __init__(self,uid,aid,accept):
             super().__init__(title=('Uznat řešení' if accept else 'Vrátit řešení')+f' #{aid}',timeout=300)
             self.uid=uid;self.aid=aid;self.accept=accept
-            self.fb=discord.ui.TextInput(label='Zpětná vazba pro řešitele',style=discord.TextStyle.paragraph,min_length=5,max_length=1000)
+            self.fb=discord.ui.TextInput(label='Co je správně / co chybí',style=discord.TextStyle.paragraph,min_length=5,max_length=550)
             self.add_item(self.fb)
+            self.next_step=discord.ui.TextInput(label='Doporučený další krok',style=discord.TextStyle.paragraph,min_length=5,max_length=350,required=not accept)
+            self.add_item(self.next_step)
         async def on_submit(self,i):
             if i.user.id!=self.uid or not staff(i):return await respond(i,'Hodnocení není dostupné.')
-            fb=self.fb.value
+            fb=self.fb.value.strip()
+            if self.next_step.value.strip():fb+='\n\nDalší krok: '+self.next_step.value.strip()
             def op(j):
                 store.grade(self.aid,j.user.id,self.accept,fb);return 'Hodnocení uloženo. Člen jej uvidí v detailu řešení.'
             await i.response.send_message(('Uznat řešení' if self.accept else 'Vrátit k dopracování')+f' #{self.aid}?\n'+safe(fb),view=Confirm(self.uid,op,staff),ephemeral=True,allowed_mentions=none)
@@ -301,7 +304,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @group.command(name='fronta',description='Koncepty výzev nebo řešení k posouzení')
     async def queue(i:discord.Interaction,reseni:bool=False,strana:app_commands.Range[int,1,100]=1):
         if not staff(i):return await respond(i,'Fronta není dostupná.')
-        rows=store.attempts(pending=True,page=strana) if reseni else store.listing('draft',strana)
+        if reseni:return await open_review_queue(i,strana)
+        rows=store.listing('draft',strana)
         e=embed('Fronta hodnocení' if reseni else 'Koncepty výzev','Vyber položku ze seznamu nebo použij /vyzvy reseni a /vyzvy schvalit.',TEAL,'LEARNING / REVIEW')
         for r in rows:
             e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=LEVELS[r['level']],inline=False)
@@ -378,6 +382,12 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                         def op(x):store.withdraw(aid,x.user.id);return 'Text řešení byl odstraněn z aktivní evidence.'
                         await ev.response.send_message('Stáhnout vlastní čekající řešení?',view=Confirm(ev.user.id,op,participate),ephemeral=True,allowed_mentions=none)
                     wb.callback=wd_cb;av.add_item(wb)
+                if a['status']=='returned' and ch['status']=='open' and participate(j) and not staff(j):
+                    retry=discord.ui.Button(label='Dopracovat řešení',style=discord.ButtonStyle.primary)
+                    async def retry_cb(ev):
+                        if ev.user.id!=uid or not participate(ev) or staff(ev):return await respond(ev,'Řešení není dostupné.')
+                        await detail.callback(ev,ch['id'])
+                    retry.callback=retry_cb;av.add_item(retry)
                 await j.response.send_message(embed=validate_embed(ae),view=av if av.children else None,ephemeral=True,allowed_mentions=none)
             pick.callback=opened;v.add_item(pick)
         if participate(i):
@@ -528,6 +538,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             count=install(store,bot.user.id,actor.id)
         except (discord.HTTPException,ValueError) as exc:return await respond(i,'Balíček nebyl zaveden: '+type(exc).__name__)
         await respond(i,(f'Zveřejněno {count} výzev.' if count else 'Startovní balíček již existuje. Žádné výzvy nebyly přepsány.')+' Pro skutečné příspěvky ve fóru použij /vyzvy forum.')
+    from learning_review_ui import register as register_review
+    open_review_queue=register_review(store,embed,respond,staff,safe,GradeModal)
     from learning_drills_ui import register as register_drills
     open_drills=register_drills(group,store,embed,respond,participate)
     from learning_journey_ui import register as register_journey
