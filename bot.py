@@ -14,6 +14,7 @@ from guard_reactions import Reactions
 from worker_health import WorkerHealth, stop_workers
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
+from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
 from challenge_ui import register as register_challenges, sync_challenge_panel
@@ -161,8 +162,20 @@ async def sync_all_panels(g):
         try:bot.panel_results[name]=await asyncio.wait_for(check(),timeout=30)
         except asyncio.TimeoutError:bot.panel_results[name]='timeout'
         LOG.info('Panel %s: %s',name,bot.panel_results[name])
+    for key in ENTRY_PANELS.views:
+        status=await ENTRY_PANELS.existing(g,key)
+        if status is not None:bot.panel_results[key]=status
     bot.panel_checked_at=discord.utils.utcnow()
     return dict(bot.panel_results)
+
+async def initialize_entry_panels(g):
+    async with bot.lock:
+        await sync_all_panels(g)
+        for key in ENTRY_PANELS.views:
+            if bot.panel_results.get(key) in ('not-configured','custom-components-preserved','unmanaged-message','unmanaged-thread','archived-or-locked','entry-tag-required'):
+                bot.panel_results[key]=await ENTRY_PANELS.publish(g,key)
+        bot.panel_checked_at=discord.utils.utcnow()
+        return dict(bot.panel_results)
 
 def check_guild(i):return i.guild is not None and i.guild.id==GUILD_ID and isinstance(i.user,discord.Member)
 def is_staff(i):return check_guild(i) and authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,STAFF)
@@ -1049,17 +1062,27 @@ for name,interval,enabled in (
     ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+from culture_ui import SEED_TEXT as IDEAS_SEED
+from challenge_ui import SEED_TEXT as CHALLENGE_SEED
+ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
+    {'desk':TicketPanel,'welcome':WelcomeView,'ideas':IdeasPanel,'events':EventsPanel,'challenges':ChallengePanel},
+    {'desk':desk_embed,
+     'welcome':lambda:embed('Vítej v Polygonu','Začni pravidly a průvodcem, nastav si své zájmy a najdi cestu k odborné komunitě. Použij tlačítka níže.',ACCENT,'ENTRY / WELCOME'),
+     'ideas':lambda:embed('Komunitní návrhy','Prohlédni si návrhy, hlasuj a zjisti, jak přispět ke zlepšení Polygonu.',ACCENT,'ENTRY / IDEAS'),
+     'events':lambda:embed('Kalendář akcí','Najdi bezplatné akce, registrace a události přímo na Discordu.',ACCENT,'ENTRY / EVENTS'),
+     'challenges':lambda:embed('Výzvy a studijní trasy','Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',ACCENT,'ENTRY / CHALLENGES')},
+    {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED})
 CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,
     'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
     'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
+    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,
     'flags':lambda:{
-        'Uvítání nových členů (POLYGON_WELCOME)':WELCOME,
-        'Audit členů a raid detekce (POLYGON_AUDIT_MEMBERS)':AUDIT_MEMBERS,
-        'Detekce odkazů / spamu / pozvánek (POLYGON_GUARD_LINKS)':GUARD_LINKS,
-        'Legacy Flood Guard (POLYGON_MOD_GUARD)':MOD_GUARD,
-        'Observatory sběr zdrojů (POLYGON_OBSERVATORY)':OBSERVATORY.enabled,
-        'DM upozornění akcí (POLYGON_EVENT_DM)':NOTIFICATIONS.enabled,
+        'Uvítání nových členů':WELCOME,
+        'Sledování příchodů členů':AUDIT_MEMBERS,
+        'Analýza obsahu zpráv':GUARD_LINKS,
+        'Observatory – sběr zdrojů':OBSERVATORY.enabled,
+        'Soukromá upozornění na akce':NOTIFICATIONS.enabled,
         'Externí Gateway adaptéry (vypnuto pro samostatný provoz)':any(e.url for e in GATEWAY.endpoints.values()),
     },
 },embed,respond,check_guild,sync_all_panels)

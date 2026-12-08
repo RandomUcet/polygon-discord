@@ -481,6 +481,19 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                             return 'Panely znovu ověřeny:\n'+panel_lines(res)
                         await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'health','Potvrdit obnovu panelů',do_resync),allowed_mentions=none)
                     rp.callback=rp_cb;self.add_item(rp)
+                    if deps.get('initialize_panels'):
+                        ip=discord.ui.Button(label='Inicializovat panely',style=discord.ButtonStyle.success,row=2)
+                        async def init_cb(i):
+                            if i.user.id!=self.uid:return await respond(i,'Tento panel není dostupný.')
+                            lvl=await verify_operator(i,owner_only=True)
+                            if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
+                            self.stop()
+                            e=embed('Inicializace komunitních panelů','Doplní nové ovládací zprávy a příspěvky do existujících kanálů. Původní zprávy, role a kanály nemaže.',TEAL,'CONTROL CENTRE / PANELS')
+                            async def apply(ev):
+                                res=await deps['initialize_panels'](ev.guild)
+                                return panel_lines(res)
+                            await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'health','Potvrdit inicializaci',apply),allowed_mentions=none)
+                        ip.callback=init_cb;self.add_item(ip)
                 qp=discord.ui.Button(label='Kontrola globálních práv',emoji='🛡️',style=discord.ButtonStyle.secondary,row=1)
                 async def qp_cb(i):
                     if i.user.id!=self.uid:return await respond(i,'Tento panel není dostupný.')
@@ -613,4 +626,26 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         e=embed('Control Centre | Obnova panelů','Výsledek opětovné kontroly pěti spravovaných panelů.',TEAL,'CONTROL CENTRE / PANELS')
         e.add_field(name='Výsledek',value=panel_lines(results),inline=False)
         await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+    @group.command(name='inicializovat-panely',description='Vlastník: doplnit chybějící ovládací panely do stávajících kanálů')
+    async def initialize_panels(i:discord.Interaction,potvrdit:bool=False):
+        if not check_guild(i) or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+        if not potvrdit:return await respond(i,'Vytvoří chybějící ovládání bez odstranění původních zpráv. Použij potvrdit:true.')
+        lvl=await verify_operator(i,owner_only=True)
+        if lvl!='owner':return await respond(i,'Oprávnění vlastníka nelze ověřit.')
+        if not deps.get('initialize_panels'):return await respond(i,'Inicializace není dostupná.')
+        res=await deps['initialize_panels'](i.guild)
+        await i.followup.send(embed=render_tab('health',lvl,panel_lines(res)),view=ControlView(i.user.id,'health',lvl),ephemeral=True,allowed_mentions=none)
+
+    @group.command(name='panel-pripojit',description='Vlastník: ověřit identitu panelu po přerušené inicializaci')
+    @app_commands.choices(panel=[app_commands.Choice(name=k,value=k) for k in ('desk','welcome','ideas','events','challenges')])
+    async def attach_panel(i:discord.Interaction,panel:app_commands.Choice[str],identifikator:str):
+        lvl=await verify_operator(i,owner_only=True)
+        if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
+        if not deps.get('entry_panels'):return await respond(i,'Inicializace není dostupná.')
+        try:
+            from core import snowflake
+            async with bot.lock:
+                bot.panel_results[panel.value]=await deps['entry_panels'].attach(i.guild,panel.value,snowflake(identifikator))
+        except (ValueError,discord.HTTPException,asyncio.TimeoutError) as exc:return await respond(i,'Panel nelze ověřit: '+type(exc).__name__)
+        await respond(i,'Identita panelu byla ověřena a připojena.')
     return open_centre
