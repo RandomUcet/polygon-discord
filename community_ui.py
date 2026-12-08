@@ -43,30 +43,31 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
 
     def profile(member):
         owned=current_ids(member)
-        e=embed('Můj profil','Soukromý náhled tvých dobrovolných rolí na tomto serveru. Tento přehled nevytváří další profilovou databázi. Samotné role jsou viditelné podle nastavení Discordu.',COLOR,'COMMUNITY / PROFILE')
+        lines=['Soukromý přehled tvých dobrovolných rolí na serveru. Bot nevytváří žádnou externí profilovou databázi.\n']
         count=0
         for title,keys in GROUPS.values():
             names=[label(k) for k in keys if available.get(k) in owned]
             count+=len(names)
-            e.add_field(name=title,value=' · '.join(names) or 'Zatím nevybráno',inline=False)
+            lines.append(f"**{title}**\n{' · '.join(names) or 'Zatím nevybráno'}")
         if intelligence is not None:
             try:
                 ach=intelligence.achievements(member.id)
                 earned=[r['label'] for r in ach if r['earned']]
-                e.add_field(name='Soukromé odznaky',value=(' · '.join(earned) if earned else 'Zatím bez odznaků')+f' ({len(earned)}/{len(ach)}) · přehled v `/prehledy odznaky`',inline=False)
+                lines.append(f"**Soukromé odznaky ({len(earned)}/{len(ach)})**\n{(' · '.join(earned) if earned else 'Zatím bez odznaků')} · detail v `/prehledy odznaky`")
             except Exception:pass
-        e.add_field(name='Správa profilu',value=f'{count} dobrovolných rolí. Tlačítkem níže je můžeš upravit. Organizační role a ocenění přiděluje tým.',inline=False)
+        lines.append(f"-# Aktivní dobrovolné role: {count}. Upravíš je tlačítkem Vybrat role. Organizační role přiděluje tým.")
+        e=embed('Můj profil','\n\n'.join(lines),COLOR,'COMMUNITY / PROFILE')
         return validate_embed(e)
 
     def roles_card():
-        e=embed('Přizpůsob si Polygon','Vyber oblast, potom konkrétní roli. Před změnou uvidíš její význam a samostatné potvrzení. Role nezvyšují oprávnění a nejsou podmínkou členství.',COLOR,'COMMUNITY / ROLES')
-        for title,body in [
-            ('Kdo jsem','Dobrovolné označení studia, profese nebo zájmu. Nejde o ověření identity.'),
-            ('Odborné oblasti','Najdi lidi s podobnými zájmy. Role nevyjadřují úroveň znalostí.'),
-            ('Odebíraná oznámení','Vyber si témata, o kterých chceš dostávat upozornění, až je redakce používá.'),
-            ('Bezpečnost','Bot nepřiděluje týmové, systémové, historické ani interní přístupové role.'),
-        ]:e.add_field(name=title,value=body,inline=False)
-        return validate_embed(e)
+        copy=(
+            'Vyber oblast a potom konkrétní roli. Před každou změnou uvidíš její dopad a potvrzení.\n\n'
+            '**Kdo jsem**\nDobrovolné označení studia, profese nebo zaměření (nejde o ověření identity).\n\n'
+            '**Odborné oblasti**\nTémata, podle kterých dostaneš i přesnější doporučení v Polygon Learning.\n\n'
+            '**Odebíraná oznámení**\nOkruhy, ze kterých chceš dostávat redakční upozornění.\n\n'
+            '-# Role nezvyšují oprávnění a nejsou podmínkou členství. Týmové ani interní role bot nepřiděluje.'
+        )
+        return validate_embed(embed('Přizpůsob si Polygon',copy,COLOR,'COMMUNITY / ROLES'))
     async def open_roles(i):
         if not eligible(i):return await respond(i,'Výběr rolí je dostupný členům po potvrzení pravidel, mimo režim omezení.')
         if not available:return await respond(i,'Výběr rolí zatím není nakonfigurovaný. Použij Kanály a role nebo kontaktuj správce.')

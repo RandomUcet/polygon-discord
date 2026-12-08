@@ -20,17 +20,22 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def safe(s,n=2000):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:n]
     def card(r,uid):
-        e=embed(f"#{r['id']} · "+safe(r['title'],200),safe(r['body']),0xE15C19,'COMMUNITY / EVENTS')
-        e.add_field(name='Typ',value=TYPES[r['kind']])
-        e.add_field(name='Stav',value=('Registrace uzavřena · akce probíhá / skončila' if r['status']=='open' and r['starts']<=time.time() else STATES[r['status']]))
-        e.add_field(name='Termín',value=f"<t:{r['starts']}:F> – <t:{r['ends']}:F>",inline=False)
-        e.add_field(name='Místo / forma',value=safe(r['place'],300),inline=False)
+        status_txt='Registrace uzavřena · probíhá / skončila' if r['status']=='open' and r['starts']<=time.time() else STATES[r['status']]
         c=store.counts(r['id'])
-        e.add_field(name='Kapacita',value=f"{c['confirmed']}/{r['capacity']} · čeká {c['waiting']}")
-        e.add_field(name='Cena',value='Zdarma')
         own=store.registration(r['id'],uid)
-        e.add_field(name='Tvoje registrace',value=('Akce byla zrušena; registrace již neplatí' if r['status']=='cancelled' else {'confirmed':'Rezervované místo','waiting':'Čekací listina',None:'Nepřihlášen/a'}[own]),inline=False)
-        if r['note']:e.add_field(name='Informace pořadatele',value=safe(r['note'],1000),inline=False)
+        reg_txt='Akce byla zrušena; registrace neplatí' if r['status']=='cancelled' else {'confirmed':'Rezervované místo','waiting':'Čekací listina',None:'Nepřihlášen/a'}[own]
+        parts=[
+            f"-# {TYPES[r['kind']]} · {status_txt} · Zdarma",
+            safe(r['body']),
+            (
+                f"**Termín:** <t:{r['starts']}:F> – <t:{r['ends']}:F>\n"
+                f"**Místo / forma:** {safe(r['place'],300)}\n"
+                f"**Kapacita:** {c['confirmed']}/{r['capacity']} (čeká {c['waiting']}) · **Tvoje registrace:** {reg_txt}"
+            ),
+        ]
+        if r['note']:parts.append(f"**Informace pořadatele:** {safe(r['note'],1000)}")
+        e=embed(f"#{r['id']} · "+safe(r['title'],200),'\n\n'.join(parts),0xE15C19,'COMMUNITY / EVENTS')
+        e.set_author(name='POLYGON  /  Events')
         return e
     class RSVP(discord.ui.View):
         def __init__(self,uid,eid):

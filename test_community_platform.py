@@ -15,8 +15,13 @@ from knowledge_catalog import install as install_knowledge,ARTICLES as KNOWLEDGE
 from opportunities import Opportunities
 from opportunities_catalog import install as install_opportunities,ITEMS as OPP_ITEMS
 from observatory import Observatory,SOURCES,parse_feed_rich
-from design import SIGNAL_ORANGE,DARK_ORANGE,GRAPHITE,SLATE,PALETTE,brand_attachment,card
+from design import (
+    SIGNAL_ORANGE,DARK_ORANGE,GRAPHITE,SLATE,PALETTE,
+    SERVICE_ICONS,BANNERS,BRAND_DIR,brand_attachment,service_icon_bytes,card,
+)
 from brand_migration import preview as brand_preview,apply as brand_apply,rollback as brand_rollback
+from entry_panels import EntryPanels
+from publication_hooks import PublicationHooks,IDENTITIES
 
 BOT_ID=100000000000000001
 OWNER_ID=100000000000000002
@@ -43,6 +48,17 @@ class CommunityPlatformTests(unittest.TestCase):
         f,url=brand_attachment('symbol')
         self.assertIsNotNone(f);self.assertEqual(url,'attachment://CYLAB_symbol-Y_barevne.png')
         f.close()
+        for key in ('safety','desk','directorate','learning','observatory','security','labaccess','journal','events','opportunities'):
+            raw=service_icon_bytes(key)
+            self.assertTrue(raw.startswith(b'\x89PNG'),f'Invalid PNG for service {key}')
+        for key in BANNERS:
+            bf,burl=brand_attachment('banner:'+key)
+            self.assertIsNotNone(bf,f'Missing banner {key}')
+            self.assertEqual(burl,f'attachment://banner_{key}.png')
+            bf.close()
+        sf,surl=brand_attachment('separator')
+        self.assertIsNotNone(sf);self.assertEqual(surl,'attachment://polygon_separator.png')
+        sf.close()
         c=card('Test','Popis',tone='accent',fields=[('Položka','Hodnota',True)],next_step='**/uceni katalog**')
         self.assertEqual(c.color.value,SIGNAL_ORANGE)
 
@@ -130,5 +146,96 @@ class BrandMigrationTests(unittest.IsolatedAsyncioTestCase):
             rb=await brand_rollback(g,bkp)
             self.assertEqual(rb['restored_roles'],1)
             self.assertEqual(role.color.value,0xE6C57C)
+
+
+class VisualAndComponentsV2Tests(unittest.IsolatedAsyncioTestCase):
+    async def test_learning_and_observatory_components_v2_serialization(self):
+        from discord import app_commands
+        from learning_ui import register as register_learning
+        from observatory_ui import ObservatoryService
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            ch=Challenges(root/'ch.sqlite3')
+            lr=Learning(ch);install_learning(lr,BOT_ID,OWNER_ID)
+            ed=Editorial(root/'ed.sqlite3');obs=Observatory(ed)
+            rdf=b'''<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"><item><title>DSA-6001-1 openssl security update</title><link>https://www.debian.org/security/2027/dsa-6001</link><dc:date>2027-01-15T10:00:00Z</dc:date><description>Critical fix in OpenSSL.</description></item></rdf:RDF>'''
+            from observatory import parse_date
+            t=parse_date('2027-01-15T12:00:00+00:00')
+            obs.ingest('debian_dsa',parse_feed_rich('debian_dsa',rdf,now=t),now=t)
+            client=discord.Client(intents=discord.Intents.none())
+            client.tree=app_commands.CommandTree(client)
+            g_obj=discord.Object(id=123)
+            async def respond(i,t):await i.response.send_message(t,ephemeral=True)
+            lui=register_learning(client,g_obj,{'Networking':50},{},lr,lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:True)
+            user=SimpleNamespace(id=MEMBER_ID,bot=False,pending=False,roles=[SimpleNamespace(id=50)])
+            i=SimpleNamespace(guild=SimpleNamespace(id=123),user=user,response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),is_done=lambda:False),followup=SimpleNamespace(send=AsyncMock()))
+            await lui['open'](i)
+            view=i.response.send_message.call_args.kwargs['view']
+            self.assertNotIn('embed',i.response.send_message.call_args.kwargs)
+            self.assertTrue(view.has_components_v2())
+            self.assertLessEqual(view.total_children_count,40)
+            self.assertTrue(view.to_components())
+            # Also test roadmap V2 layout
+            rm_view=lui['roadmap'](MEMBER_ID,'cyber')
+            self.assertTrue(rm_view.has_components_v2())
+            self.assertLessEqual(rm_view.total_children_count,40)
+            self.assertTrue(rm_view.to_components())
+            # Also test Observatory Security Radar V2 reader
+            osvc=ObservatoryService(client,g_obj,obs,lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:True,AsyncMock(return_value=None),True)
+            osvc.register()
+            j=SimpleNamespace(guild=SimpleNamespace(id=123),user=user,response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),is_done=lambda:False),followup=SimpleNamespace(send=AsyncMock()))
+            await osvc.open_reader(j,'security')
+            rview=j.response.send_message.call_args.kwargs['view']
+            self.assertNotIn('embed',j.response.send_message.call_args.kwargs)
+            self.assertTrue(rview.has_components_v2())
+            self.assertLessEqual(rview.total_children_count,40)
+            self.assertTrue(rview.to_components())
+            await client.close();ch.db.close();ed.db.close()
+
+    async def test_entry_panel_banner_legacy_upgrade_and_custom_preservation(self):
+        from unittest.mock import MagicMock
+        from design import footer
+        class SimpleView(discord.ui.View):
+            def __init__(self):super().__init__(timeout=None)
+            @discord.ui.button(label='Akce',custom_id='polygon:test:v1')
+            async def act(self,i,b):pass
+        old_emb=discord.Embed(title='Starý',description='Původní',color=SIGNAL_ORANGE).set_footer(text=footer('ENTRY / WELCOME'))
+        new_emb=discord.Embed(title='Nový',description='Upravený',color=SIGNAL_ORANGE).set_footer(text=footer('ENTRY / WELCOME'))
+        sym_path=BRAND_DIR/'CYLAB_symbol-Y_barevne.png'
+        sym_bytes=sym_path.read_bytes()
+        att=SimpleNamespace(filename='CYLAB_symbol-Y_barevne.png',url='https://cdn.discordapp.com/att/sym.png',size=len(sym_bytes),read=AsyncMock(return_value=sym_bytes))
+        live_emb=old_emb.copy().set_thumbnail(url=att.url)
+        msg=SimpleNamespace(author=SimpleNamespace(id=BOT_ID),webhook_id=None,content='',embeds=[live_emb],attachments=[att],
+            components=[SimpleNamespace(children=[SimpleNamespace(custom_id='polygon:test:v1')])],edit=AsyncMock())
+        ch=MagicMock(spec=discord.TextChannel);ch.id=200;ch.guild=SimpleNamespace(id=123);ch.fetch_message=AsyncMock(return_value=msg)
+        g=SimpleNamespace(id=123,get_channel=lambda cid:ch if cid==200 else None)
+        state=SimpleNamespace(get=lambda k:300 if k=='entry_welcome' else None,put=lambda k,v:None)
+        ep=EntryPanels(SimpleNamespace(user=SimpleNamespace(id=BOT_ID)),state,{'welcome':200},{'welcome':SimpleView},{'welcome':lambda:new_emb},{},brands={'welcome':'banner:welcome'},legacy_embeds=lambda k:[old_emb])
+        res=await ep.refresh_known_legacy(g,'welcome')
+        self.assertEqual(res,'updated')
+        kw=msg.edit.call_args.kwargs
+        self.assertEqual(kw['embed'].image.url,'attachment://banner_welcome.png')
+        self.assertEqual(len(kw['attachments']),1)
+        kw['attachments'][0].close()
+        # Custom user attachment must be preserved without edit
+        custom_att=SimpleNamespace(filename='custom.png',url='https://cdn.discordapp.com/att/c.png',size=10,read=AsyncMock(return_value=b'0123456789'))
+        msg.attachments=[custom_att];msg.edit.reset_mock()
+        self.assertEqual(await ep.refresh_known_legacy(g,'welcome'),'custom-components-preserved')
+        msg.edit.assert_not_awaited()
+
+    async def test_publication_hooks_use_service_icon_avatar(self):
+        from unittest.mock import MagicMock
+        saved={}
+        state=SimpleNamespace(guild=123,get=lambda k:saved.get(k),put=lambda k,v:saved.__setitem__(k,v))
+        created_hook=SimpleNamespace(id=777,type=discord.WebhookType.incoming,guild_id=123,channel_id=200,user=SimpleNamespace(id=BOT_ID),token='tok',name=IDENTITIES['security'],edit=AsyncMock())
+        ch=MagicMock(spec=discord.TextChannel);ch.id=200;ch.guild=SimpleNamespace(id=123)
+        ch.webhooks=AsyncMock(side_effect=[[],[created_hook],[created_hook]])
+        ch.create_webhook=AsyncMock(return_value=created_hook)
+        g=SimpleNamespace(id=123,get_channel=lambda cid:ch if cid==200 else None)
+        hooks=PublicationHooks(SimpleNamespace(user=SimpleNamespace(id=BOT_ID)),state,{'security':200})
+        self.assertEqual(await hooks.provision(g,'security'),'Vytvořeno a ověřeno')
+        self.assertEqual(ch.create_webhook.call_args.kwargs['avatar'],service_icon_bytes('security'))
+        self.assertEqual(await hooks.refresh_avatar(g,'security'),'Ikona aktualizována')
+        self.assertEqual(created_hook.edit.call_args.kwargs['avatar'],service_icon_bytes('security'))
 
 if __name__=='__main__':unittest.main()

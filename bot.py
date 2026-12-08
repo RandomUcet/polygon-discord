@@ -398,51 +398,57 @@ def legacy_desk_embed():
 
 def desk_embed():
     copy=(
-        'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu pod zprávou.\n\n'
+        'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu v nabídce pod zprávou.\n\n'
         '**Pomoc a dotazy**\n'
-        'Role, přístup do kanálů, orientace na serveru.\n\n'
+        'Role, přístup do kanálů a orientace na serveru.\n\n'
         '**Bezpečnost a moderace**\n'
         'Obtěžování, podvod, porušení pravidel nebo citlivé hlášení.\n\n'
         '**Spolupráce**\n'
         'Školy, přednášející, společné projekty a workshopy.\n\n'
         '**Laboratoř a přístup**\n'
         'Žádost o izolované prostředí nebo pomoc s laboratorním přístupem.\n\n'
-        '━━━━━━━━━━━━━━━━━━━━\n'
-        '*Po odeslání formuláře vznikne soukromý kanál. Uvidíš jej ty, pověření moderátoři, bot a správci; odborný tým pouze po tvém souhlasu. Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.*\n\n'
-        f'Běžné technické otázky: <#{CHANNELS["help"]}>.'
+        f'Běžné technické otázky patří do <#{CHANNELS["help"]}>.\n\n'
+        '-# Po odeslání formuláře vznikne soukromý kanál (vidí jej žadatel, moderátoři, bot a správci; odborný tým pouze po tvém souhlasu). Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.'
     )
-    return validate_embed(embed('Community Desk | Jak ti můžeme pomoci?',copy,ACCENT,'COMMUNITY SERVICES / 01'))
+    e=embed('Community Desk | Jak ti můžeme pomoci?',copy,ACCENT,'COMMUNITY SERVICES / 01')
+    e.set_author(name='POLYGON  /  Community Desk')
+    return validate_embed(e)
 
 def welcome_embed(member):
     name=discord.utils.escape_markdown(member.display_name)
     copy=(
-        f'Ahoj, **{name}**! Polygon je otevřená technologická komunita pro Česko a Slovensko.\n\n'
-        f'`01`　Přečti si <#{CHANNELS["rules"]}> a projdi <#{CHANNELS["directory"]}>.\n\n'
-        '`02`　Vyber si zájmy v nabídce Kanály a role nebo přes /role.\n\n'
-        f'`03`　Začni v <#{CHANNELS["general"]}> nebo se zeptej v <#{CHANNELS["help"]}>. Výzvy najdeš v rozcestníku.\n\n'
-        '*Představení je dobrovolné. Nemusíš být expert ani sdílet osobní údaje.*'
+        f'Vítej, **{name}**. Polygon spojuje lidi kolem technologií, bezpečnosti a bezplatného vzdělávání.\n\n'
+        f'`01`　Projdi si <#{CHANNELS["rules"]}> a <#{CHANNELS["directory"]}>.\n'
+        '`02`　Nastav si oblasti zájmu přes tlačítko **Vybrat role** nebo `/role`.\n'
+        f'`03`　Začni diskusí v <#{CHANNELS["general"]}>, dotazem v <#{CHANNELS["help"]}> nebo kurzy v **Otevřít Polygon**.\n\n'
+        '-# Představení je dobrovolné. Nemusíš být expert ani sdílet osobní údaje.'
     )
     return validate_embed(embed('Vítej v Polygonu',copy,ACCENT,'WELCOME / COMMUNITY'))
 
 def case_embed(cid,kind):
     service=SERVICES[kind];case=CASES.get(cid)
-    e=embed(f'{service.emoji}  {service.title}',service.next_step,service.color,f'CASE / {cid}')
     meta=CASES.meta(cid);phase=CASES.phase(cid)
-    e.add_field(name='Stav',value=STATUS[case['status']] if phase=='open' else PHASES[phase],inline=True)
-    e.add_field(name='Priorita',value=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal'],inline=True)
-    e.add_field(name='Oblast',value=ROUTING[kind],inline=True)
     try:routed=CASES.route(cid,kind,ROLES,allow_pending=True)
     except ValueError:routed=set()
     team_label=(', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')) if routed else 'Moderace'
-    e.add_field(name='Pověřený tým',value=team_label,inline=True)
-    e.add_field(name='Řešitel',value=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato',inline=True)
-    e.add_field(name='Jak pokračovat',value='Doplň relevantní informace v této místnosti. Řešitel může měnit prioritu nebo předat případ. Pro historii, uzavření, znovuotevření a hodnocení použij /desk. Souhlas s odborným týmem můžeš odvolat přes /desk odvolat-souhlas.',inline=False)
-    e.add_field(name='Soukromí',value='Neuváděj přístupové údaje. Místnost vidí žadatel, moderátoři, bot a správci s Administrator. Pokud žadatel souhlasil, také pověřený odborný tým. Uzavření zachová kanál pouze pro čtení. Bot neuchovává vlastní přepis.',inline=False)
-    return e
+    state_label=STATUS[case['status']] if phase=='open' else PHASES[phase]
+    prio_label=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal']
+    owner_label=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato'
+    body=(
+        f'{service.next_step}\n\n'
+        f'**Stav:** {state_label} · **Priorita:** {prio_label}\n'
+        f'**Oblast:** {ROUTING[kind]} · **Tým:** {team_label}\n'
+        f'**Řešitel:** {owner_label}\n\n'
+        'Doplň podklady přímo sem. Historii, uzavření, znovuotevření i hodnocení najdeš pod `/desk`; souhlas s odborným týmem lze odvolat přes `/desk odvolat-souhlas`.\n\n'
+        '-# Neuváděj hesla ani tokeny. Místnost vidí žadatel, moderátoři, bot a správci (a odborný tým jen se souhlasem). Uzavřený kanál zůstává pro čtení; bot nevytváří přepis.'
+    )
+    e=embed(f'Případ #{cid} · {service.title}',body,service.color,f'CASE / {cid}')
+    e.set_author(name='POLYGON  /  Community Desk')
+    return validate_embed(e)
 
 def intake_embed(subject,details):
-    e=embed('Podklady k žádosti',discord.utils.escape_markdown(details),0x6B6B66,'CASE / INTAKE')
-    e.add_field(name='Předmět',value=discord.utils.escape_markdown(subject),inline=False);return e
+    body=f'**{discord.utils.escape_markdown(subject)}**\n\n{discord.utils.escape_markdown(details)}'
+    return validate_embed(embed('Podklady k žádosti',body,0x6B6B66,'CASE / INTAKE'))
 
 async def begin_ticket(i,kind):
     if not check_guild(i) or not bot.installed or kind not in SERVICES:return await respond(i,'Služba není dostupná.')
@@ -1157,22 +1163,21 @@ from culture_ui import SEED_TEXT as IDEAS_SEED
 from challenge_ui import SEED_TEXT as CHALLENGE_SEED
 KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity Polygon. Použij tlačítka níže.'
 def rules_embed():
-    # Editorial composition: one reading column, stable numbering and meaningful emphasis.
+    # Editorial composition: single reading column, stable numbering, no decorative dividers.
     copy=(
-        '*Pro všechny členy serveru, včetně členů týmu.*\n\n'
-        '`01`　**Respektuj ostatní.** Nesouhlas je v pořádku, obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
-        '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního sexuálního obsahu.\n\n'
-        '`03`　**Chraň soukromí.** Bez oprávnění nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace.\n\n'
-        '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří pouze do vlastních nebo výslovně povolených izolovaných prostředí, v dohodnutém rozsahu.\n\n'
-        '`05`　**Pracuj se zdroji.** Respektuj licence a odlišuj ověřené informace od domněnek.\n\n'
-        '`06`　**Nezneužívej jméno Polygonu.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
-        '`07`　Dodržuj **platné právní předpisy** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
-        '`08`　**Citlivá hlášení řeš neveřejně.** K oznámení problému slouží Community Desk, nikoliv veřejný spor v chatu.\n\n'
-        '`09`　Moderátorská opatření musí být **přiměřená okolnostem**. Rozhodnutí lze nechat přezkoumat.\n\n'
-        '━━━━━━━━━━━━━━━━━━━━\n'
-        '*Při porušení pravidel se postupuje podle závažnosti případu; nikoli podle pevného počtu prohřešků.*'
+        '-# Platí pro všechny členy serveru bez výjimky, včetně členů týmu.\n\n'
+        '`01`　**Respektuj ostatní.** Věcný nesouhlas je v pořádku; obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
+        '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního obsahu.\n\n'
+        '`03`　**Chraň soukromí.** Bez svolení nesdílej osobní údaje, soukromé konverzace, přístupy ani neveřejné materiály.\n\n'
+        '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří výhradně do vlastních nebo písemně povolených izolovaných prostředí.\n\n'
+        '`05`　**Pracuj poctivě se zdroji.** Respektuj licence a jasně odlišuj ověřená fakta od vlastních domněnek.\n\n'
+        '`06`　**Nezneužívej jméno Polygonu.** Základní komunitní vzdělávání je zdarma; nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+        '`07`　Dodržuj **platné právo** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
+        '`08`　**Citlivé věci řeš neveřejně.** Hlášení patří do soukromého ticketu přes Community Desk, ne do veřejného sporu.\n\n'
+        '`09`　**Přiměřená moderace a přezkum.** Každé opatření odpovídá okolnostem případu a lze proti němu podat odvolání.\n\n'
+        '-# Postupuje se podle závažnosti konkrétního případu, nikoli mechanicky podle počtu prohřešků.'
     )
-    e=embed('Pravidla serveru',copy,ACCENT,'ENTRY / RULES')
+    e=embed('Pravidla komunity',copy,0xAB400D,'ENTRY / RULES')
     e.set_author(name='POLYGON  /  Community Safety')
     return validate_embed(e)
 
@@ -1200,10 +1205,104 @@ async def publish_rules(g):
         return status
 
 def public_entry(key):
-    # Each public message is editorial copy with actual destinations, not
-    # a uniform collection of dashboard fields.
+    # Each public message is individually composed for its channel purpose.
     link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
     entries={
+        'welcome':('Vítej v Polygonu',
+            'Česko-slovenská technologická komunita, bezplatné vzdělávání a otevřená laboratoř.\n\n'
+            f'`01`　Projdi si {link("rules")} — stručná pravidla a právo na odvolání.\n'
+            '`02`　Nastav si zájmy a oznámení tlačítkem **Vybrat role**.\n'
+            f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
+            '-# Nemusíš být expert. Základní komunitní vzdělávání je zdarma.',ACCENT),
+        'directory':('Rozcestník Polygonu',
+            f'### Vzdělávání a praxe\n{link("archive")} · {link("challenges")}\nOvěřené bezplatné kurzy, studijní cesty, praktický trénink a výzvy se zpětnou vazbou.\n\n'
+            f'### Aktuality a bezpečnost\n{link("brief")} · {link("security")} · {link("news")}\nTechnologický výběr a ověřená bezpečnostní upozornění ze Security Radaru.\n\n'
+            f'### Laboratoř a projekty\n{link("projects")} · {link("labaccess")} · {link("show")}\nSdílený vývoj, ukázky projektů a žádosti o izolované prostředí Open Lab.\n\n'
+            f'### Akce, příležitosti a podpora\n{link("events")} · {link("opportunities")} · {link("help")} · <#{STATE.get("panel")}>',ACCENT),
+        'ideas':('Komunitní návrhy',
+            'Máš konkrétní nápad, jak Polygon zlepšit? Popiš problém, koho se týká a navrhované řešení.\n\n'
+            'Než přidáš nový návrh, projdi si stávající — můžeš je podpořit hlasem nebo doplnit.\n\n'
+            '-# Bezpečnostní a citlivá hlášení patří do soukromého ticketu v Community Desk.',0x313131),
+        'events':('Kalendář akcí',
+            'Bezplatné workshopy, přednášky a komunitní setkání. V přehledu níže najdeš program, kapacitu a soukromou registraci.\n\n'
+            '-# Chceš uspořádat workshop nebo přednášku? Ozvi se přes Community Desk → Spolupráce.',ACCENT),
+        'challenges':('Výzvy a praktický trénink',
+            'Vyber si studijní trasu, procvič klíčové dovednosti s okamžitou kontrolou a odevzdej vlastní řešení ke zpětné vazbě vzdělávacího týmu.\n\n'
+            '-# Testuj pouze vlastní nebo výslovně povolené izolované cíle. Řešení se odevzdávají neveřejně.',ACCENT),
+        'knowledge':('Znalostní báze',
+            'Praktické české průvodce k Linuxu, sítím, bezpečnosti, Gitu a kariéře v IT, doplněné o ověřené studijní materiály.\n\n'
+            '-# Kurzy a certifikační cesty otevřeš přímo tlačítkem Kurzy a studijní cesty.',0x313131),
+        'opportunities':('Příležitosti',
+            'Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy pro Česko, Slovensko a Evropu.\n\n'
+            '-# Registrace a podmínky se vždy řídí původním pořadatelem. Podezřelou nabídku můžeš v detailu nahlásit.',ACCENT),
+        'labaccess':('Open Lab · CYLAB & Polygon',
+            'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
+            'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
+            '-# Samotná žádost ani účast v Discord výzvách neuděluje přístup do CYLAB. Neposílej přihlašovací údaje.',ACCENT),
+    }
+    title,body,color=entries[key]
+    return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
+
+class DirectoryPanel(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        actions=(
+            ('Kurzy a certifikace','learning',lambda i:LEARNING_UI['open'](i)),
+            ('Výzvy a trénink','training',lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i)),
+            ('Příležitosti','opportunities',lambda i:OPEN_OPPORTUNITIES(i,'public',1)),
+            ('Security Radar','radar',lambda i:OBSERVATORY.open_reader(i,'security')),
+            ('Můj Polygon','navigator',lambda i:NAVIGATOR(i)),
+        )
+        for label,key,fn in actions:
+            btn=discord.ui.Button(label=label,style=discord.ButtonStyle.primary if key in ('learning','training') else discord.ButtonStyle.secondary,custom_id='polygon:directory:'+key+':v1')
+            async def clicked(i,action=fn):
+                if not check_guild(i) or i.user.bot or i.user.pending or i.user.is_timed_out() or i.channel_id!=CHANNELS.get('directory') or not i.message or i.message.id!=STATE.get('entry_directory') or i.message.author.id!=bot.user.id:
+                    return await respond(i,'Rozcestník není dostupný.')
+                await action(i)
+            btn.callback=clicked
+            self.add_item(btn)
+
+def old_entry_embeds(key):
+    # Exact shipped copy across releases (including pre-brand palette & 764139a) for safe in-place refresh.
+    link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    if key=='desk':
+        original=legacy_desk_embed()
+        old=original.copy();old.color=discord.Color(0xE6C57C)
+        v2_copy=(
+            'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu pod zprávou.\n\n'
+            '**Pomoc a dotazy**\n'
+            'Role, přístup do kanálů, orientace na serveru.\n\n'
+            '**Bezpečnost a moderace**\n'
+            'Obtěžování, podvod, porušení pravidel nebo citlivé hlášení.\n\n'
+            '**Spolupráce**\n'
+            'Školy, přednášející, společné projekty a workshopy.\n\n'
+            '**Laboratoř a přístup**\n'
+            'Žádost o izolované prostředí nebo pomoc s laboratorním přístupem.\n\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            '*Po odeslání formuláře vznikne soukromý kanál. Uvidíš jej ty, pověření moderátoři, bot a správci; odborný tým pouze po tvém souhlasu. Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.*\n\n'
+            f'Běžné technické otázky: <#{CHANNELS["help"]}>.'
+        )
+        v2=embed('Community Desk | Jak ti můžeme pomoci?',v2_copy,ACCENT,'COMMUNITY SERVICES / 01')
+        return [original,old,v2]
+    if key=='rules':
+        prev_rules=(
+            '*Pro všechny členy serveru, včetně členů týmu.*\n\n'
+            '`01`　**Respektuj ostatní.** Nesouhlas je v pořádku, obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
+            '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního sexuálního obsahu.\n\n'
+            '`03`　**Chraň soukromí.** Bez oprávnění nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace.\n\n'
+            '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří pouze do vlastních nebo výslovně povolených izolovaných prostředí, v dohodnutém rozsahu.\n\n'
+            '`05`　**Pracuj se zdroji.** Respektuj licence a odlišuj ověřené informace od domněnek.\n\n'
+            '`06`　**Nezneužívej jméno Polygonu.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+            '`07`　Dodržuj **platné právní předpisy** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
+            '`08`　**Citlivá hlášení řeš neveřejně.** K oznámení problému slouží Community Desk, nikoliv veřejný spor v chatu.\n\n'
+            '`09`　Moderátorská opatření musí být **přiměřená okolnostem**. Rozhodnutí lze nechat přezkoumat.\n\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            '*Při porušení pravidel se postupuje podle závažnosti případu; nikoli podle pevného počtu prohřešků.*'
+        )
+        re_old=embed('Pravidla serveru',prev_rules,ACCENT,'ENTRY / RULES')
+        re_old.set_author(name='POLYGON  /  Community Safety')
+        return [re_old]
+    v2_entries={
         'welcome':('Vítej v Polygonu',
             'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
             f'`01`　Přečti si {link("rules")}.\n\n'
@@ -1237,34 +1336,6 @@ def public_entry(key):
             'V žádosti popiš účel, požadované zdroje a předpokládanou dobu využití. Tým posoudí kapacitu a bezpečnost.\n\n'
             '*Žádost sama o sobě neuděluje přístup. Neposílej přihlašovací údaje.*',ACCENT),
     }
-    title,body,color=entries[key]
-    return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
-
-class DirectoryPanel(discord.ui.View):
-    def __init__(self):
-        super().__init__(timeout=None)
-        actions=(
-            ('Kurzy a certifikace','learning',lambda i:LEARNING_UI['open'](i)),
-            ('Výzvy a trénink','training',lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i)),
-            ('Příležitosti','opportunities',lambda i:OPEN_OPPORTUNITIES(i,'public',1)),
-            ('Security Radar','radar',lambda i:OBSERVATORY.open_reader(i,'security')),
-            ('Můj Polygon','navigator',lambda i:NAVIGATOR(i)),
-        )
-        for label,key,fn in actions:
-            btn=discord.ui.Button(label=label,style=discord.ButtonStyle.primary if key in ('learning','training') else discord.ButtonStyle.secondary,custom_id='polygon:directory:'+key+':v1')
-            async def clicked(i,action=fn):
-                if not check_guild(i) or i.user.bot or i.user.pending or i.user.is_timed_out() or i.channel_id!=CHANNELS.get('directory') or not i.message or i.message.id!=STATE.get('entry_directory') or i.message.author.id!=bot.user.id:
-                    return await respond(i,'Rozcestník není dostupný.')
-                await action(i)
-            btn.callback=clicked
-            self.add_item(btn)
-
-def old_entry_embeds(key):
-    # Exact shipped copy, including pre-brand palette, for safe in-place refresh.
-    if key=='desk':
-        original=legacy_desk_embed()
-        old=original.copy();old.color=discord.Color(0xE6C57C)
-        return [original,old]
     previous={
         'welcome':('Vítej v Polygonu','Otevřená česko-slovenská technologická komunita, bezplatné vzdělávání, výzvy a otevřená laboratoř. Vyber si další krok níže.',ACCENT),
         'ideas':('Komunitní návrhy','Prohlédni si návrhy, hlasuj a navrhni zlepšení Polygonu.',0x313131),
@@ -1280,10 +1351,14 @@ def old_entry_embeds(key):
         'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
         'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
     }
-    if key not in previous:return []
-    title,body,color=previous[key];section='ENTRY / '+key.upper()
-    result=[embed(title,body,color,section)]
-    if key in old:result.append(embed(title,old[key],0xE6C57C,section))
+    section='ENTRY / '+key.upper()
+    result=[]
+    if key in v2_entries:
+        t,b,c=v2_entries[key];result.append(embed(t,b,c,section))
+    if key in previous:
+        title,body,color=previous[key]
+        result.append(embed(title,body,color,section))
+        if key in old:result.append(embed(title,old[key],0xE6C57C,section))
     return result
 
 ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
@@ -1292,7 +1367,7 @@ ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
     {'desk':desk_embed,'rules':rules_embed,**{k:(lambda key=k:public_entry(key)) for k in ('welcome','ideas','events','challenges','knowledge','opportunities','labaccess','directory')}},
     {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED,'knowledge':KNOWLEDGE_SEED,
      'opportunities':'Přehled ověřených příležitostí Polygonu.'},
-    brands={'welcome':'symbol','labaccess':'symbol','challenges':'symbol','rules':'symbol','directory':'symbol'},
+    brands={k:'banner:'+k for k in ('welcome','rules','directory','ideas','events','challenges','knowledge','opportunities','labaccess')},
     legacy_embeds=old_entry_embeds)
 CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,

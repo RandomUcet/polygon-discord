@@ -756,7 +756,10 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                             rows=[]
                             for key,name in IDENTITIES.items():
                                 if await verify_operator(ev,owner_only=True)!='owner':break
-                                try:res=await p.provision(ev.guild,key)
+                                try:
+                                    res=await p.provision(ev.guild,key)
+                                    if res=='Ověřeno':
+                                        res=await p.refresh_avatar(ev.guild,key)
                                 except (ValueError,discord.HTTPException,asyncio.TimeoutError,OSError) as exc:res='Neověřeno ('+type(exc).__name__+')'
                                 rows.append(name+' — '+res)
                             return '\n'.join(rows)

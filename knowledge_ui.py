@@ -3,7 +3,7 @@ import asyncio,re
 import discord
 from discord import app_commands
 from knowledge import TOPICS, LANGUAGES, KINDS, STATES,public_link
-from design import TEAL,validate_embed
+from design import TEAL,GRAPHITE,validate_embed,v2_container,v2_text,v2_sep
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=app_commands.Group(name='znalosti',description='Otevřený český a slovenský katalog znalostí')
@@ -36,14 +36,17 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def safe(text,limit):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(text,ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
     def resource(r,private=False):
-        e=embed('Znalosti / '+safe(r['title'],200),safe(r['summary'],1400),0x313131,'KNOWLEDGE')
-        e.add_field(name='Oblast a jazyk',value=TOPICS[r['topic']]+' · '+LANGUAGES[r['language']])
-        e.add_field(name='Typ',value=KINDS[r['kind']])
-        e.add_field(name='Autorství',value=safe(r['attribution'],160) or 'Bez veřejného uvedení přezdívky',inline=False)
-        e.add_field(name='Práva a licence',value=safe(r['rights'],200),inline=False)
-        e.add_field(name='Otevřít materiál',value=r['url'],inline=False)
-        e.add_field(name='Katalog',value=f"#{r['id']} · revize {r['revision']} · "+STATES[r['status']],inline=False)
-        if r['status']=='published':e.add_field(name='Kontrola práv',value='Recenzent potvrdil kontrolu licence; nejde o právní ověření.' if r['rights_reviewed'] else 'Starší záznam bez samostatného potvrzení kontroly práv.',inline=False)
+        meta=(
+            f"-# {TOPICS[r['topic']]} · {LANGUAGES[r['language']]} · {KINDS[r['kind']]} · #{r['id']} (rev. {r['revision']}, {STATES[r['status']]})\n\n"
+            f"{safe(r['summary'],1400)}\n\n"
+            f"**Autorství:** {safe(r['attribution'],160) or 'Bez veřejného uvedení přezdívky'}\n"
+            f"**Licence:** {safe(r['rights'],200)}\n"
+            f"**Zdroj:** {r['url']}"
+        )
+        if r['status']=='published':
+            meta+='\n\n-# '+('Recenzent potvrdil kontrolu licence; nejde o právní ověření.' if r['rights_reviewed'] else 'Starší záznam bez samostatného potvrzení kontroly práv.')
+        e=embed(safe(r['title'],200),meta,0x313131,'KNOWLEDGE')
+        e.set_author(name='POLYGON  /  Znalostní báze')
         if private and r['note']:e.add_field(name='Poznámka k posouzení',value=safe(r['note'],1000),inline=False)
         return e
     class Intake(discord.ui.Modal,title='Přidat materiál do katalogu'):
@@ -110,26 +113,35 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         v=discord.ui.View(timeout=300)
         uid=j.user.id;own=r['author']==str(uid)
         if r.get('body'):
-            pages=article_pages(r['body'])
+            pages=article_pages(r['body'],chunk=2200)
             read_b=discord.ui.Button(label='Číst celý článek',style=discord.ButtonStyle.primary)
-            async def show_page(ev,idx=0):
-                if ev.user.id!=uid or not can_read(ev):return await respond(ev,'Článek není dostupný.')
-                re_e=embed(safe(r['title'],200),pages[idx],0x313131,f'KNOWLEDGE · {idx+1}/{len(pages)}')
-                re_e.add_field(name='Reference',value=r['url'],inline=False)
-                rv=discord.ui.View(timeout=300)
+            def reader_layout(idx):
+                rv=discord.ui.LayoutView(timeout=300)
+                btns=[]
                 if idx>0:
                     pb=discord.ui.Button(label='Předchozí část',style=discord.ButtonStyle.secondary)
-                    pb.callback=lambda k:show_page(k,idx-1);rv.add_item(pb)
+                    pb.callback=lambda k:show_page(k,idx-1,True);btns.append(pb)
                 if idx+1<len(pages):
                     nb=discord.ui.Button(label='Další část',style=discord.ButtonStyle.primary)
-                    nb.callback=lambda k:show_page(k,idx+1);rv.add_item(nb)
-                rv.add_item(discord.ui.Button(label='Otevřít zdroj',style=discord.ButtonStyle.link,url=r['url']))
-                if ev.response.is_done():await ev.followup.send(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
-                elif idx==0 and ev.message and ev.message.embeds and ev.message.embeds[0].title.startswith('Znalosti / '):
-                    await ev.response.send_message(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
-                else:
-                    await ev.response.edit_message(embed=validate_embed(re_e),view=rv,allowed_mentions=none)
-            read_b.callback=lambda ev:show_page(ev,0);v.add_item(read_b)
+                    nb.callback=lambda k:show_page(k,idx+1,True);btns.append(nb)
+                btns.append(discord.ui.Button(label='Otevřít zdroj',style=discord.ButtonStyle.link,url=r['url']))
+                rv.add_item(v2_container(
+                    v2_text(f"-# ZNALOSTNÍ BÁZE · {TOPICS[r['topic']].upper()} · ČÁST {idx+1}/{len(pages)}\n## {safe(r['title'],180)}"),
+                    v2_sep(),
+                    v2_text(pages[idx]),
+                    v2_sep(),
+                    v2_text(f"-# Autorství: {safe(r['attribution'],120) or 'Komunita Polygon'} · Licence: {safe(r['rights'],120)}"),
+                    discord.ui.ActionRow(*btns),
+                    accent=GRAPHITE,
+                ))
+                return rv
+            async def show_page(ev,idx=0,editing=False):
+                if ev.user.id!=uid or not can_read(ev):return await respond(ev,'Článek není dostupný.')
+                rv=reader_layout(idx)
+                if ev.response.is_done():await ev.followup.send(view=rv,ephemeral=True,allowed_mentions=none)
+                elif editing:await ev.response.edit_message(view=rv,allowed_mentions=none)
+                else:await ev.response.send_message(view=rv,ephemeral=True,allowed_mentions=none)
+            read_b.callback=lambda ev:show_page(ev,0,False);v.add_item(read_b)
         if r.get('url'):
             v.add_item(discord.ui.Button(label='Otevřít odkaz',style=discord.ButtonStyle.link,url=r['url']))
         if r['status']=='pending' and can_review(j) and not own:

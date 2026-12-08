@@ -21,17 +21,18 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def safe(s,n=900):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:n]
     def card(r,private=False):
-        e=embed(f"#{r['id']} · "+safe(r['title'],200),safe(r['task'],1800),TEAL,'LEARNING / CHALLENGE')
-        e.add_field(name='Obtížnost',value=LEVELS[r['level']]);e.add_field(name='Oblast',value=TOPICS[r['topic']])
-        e.add_field(name='Body za uznané řešení',value=str(POINTS[r['level']]))
-        if r.get('path') in PATHS:e.add_field(name='Studijní trasa',value=PATHS[r['path']][0])
-        if r.get('prerequisite'):e.add_field(name='Prerekvizita',value=f"Výzva #{r['prerequisite']}")
+        meta=[f"**{LEVELS[r['level']]}**",TOPICS[r['topic']],f"{POINTS[r['level']]} b"]
+        if r.get('path') in PATHS:meta.append(PATHS[r['path']][0])
+        if r.get('prerequisite'):meta.append(f"Prerekvizita #{r['prerequisite']}")
+        parts=[f"-# {' · '.join(meta)}",safe(r['task'],1800)]
         if r.get('external_platform') in EXTERNAL_PLATFORMS:
             ext=EXTERNAL_PLATFORMS[r['external_platform']]
             if r.get('external_ref'):ext+=f" · `{safe(r['external_ref'],150)}`"
-            e.add_field(name='Externí platforma',value=ext,inline=False)
-        e.add_field(name='Povolené prostředí',value=safe(r['scope'],450),inline=False)
-        e.add_field(name='Bezpečnost',value='Pouze vlastní nebo výslovně povolené izolované prostředí. Žádné cizí účty, produkční cíle, tajné klíče ani osobní údaje. Discord výzva sama neuděluje přístup do CYLAB.',inline=False)
+            parts.append(f"**Externí platforma:** {ext}")
+        parts.append(f"**Povolené prostředí:** {safe(r['scope'],450)}")
+        parts.append('-# Pouze vlastní nebo výslovně povolené izolované prostředí. Žádné cizí účty, produkční cíle ani citlivá data. Discord výzva neuděluje přístup do CYLAB.')
+        e=embed(f"#{r['id']} · "+safe(r['title'],200),'\n\n'.join(parts),TEAL,'LEARNING / CHALLENGE')
+        e.set_author(name='POLYGON  /  Challenge Engine')
         if private:
             e.add_field(name='Interní hodnoticí kritéria',value=safe(r['rubric'],900),inline=False)
             if r['note']:e.add_field(name='Poznámka týmu',value=safe(r['note'],450),inline=False)
@@ -206,9 +207,9 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         subtitle=f"Strana {page}"+(f" · {TOPICS[topic]}" if topic else '')+(f" · {LEVELS[level]}" if level else '')+(f" · {PATHS[path][0]}" if path else '')
         e=embed('Challenge Engine',subtitle+'. Vyber výzvu ze seznamu níže pro zadání a odevzdání.',TEAL,'LEARNING / CHALLENGES')
         for r in rows:
-            mark='✅ ' if r['id'] in solved else ''
+            mark='[Splněno] ' if r['id'] in solved else ''
             pre=f" · prerekvizita #{r['prerequisite']}" if r.get('prerequisite') else ''
-            e.add_field(name=f"{mark}#{r['id']} · "+safe(r['title'],180),value=LEVELS[r['level']]+' · '+TOPICS[r['topic']]+f" · {POINTS[r['level']]} bodů{pre}",inline=False)
+            e.add_field(name=f"{mark}#{r['id']} · "+safe(r['title'],180),value=LEVELS[r['level']]+' · '+TOPICS[r['topic']]+f" · {POINTS[r['level']]} b{pre}",inline=False)
         if not rows:e.add_field(name='Zatím bez výzev',value='Pro zvolený filtr zatím nejsou zveřejněny žádné výzvy.')
         v=discord.ui.View(timeout=300)
         if rows:
@@ -235,12 +236,12 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
                 e2,v2=render_listing(uid,page+1,topic,level,path);await j.response.edit_message(embed=e2,view=v2)
             nb.callback=next_p;v.add_item(nb)
-        tb=discord.ui.Button(label='Studijní trasy',emoji='🗺️',style=discord.ButtonStyle.secondary,row=1)
+        tb=discord.ui.Button(label='Studijní trasy',style=discord.ButtonStyle.secondary,row=1)
         async def paths_btn(j):
             if j.user.id!=uid or not read(j):return await respond(j,'Studijní trasy nejsou dostupné.')
             await paths_cmd.callback(j,None)
         tb.callback=paths_btn;v.add_item(tb)
-        sb=discord.ui.Button(label='Žebříček',emoji='🏆',style=discord.ButtonStyle.secondary,row=1)
+        sb=discord.ui.Button(label='Žebříček',style=discord.ButtonStyle.secondary,row=1)
         async def board_btn(j):
             if j.user.id!=uid or not read(j):return await respond(j,'Žebříček není dostupný.')
             await board.callback(j)

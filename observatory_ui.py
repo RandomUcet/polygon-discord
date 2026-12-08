@@ -6,7 +6,10 @@ from observatory import (
     SOURCES,RADAR_CATEGORIES,SEVERITY_LABELS,TECH_LABELS,
     bounded_fetch,parse_feed_rich,
 )
-from design import GRAPHITE,DARK_ORANGE,card,safe_text,validate_embed
+from design import (
+    GRAPHITE,DARK_ORANGE,SIGNAL_ORANGE,
+    safe_text,validate_embed,v2_container,v2_text,v2_sep,v2_section,
+)
 from publication_hooks import PublicationHooks
 
 LOG=logging.getLogger('polygon.observatory')
@@ -15,15 +18,18 @@ def format_auto_embed(r):
     label,service,_=SOURCES[r['feed']]
     title=safe_text(r['title'],200)
     summary=safe_text(r.get('summary') or '',600)
-    lines=[f"**{label}** · <t:{r['published']}:D>"]
+    meta=[f"**{label}**",f"<t:{r['published']}:D>"]
     if service=='security':
         cat=RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní informace')
         sev=SEVERITY_LABELS.get(r.get('severity','unknown'),'Neuvedeno zdrojem')
-        lines.append('**'+cat+'**'+(' · '+sev if r.get('severity') not in (None,'unknown') else ''))
+        meta.append(cat)
+        if r.get('severity') not in (None,'unknown'):meta.append(sev)
+    lines=[' · '.join(meta)]
+    if service=='security':
         techs=[TECH_LABELS[t] for t in (r.get('technologies') or '').split(',') if t in TECH_LABELS]
-        if techs:lines.append('Dotčené oblasti: '+', '.join(techs))
+        if techs:lines.append('-# Oblasti: '+', '.join(techs))
     if summary:lines.extend(('',summary))
-    lines.extend(('',f'[Původní publikace]({r["url"]})'))
+    lines.extend(('',f'[Otevřít původní zdroj]({r["url"]})'))
     e=discord.Embed(title=title,url=r['url'],description='\n'.join(lines),color=DARK_ORANGE if service=='security' else GRAPHITE)
     return validate_embed(e)
 
@@ -253,78 +259,118 @@ class ObservatoryService:
                 e.add_field(name='Zdroje' if start==0 else 'Další zdroje',value='\n'.join(lines[start:start+10]),inline=False)
             await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=svc.none)
 
-        # --- Member-facing Observatory & Security Radar reader ---
+        # --- Member-facing Observatory & Security Radar reader (Components V2) ---
+        def render_item_detail(uid,r,service,category,only_mine):
+            label,svc_kind,_=SOURCES[r['feed']]
+            view=discord.ui.LayoutView(timeout=300)
+            kicker='POLYGON SECURITY RADAR' if svc_kind=='security' else 'POLYGON OBSERVATORY'
+            meta=[f"**{label}**",f"<t:{r['published']}:F>"]
+            if svc_kind=='security':
+                meta.append(RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní informace'))
+                if r.get('severity') not in (None,'unknown'):
+                    meta.append(SEVERITY_LABELS.get(r['severity'],''))
+            body_parts=[f"-# {kicker}\n## {safe_text(r['title'],180)}\n{' · '.join(p for p in meta if p)}"]
+            if svc_kind=='security':
+                techs=[TECH_LABELS[t] for t in (r.get('technologies') or '').split(',') if t in TECH_LABELS]
+                if techs:body_parts.append(f"-# Dotčené oblasti: {', '.join(techs)}")
+            if r.get('summary'):
+                body_parts.append(safe_text(r['summary'],1400))
+            open_btn=discord.ui.Button(label='Otevřít zdroj',style=discord.ButtonStyle.link,url=r['url'])
+            bk=discord.ui.Button(label='Zpět na přehled',style=discord.ButtonStyle.secondary)
+            async def bk_cb(bev):
+                if bev.user.id!=uid:return await svc.respond(bev,'Přehled není dostupný.')
+                view.stop()
+                await bev.response.edit_message(view=render_reader(uid,service,category,only_mine),allowed_mentions=svc.none)
+            bk.callback=bk_cb
+            view.add_item(v2_container(
+                v2_section('\n\n'.join(body_parts[:2]),open_btn),
+                *([v2_sep(),v2_text(body_parts[2])] if len(body_parts)>2 else ()),
+                v2_sep(),
+                discord.ui.ActionRow(bk),
+                accent=DARK_ORANGE if svc_kind=='security' else GRAPHITE,
+            ))
+            return view
+
         def render_reader(uid,service='security',category=None,only_mine=False):
             techs=svc.store.radar_techs(uid) if (service=='security' and only_mine) else None
-            rows=svc.store.latest(service,category=category,techs=techs,page=1,page_size=7)
+            rows=svc.store.latest(service,category=category,techs=techs,page=1,page_size=5)
             if service=='security':
-                sub='Ověřená bezpečnostní upozornění z CSIRT.CZ, CISA, Cisco, MSRC, Debian a Ubuntu.'
-                if only_mine:sub+=' · Filtr: '+(', '.join(TECH_LABELS[t] for t in (techs or ())) or 'nevybrány žádné oblasti')
-                title='Polygon Security Radar'
-                tone='security'
-                sec='SECURITY RADAR'
+                kicker='POLYGON SECURITY RADAR'
+                heading='Bezpečnostní upozornění'
+                sub='CSIRT.CZ, CISA, Cisco, MSRC, Debian a Ubuntu'
+                if only_mine:sub+=' · Filtr: '+(', '.join(TECH_LABELS[t] for t in (techs or ())) or 'nevybrány oblasti')
+                accent=DARK_ORANGE
             else:
-                sub='Technologické aktuality z Root.cz, Lupa.cz, CZ.NIC, GitHub, Cloudflare, Kubernetes a dalších.'
-                title='Polygon Observatory · Technologické novinky'
-                tone='neutral'
-                sec='OBSERVATORY / BRIEF'
-            fields=[]
-            for r in rows:
-                pub=SOURCES[r['feed']][0]
-                tag=f" · {RADAR_CATEGORIES.get(r['category'],'')}" if service=='security' else ''
-                fields.append((safe_text(r['title'],180),f"{pub}{tag} · <t:{r['published']}:D> · [otevřít zdroj]({r['url']})",False))
-            if not rows:
-                fields.append(('Zatím bez načtených položek','Zdroje se stahují každých 30 minut po aktivaci v Control Centre (`Observatory a Security Radar`).',False))
-            e=card(title,sub,tone=tone,section=sec,fields=fields)
-            v=discord.ui.View(timeout=300)
+                kicker='POLYGON OBSERVATORY'
+                heading='Technologické novinky'
+                sub='Root.cz, Lupa.cz, CZ.NIC, GitHub, Cloudflare a Kubernetes'
+                accent=GRAPHITE
+
+            view=discord.ui.LayoutView(timeout=300)
+            items=[
+                v2_text(f"-# {kicker}\n## {heading}\n-# {sub}"),
+                v2_sep(),
+            ]
             if rows:
-                sel=discord.ui.Select(placeholder='Zobrazit detail položky…',row=0,options=[
+                for r in rows:
+                    pub=SOURCES[r['feed']][0]
+                    tag=f" · {RADAR_CATEGORIES.get(r['category'],'')}" if service=='security' else ''
+                    line=f"**{safe_text(r['title'],120)}**\n-# {pub}{tag} · <t:{r['published']}:D>"
+                    link_b=discord.ui.Button(label='Zdroj',style=discord.ButtonStyle.link,url=r['url'])
+                    items.append(v2_section(line,link_b))
+            else:
+                items.append(v2_text('Zatím bez načtených položek.\n-# Zdroje se stahují každých 30 minut po aktivaci v `/system centrum` → Observatory a Security Radar.'))
+
+            items.append(v2_sep())
+            if rows:
+                sel=discord.ui.Select(placeholder='Zobrazit výtah a detail položky…',options=[
                     discord.SelectOption(label=safe_text(r['title'],95),description=SOURCES[r['feed']][0],value=str(r['id'])) for r in rows
                 ])
                 async def det_cb(ev):
                     if ev.user.id!=uid or not svc.check_guild(ev):return await svc.respond(ev,'Přehled není dostupný.')
                     r=svc.store.get(int(sel.values[0]))
-                    dv=discord.ui.View(timeout=180)
-                    dv.add_item(discord.ui.Button(label='Otevřít původní zdroj',style=discord.ButtonStyle.link,url=r['url']))
-                    bk=discord.ui.Button(label='Zpět na přehled',style=discord.ButtonStyle.secondary)
-                    async def bk_cb(bev):
-                        if bev.user.id!=uid:return await svc.respond(bev,'Přehled není dostupný.')
-                        dv.stop();e2,v2=render_reader(uid,service,category,only_mine)
-                        await bev.response.edit_message(embed=e2,view=v2,allowed_mentions=svc.none)
-                    bk.callback=bk_cb;dv.add_item(bk)
-                    v.stop();await ev.response.edit_message(embed=format_auto_embed(r),view=dv,allowed_mentions=svc.none)
-                sel.callback=det_cb;v.add_item(sel)
-            # Switch between Security Radar & Tech Observatory
-            sw=discord.ui.Button(label='Technologické novinky' if service=='security' else 'Security Radar',style=discord.ButtonStyle.primary,row=1)
+                    view.stop()
+                    await ev.response.edit_message(view=render_item_detail(uid,r,service,category,only_mine),allowed_mentions=svc.none)
+                sel.callback=det_cb
+                items.append(discord.ui.ActionRow(sel))
+
+            ctrl_btns=[]
+            sw=discord.ui.Button(label='Technologické novinky' if service=='security' else 'Security Radar',style=discord.ButtonStyle.primary)
             async def sw_cb(ev):
                 if ev.user.id!=uid:return await svc.respond(ev,'Přehled není dostupný.')
-                v.stop();e2,v2=render_reader(uid,'brief' if service=='security' else 'security',None,False)
-                await ev.response.edit_message(embed=e2,view=v2,allowed_mentions=svc.none)
-            sw.callback=sw_cb;v.add_item(sw)
+                view.stop()
+                await ev.response.edit_message(view=render_reader(uid,'brief' if service=='security' else 'security',None,False),allowed_mentions=svc.none)
+            sw.callback=sw_cb;ctrl_btns.append(sw)
+
             if service=='security':
-                fm=discord.ui.Button(label='Všechna upozornění' if only_mine else 'Moje technologie',style=discord.ButtonStyle.secondary,row=1)
+                fm=discord.ui.Button(label='Všechna upozornění' if only_mine else 'Moje technologie',style=discord.ButtonStyle.secondary)
                 async def fm_cb(ev):
                     if ev.user.id!=uid:return await svc.respond(ev,'Přehled není dostupný.')
-                    v.stop();e2,v2=render_reader(uid,'security',category,not only_mine)
-                    await ev.response.edit_message(embed=e2,view=v2,allowed_mentions=svc.none)
-                fm.callback=fm_cb;v.add_item(fm)
+                    view.stop()
+                    await ev.response.edit_message(view=render_reader(uid,'security',category,not only_mine),allowed_mentions=svc.none)
+                fm.callback=fm_cb;ctrl_btns.append(fm)
+            items.append(discord.ui.ActionRow(*ctrl_btns))
+
+            if service=='security':
                 cur_t=set(svc.store.radar_techs(uid))
-                tsel=discord.ui.Select(placeholder='Nastavit sledované technologie v Radaru…',row=2,min_values=0,max_values=len(TECH_LABELS),options=[
+                tsel=discord.ui.Select(placeholder='Sledované technologie v Radaru…',min_values=0,max_values=len(TECH_LABELS),options=[
                     discord.SelectOption(label=lbl,value=k,default=k in cur_t) for k,lbl in TECH_LABELS.items()
                 ])
                 async def ts_cb(ev):
                     if ev.user.id!=uid:return await svc.respond(ev,'Nastavení není dostupné.')
                     chosen=set(tsel.values)
                     for k in TECH_LABELS:svc.store.set_radar_tech(ev.user.id,k,k in chosen)
-                    v.stop();e2,v2=render_reader(uid,'security',category,bool(chosen))
-                    await ev.response.edit_message(embed=e2,view=v2,allowed_mentions=svc.none)
-                tsel.callback=ts_cb;v.add_item(tsel)
-            return e,v
+                    view.stop()
+                    await ev.response.edit_message(view=render_reader(uid,'security',category,bool(chosen)),allowed_mentions=svc.none)
+                tsel.callback=ts_cb
+                items.append(discord.ui.ActionRow(tsel))
+
+            view.add_item(v2_container(*items,accent=accent))
+            return view
 
         async def open_reader(i,service='security'):
             if not svc.check_guild(i) or i.user.bot or i.user.pending:return await svc.respond(i,'Přehled není dostupný.')
-            e,v=render_reader(i.user.id,service)
-            await i.response.send_message(embed=e,view=v,ephemeral=True,allowed_mentions=svc.none)
+            await i.response.send_message(view=render_reader(i.user.id,service),ephemeral=True,allowed_mentions=svc.none)
 
         @group.command(name='novinky',description='Nejnovější ověřené technologické novinky a Security Radar')
         @app_commands.choices(sekce=[app_commands.Choice(name='Technologické novinky',value='brief'),app_commands.Choice(name='Security Radar',value='security')])

@@ -8,16 +8,16 @@ class Section:
     label:str
     description:str
     color:int
-    icon:str
+    icon:str|None=None
 
 SECTIONS={
-    'start':Section('Můj Polygon','První kroky, profil a komunitní prostor.',GOLD,'🧭'),
-    'learn':Section('Znalosti a výzvy','Uč se, sdílej zkušenosti a řeš praktické úlohy.',TEAL,'📚'),
-    'lab':Section('Projekty a laboratoř','Spolupracuj, experimentuj a objevuj infrastrukturu.',BLUE,'🧪'),
-    'community':Section('Komunita a akce','Návrhy, setkávání a dočasné hlasové místnosti.',VIOLET,'🌐'),
-    'support':Section('Pomoc a bezpečnost','Soukromá pomoc, stav žádosti a vlastní moderátorské případy.',TEAL,'🛟'),
-    'team':Section('Týmové služby','Pracovní nástroje dostupné podle tvých rolí.',GOLD,'⚙️'),
-    'control':Section('Control Centre','Konfigurace, audit a stav provozu pro vlastníka.',BLUE,'🔑'),
+    'start':Section('Můj Polygon','Přehled studia, novinek a rychlých akcí.',GOLD),
+    'learn':Section('Vzdělávání a výzvy','Kurzy, studijní cesty, znalostní báze a praktické úlohy.',TEAL),
+    'lab':Section('Projekty a Open Lab','Sdílený vývoj, technický deník a žádosti o laboratoř.',BLUE),
+    'community':Section('Komunita, akce a Radar','Akce, příležitosti, novinky, návrhy a Dynamic Voice.',VIOLET),
+    'support':Section('Pomoc a bezpečnost','Community Desk, vlastní tickety a moderátorské případy.',TEAL),
+    'team':Section('Týmové služby','Pracovní fronty a nástroje podle tvých rolí.',GOLD),
+    'control':Section('Control Centre','Nastavení serveru, katalogy, audit a diagnostika.',BLUE),
 }
 BASE_PERMISSIONS=('manage_channels','view_channel','send_messages','read_message_history','embed_links','attach_files','connect','create_public_threads','create_private_threads','send_messages_in_threads')
 CAPABILITIES={

@@ -13,7 +13,7 @@ VERIFIED='2026-12-08'
 
 # (slug, provider, title, summary, url, subject, difficulty, language, duration, prerequisites, access_req, pricing, credential)
 ITEMS=(
-    # --- Cisco Networking Academy (7 verified resources) ---
+    # --- Cisco Networking Academy (12 verified resources) ---
     ('netacad-intro-cyber','Cisco Networking Academy','Introduction to Cybersecurity',
      'Úvodní kurz kybernetické bezpečnosti: principy ochrany dat, běžné hrozby, zabezpečení sítí a přehled pracovních rolí v oboru.',
      'https://www.netacad.com/courses/introduction-to-cybersecurity',
@@ -79,7 +79,7 @@ ITEMS=(
 
     # --- Web Security, CTF & Authorized Practice Labs ---
     ('portswigger-wsa','PortSwigger','Web Security Academy',
-     'Špičkový bezplatný kurz webové bezpečnosti s desítkami interaktivních labů (SQLi, XSS, CSRF, SSRF, autentizace, přístupová práva). Zkouška BSCP je placená.',
+     'Bezplatný praktický kurz webové bezpečnosti s desítkami interaktivních labů (SQLi, XSS, CSRF, SSRF, autentizace, přístupová práva). Zkouška BSCP je placená.',
      'https://portswigger.net/web-security',
      'cyber','intermediate','en','Vlastní tempo','Základy HTTP a webu','Bezplatný účet PortSwigger','free_paid_exam','pro_cert_paid_exam'),
     ('overthewire-bandit','OverTheWire','Bandit — Linux & SSH Wargame',
@@ -155,7 +155,7 @@ ITEMS=(
      'https://www.freecodecamp.org/learn',
      'dev','beginner','en','~300 hodin / modul','Žádné','Otevřený přístup / bezplatný účet','free','completion_cert'),
     ('cs50x','Harvard University','CS50x: Introduction to Computer Science',
-     'Slavný otevřený kurz informatiky (C, Python, SQL, algoritmy, web, paměť). Veškeré přednášky a úlohy jsou zdarma; volitelný ověřený certifikát edX je placený.',
+     'Otevřený vysokoškolský kurz informatiky (C, Python, SQL, algoritmy, web, paměť). Veškeré přednášky a úlohy jsou zdarma; volitelný ověřený certifikát edX je placený.',
      'https://cs50.harvard.edu/x/',
      'dev','beginner','en','~11 týdnů','Žádné','Otevřený přístup (zdarma)','free_paid_exam','completion_cert'),
     ('cs50p-python','Harvard University','CS50P: Programming with Python',
@@ -187,7 +187,7 @@ ITEMS=(
      'https://www.kaggle.com/learn',
      'ai_data','beginner','en','~3–5 hodin / kurz','Základy logiky / Pythonu','Bezplatný účet Kaggle','free','completion_cert'),
     ('fast-ai','fast.ai','Practical Deep Learning for Coders',
-     'Bezplatný špičkový kurz praktického hlubokého učení (PyTorch) stavící od reálných modelů k teorii.',
+     'Bezplatný praktický kurz hlubokého učení (PyTorch) postupující od funkčních modelů k teorii.',
      'https://course.fast.ai/',
      'ai_data','intermediate','en','~9 lekcí','Základy Pythonu','Otevřený přístup bez registrace','free','none'),
 

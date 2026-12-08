@@ -51,27 +51,45 @@ class EntryPanels:
             return {k:v for k,v in d.items() if k not in ('type','flags')}
         actual=comparable(m.embeds[0].to_dict())
         variant=self.brands.get(key)
+        current_variant_ok=False
         if m.attachments:
-            from design import BRAND_DIR,BRAND_FILES
-            name=BRAND_FILES.get(variant)
-            if not name or len(m.attachments)!=1 or m.attachments[0].filename!=name:
+            from design import brand_asset_spec
+            if len(m.attachments)!=1:
                 return 'custom-components-preserved'
             attachment=m.attachments[0]
-            thumb=actual.get('thumbnail',{})
-            if thumb.get('url')!=attachment.url or attachment.size!=(BRAND_DIR/name).stat().st_size:
+            # Accept either the target brand asset or a known prior managed brand asset (e.g. legacy symbol).
+            candidates=[variant] if variant else []
+            if 'symbol' not in candidates:candidates.append('symbol')
+            matched_slot=None
+            matched_target=False
+            for cand in candidates:
+                path,fname=brand_asset_spec(cand)
+                if not path or attachment.filename!=fname or attachment.size!=path.stat().st_size:
+                    continue
+                slot='image' if cand.startswith('banner:') else 'thumbnail'
+                media=actual.get(slot,{})
+                if media.get('url')!=attachment.url:
+                    continue
+                if await asyncio.wait_for(attachment.read(),timeout=8)==path.read_bytes():
+                    matched_slot=slot;matched_target=(cand==variant);break
+            if not matched_slot:
                 return 'custom-components-preserved'
-            if await asyncio.wait_for(attachment.read(),timeout=8)!=(BRAND_DIR/name).read_bytes():return 'custom-components-preserved'
-            actual.pop('thumbnail',None)
-        if actual==comparable(new.to_dict()):return 'already-current'
+            actual.pop(matched_slot,None)
+            current_variant_ok=matched_target
+        else:
+            current_variant_ok=not variant
+        if actual==comparable(new.to_dict()) and current_variant_ok:return 'already-current'
         known=[x.copy().set_footer(text=footer('ENTRY / '+key.upper())) for x in self.legacy_embeds(key)]
-        if not any(actual==comparable(old.to_dict()) for old in known):
+        if actual!=comparable(new.to_dict()) and not any(actual==comparable(old.to_dict()) for old in known):
             return 'custom-components-preserved'
         attachments=[]
-        variant=self.brands.get(key)
         if variant:
             from design import brand_attachment
             file,url=brand_attachment(variant)
-            if file and url:new.set_thumbnail(url=url);attachments.append(file)
+            if file and url:
+                if variant.startswith('banner:'):new.set_image(url=url)
+                else:new.set_thumbnail(url=url)
+                attachments.append(file)
         await m.edit(embed=new,view=self.views[key](),attachments=attachments,allowed_mentions=NONE)
         return 'updated' if await self.verify(g,key,mid)=='already-current' else 'unavailable'
     async def existing(self,g,key):
@@ -95,7 +113,8 @@ class EntryPanels:
             from design import brand_attachment
             bfile,burl=brand_attachment(variant)
             if bfile and burl:
-                e.set_thumbnail(url=burl)
+                if variant.startswith('banner:'):e.set_image(url=burl)
+                else:e.set_thumbnail(url=burl)
                 kw['file']=bfile
         # Never resend an uncertain remote creation after a crash.
         self.state.put('entry_pending_'+key,ch.id)

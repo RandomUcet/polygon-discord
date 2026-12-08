@@ -2,7 +2,7 @@
 import asyncio
 import discord
 from core import PUBLISH,snowflake
-from design import BRAND_DIR,BRAND_FILES
+from design import service_icon_bytes
 
 IDENTITIES={
  'news':'Polygon | Directorate',
@@ -52,13 +52,21 @@ class PublicationHooks:
             if self.state.get(self.pending(service)):return 'Přerušená inicializace; ověř ID'
             existing=await asyncio.wait_for(c.webhooks(),timeout=10)
             if any(w.name==IDENTITIES[service] for w in existing):raise ValueError('Existuje stejnojmenný webhook; automatické převzetí zakázáno.')
-            avatar=(BRAND_DIR/BRAND_FILES['avatar']).read_bytes()
+            avatar=service_icon_bytes(service)
             # Persist intent before Discord mutation. Never retry an uncertain create.
             self.state.put(self.pending(service),c.id)
             w=await asyncio.wait_for(c.create_webhook(name=IDENTITIES[service],avatar=avatar,reason='POLYGON: vlastník schválil identitu vydavatele'),timeout=20)
             verified=await self.lookup(g,service,w.id)
             self.state.put(self.key(service),verified.id)
             return 'Vytvořeno a ověřeno'
+    async def refresh_avatar(self,g,service):
+        """Explicitly refresh the avatar of an already verified bot-owned webhook."""
+        async with self.lock:
+            wid=self.state.get(self.key(service))
+            if not wid:return 'Nepřipraveno'
+            w=await self.lookup(g,service,wid)
+            await asyncio.wait_for(w.edit(avatar=service_icon_bytes(service),reason='POLYGON: aktualizace ikony služby'),timeout=20)
+            return 'Ikona aktualizována'
     async def attach(self,g,service,wid):
         async with self.lock:
             c=self.target(g,service)
