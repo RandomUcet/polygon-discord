@@ -52,6 +52,13 @@ class VoiceRooms:
             if any(type(v) is not bool for v in (before,after)):raise ValueError('Neplatný zámek.')
         elif action=='mode':
             if any(v not in MODES for v in (before,after)):raise ValueError('Neplatný režim místnosti.')
+        elif action=='acl':
+            for v in (before,after):
+                if not isinstance(v,dict) or set(v)!={'owner','mode','access'} or v['mode'] not in MODES or not isinstance(v['owner'],str):raise ValueError('Neplatná práva místnosti.')
+                a=v['access']
+                if set(a)!={'allow','deny'} or len(a['allow'])+len(a['deny'])>MAX_ACCESS or len(set(a['allow']+a['deny']))!=len(a['allow'])+len(a['deny']) or v['owner'] in a['allow']+a['deny']:raise ValueError('Neplatné výjimky místnosti.')
+            if before['owner']!=r['owner'] or before['access']!=self.access_list(key):raise ValueError('Původní práva se změnila.')
+            if after['owner']!=before['owner'] and (self.by_owner(after['owner']) or self.owner_reserved(after['owner'])):raise ValueError('Člen už vlastní místnost nebo čeká na převzetí.')
         else:raise ValueError('Neplatná změna.')
         with self.db:
             self.db.execute('INSERT INTO voice_pending VALUES(?,?,?,?,?)',(key,action,json.dumps(before),json.dumps(after),int(time.time())))
@@ -64,12 +71,29 @@ class VoiceRooms:
             if p['action']=='name':self.db.execute('UPDATE voice_rooms SET name=? WHERE key=?',(observed,key))
             elif p['action']=='mode':self.db.execute('UPDATE voice_rooms SET mode=? WHERE key=?',(observed,key))
             elif p['action']=='lock':self.db.execute('UPDATE voice_rooms SET mode=? WHERE key=?',('locked' if observed else 'public',key))
+            elif p['action']=='acl':
+                self.db.execute('UPDATE voice_rooms SET owner=?,mode=? WHERE key=?',(observed['owner'],observed['mode'],key))
+                self.db.execute('DELETE FROM voice_access WHERE key=?',(key,))
+                self.db.executemany('INSERT INTO voice_access(key,member,access) VALUES(?,?,?)',[(key,uid,kind) for kind,ids in observed['access'].items() for uid in ids])
             self.db.execute('DELETE FROM voice_pending WHERE key=?',(key,))
             self.db.execute('UPDATE voice_rooms SET empty_since=NULL WHERE key=?',(key,))
         return observed==p['after']
     def access_list(self,key):
         rows=self.db.execute('SELECT member,access FROM voice_access WHERE key=? ORDER BY member',(key,)).fetchall()
         return {'allow':[r['member'] for r in rows if r['access']=='allow'],'deny':[r['member'] for r in rows if r['access']=='deny']}
+    def owner_reserved(self,uid):
+        return any(p['action']=='acl' and p['after']['owner']==str(uid) and p['before']['owner']!=str(uid) for p in self.pending_list())
+    def propose_access(self,key,target,access):
+        r=self.get(key)
+        if not r or not r['channel'] or self.pending(key):raise ValueError('Místnost není připravena ke změně přístupu.')
+        target=str(target)
+        if target==r['owner'] or access not in ('allow','deny',None):raise ValueError('Neplatná výjimka přístupu.')
+        current=self.access_list(key)
+        result={kind:[uid for uid in ids if uid!=target] for kind,ids in current.items()}
+        if access:result[access].append(target)
+        result={kind:sorted(ids) for kind,ids in result.items()}
+        if sum(map(len,result.values()))>MAX_ACCESS:raise ValueError(f'Limit výjimek místnosti je {MAX_ACCESS}.')
+        return result
     def set_access(self,key,target,access):
         r=self.get(key)
         if not r or not r['channel'] or self.pending(key):raise ValueError('Místnost není připravena ke změně přístupu.')
@@ -88,7 +112,7 @@ class VoiceRooms:
     def claim_abandoned(self,key,new_owner):
         r=self.get(key)
         if not r or not r['channel'] or self.pending(key) or r['owner']==str(new_owner):raise ValueError('Místnost nelze převzít.')
-        if self.by_owner(new_owner):raise ValueError('Už vlastníš jinou hlasovou místnost nebo rezervaci.')
+        if self.by_owner(new_owner) or self.owner_reserved(new_owner):raise ValueError('Už vlastníš jinou hlasovou místnost nebo rezervaci.')
         with self.db:
             self.db.execute('DELETE FROM voice_access WHERE key=? AND member=?',(key,str(new_owner)))
             self.db.execute('UPDATE voice_rooms SET owner=?,empty_since=NULL WHERE key=?',(str(new_owner),key))
@@ -107,7 +131,7 @@ class VoiceRooms:
     def reserve(self,uid):
         uid=str(uid)
         with self.db:
-            if self.by_owner(uid):raise ValueError('Už máš místnost nebo neověřenou žádost.')
+            if self.by_owner(uid) or self.owner_reserved(uid):raise ValueError('Už máš místnost nebo neověřenou žádost.')
             if len(self.all())>=CAPACITY:raise ValueError('Kapacita dočasných místností je naplněna.')
             key=uuid.uuid4().hex[:12]
             name=room_name('Místnost '+key)
@@ -125,7 +149,7 @@ class VoiceRooms:
     def transfer(self,key,actor,new):
         r=self.get(key)
         if not r or not r['channel'] or self.pending(key) or r['owner']!=str(actor) or str(actor)==str(new):raise ValueError('Předání není dostupné.')
-        if self.by_owner(new):raise ValueError('Člen už vlastní místnost nebo rezervaci.')
+        if self.by_owner(new) or self.owner_reserved(new):raise ValueError('Člen už vlastní místnost nebo rezervaci.')
         with self.db:self.db.execute('UPDATE voice_rooms SET owner=? WHERE key=?',(str(new),key))
     def renamed(self,key,name):
         with self.db:self.db.execute('UPDATE voice_rooms SET name=? WHERE key=?',(name,key))

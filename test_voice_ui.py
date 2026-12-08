@@ -165,10 +165,15 @@ class VoiceUITests(unittest.IsolatedAsyncioTestCase):
         self.other.guild_permissions=discord.Permissions.none()
         await self.cmd('pristup',self.interaction(),self.other,app_commands.Choice(name='Povolit vstup',value='allow'))
         self.assertEqual(self.store.access_list(r['key']),{'allow':['20'],'deny':[]})
-        # Owner leaves room; present member claims abandoned room.
+        # Private room ownership cannot be taken just because the owner left.
         self.room.voice_states={20:object()}
         await self.cmd('prevzit',self.interaction(self.other))
+        self.assertEqual(self.store.get(r['key'])['owner'],'10')
+        self.room.voice_states={10:object(),20:object()}
+        await self.cmd('predat',self.interaction(),self.other)
         self.assertEqual(self.store.get(r['key'])['owner'],'20')
+        self.assertEqual(self.store.access_list(r['key']),{'allow':[],'deny':[]})
+        self.assertEqual(self.svc.room_mode(self.g,self.room,self.store.get(r['key'])),'private')
     async def test_owner_can_adopt_unattached_matching_channel(self):
         r=self.store.reserve(10);self.room.name=r['name']
         owner=self.make_member(99);self.members[99]=owner
@@ -176,3 +181,18 @@ class VoiceUITests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store.get(r['key'])['channel'])
         await self.cmd('pripojit-kanal',self.interaction(owner),r['key'],self.room,True)
         self.assertEqual(self.store.get(r['key'])['channel'],'202')
+
+    async def test_access_lost_response_keeps_recoverable_record(self):
+        r=self.track();self.room.voice_states={10:object(),20:object()}
+        self.other.guild_permissions=discord.Permissions.none()
+        async def lost(**kwargs):
+            self.room.overwrites=kwargs['overwrites'];raise asyncio.TimeoutError()
+        self.room.edit.side_effect=lost
+        await self.cmd('pristup',self.interaction(),self.other,app_commands.Choice(name='Povolit',value='allow'))
+        self.assertEqual(self.store.access_list(r['key']),{'allow':[],'deny':[]})
+        self.assertEqual(self.store.pending(r['key'])['action'],'acl')
+        owner=self.make_member(99);self.members[99]=owner
+        await self.cmd('overit-zmenu',self.interaction(owner),r['key'],True)
+        self.assertIsNone(self.store.pending(r['key']))
+        self.assertEqual(self.store.access_list(r['key']),{'allow':['20'],'deny':[]})
+        self.room.edit.assert_awaited_once()

@@ -46,7 +46,7 @@ def external_ref_value(value):
     if len(s)>200:raise ValueError('Odkaz nebo identifikátor je příliš dlouhý (max 200 znaků).')
     if SLUG_RE.fullmatch(s):return s
     u=urlsplit(s)
-    if u.scheme!='https' or not u.hostname or u.username or u.password:
+    if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment or any(c.isspace() or c in '<>\\' for c in s):
         raise ValueError('Externí odkaz musí být veřejné HTTPS URL bez přihlašovacích údajů nebo bezpečný slug (např. cylab:web-01).')
     return s
 
@@ -167,17 +167,20 @@ class Challenges:
                 (*fields,new_topic,new_level,pre,path_v,plat,ref,cid),
             )
         return self.get(cid)
-    def publish(self,cid,actor,approve,note):
+    def publish(self,cid,actor,approve,note,expected=None):
         actor=str(snowflake(actor));note=clean(note,500)
         with self.db:
             r=self.get(cid)
-            if r['author']==actor or r['status']!='draft':raise ValueError('Posoudit lze pouze cizí koncept.')
+            if r['author']==actor or r['status']!='draft' or (expected is not None and r['revision']!=expected):raise ValueError('Posoudit lze pouze cizí aktuální koncept.')
+            if approve and r['prerequisite'] is not None and self.get(r['prerequisite'])['status']!='open':raise ValueError('Nejprve zveřejni předchozí výzvu.')
             self.db.execute('UPDATE challenges SET status=?,reviewer=?,note=? WHERE id=?',('open' if approve else 'returned',actor,note,cid))
     def retire(self,cid,actor,note,override=False):
         note=clean(note,500);actor=str(snowflake(actor))
         with self.db:
             r=self.get(cid)
             if r['status']!='open' or (r['author']!=actor and not override):raise ValueError('Výzvu může uzavřít autor nebo správce.')
+            if self.db.execute("SELECT 1 FROM challenges WHERE prerequisite=? AND status='open' LIMIT 1",(cid,)).fetchone():
+                raise ValueError('Nejprve uzavři zveřejněné navazující výzvy.')
             self.db.execute("UPDATE challenges SET status='retired',note=? WHERE id=?",(note,cid))
     def listing(self,mode,page=1,author=None,topic=None,level=None,path=None):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
@@ -201,6 +204,7 @@ class Challenges:
     def path_progress(self,member,path=None):
         """Return curated learning paths with ordered open challenges and member progress."""
         solved=self.solved_ids(member)
+        pending={r[0] for r in self.db.execute("SELECT challenge FROM attempts WHERE member=? AND status='pending'",(str(member),))}
         keys=[path] if path is not None else list(PATHS)
         if path is not None and path not in PATHS:raise ValueError('Neplatná studijní trasa.')
         out=[]
@@ -209,7 +213,7 @@ class Challenges:
             rows=[dict(r) for r in self.db.execute("SELECT * FROM challenges WHERE status='open' AND path=? ORDER BY id ASC",(key,))]
             rows.sort(key=lambda r:(level_order.get(r['level'],9),r['id']))
             done=[r['id'] for r in rows if r['id'] in solved]
-            nxt=next((r for r in rows if r['id'] not in solved and (not r.get('prerequisite') or r['prerequisite'] in solved)),None)
+            nxt=next((r for r in rows if r['id'] not in solved and r['id'] not in pending and str(member) not in (r['author'],r['reviewer']) and (not r.get('prerequisite') or r['prerequisite'] in solved)),None)
             out.append({'key':key,'title':PATHS[key][0],'summary':PATHS[key][1],'total':len(rows),'solved':len(done),'challenges':rows,'next':nxt})
         return out
     def attempt(self,aid):

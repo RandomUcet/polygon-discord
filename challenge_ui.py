@@ -139,7 +139,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Výzva není dostupná.')
         if r['status']!='draft' or r['author']==str(i.user.id):return await respond(i,'Posoudit lze pouze cizí koncept.')
         def op(j):
-            store.publish(cislo,j.user.id,schvalit,duvod);return 'Rozhodnutí uloženo.'
+            store.publish(cislo,j.user.id,schvalit,duvod,expected=r['revision']);return 'Rozhodnutí uloženo.'
         await i.response.send_message('Ověř izolaci, oprávnění k prostředí, zadání bez úniku řešení a přiměřenost hodnocení. Schválením zpřístupníš zadání, nikoli hodnoticí kritéria.',embed=card(r,True),view=Confirm(i.user.id,op,staff),ephemeral=True,allowed_mentions=none)
     def render_listing(uid,page,topic,level,path=None):
         rows=store.listing('public',page,topic=topic,level=level,path=path)

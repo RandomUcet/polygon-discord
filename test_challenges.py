@@ -104,3 +104,14 @@ class ChallengeTests(unittest.TestCase):
         self.assertEqual(approved['status'],'approved')
         withdrawn=self.s.withdraw_lab_request(r2['id'],C)
         self.assertEqual(withdrawn['status'],'withdrawn')
+
+    def test_published_path_remains_solvable_and_approval_is_revision_bound(self):
+        base=self.create()
+        next_id=self.s.create(A,'Navazující úloha','Vysvětli postup zpracování vlastního vzorku.','Pouze vlastní lokální data.','Ověřitelné vysvětlení výsledku.','data','advanced',prerequisite=base)['id']
+        with self.assertRaises(ValueError):self.s.publish(next_id,B,True,'Ověřeno')
+        self.s.publish(base,B,True,'Ověřeno')
+        self.s.publish(next_id,B,False,'Doplň')
+        self.s.revise(next_id,A,'Upravená úloha','Vysvětli postup zpracování vlastního vzorku.','Pouze vlastní lokální data.','Ověřitelné vysvětlení výsledku.')
+        with self.assertRaises(ValueError):self.s.publish(next_id,B,True,'Ověřeno',expected=1)
+        self.s.publish(next_id,B,True,'Ověřeno',expected=2)
+        with self.assertRaises(ValueError):self.s.retire(base,A,'Uzavřeno')

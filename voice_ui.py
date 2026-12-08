@@ -38,6 +38,29 @@ class DynamicVoice:
             ow=discord.PermissionOverwrite(view_channel=False,connect=False) if effective=='private' else discord.PermissionOverwrite(connect=False)
             out[discord.Object(id=int(uid),type=discord.Member)]=ow
         return out
+    def settings_acl(self,g,settings):
+        mode=settings['mode'];access=settings['access']
+        if mode in ('public','locked') and not (access['allow'] or access['deny']):
+            return self.base_acl(g,mode=='locked')
+        return self.base_acl(g,mode=mode,owner_id=settings['owner'],access=access)
+    def settings(self,g,c,r):
+        return {'owner':r['owner'],'mode':self.room_mode(g,c,r),'access':self.store.access_list(r['key'])}
+    def observed_settings(self,g,c,pending):
+        actual=shape(c.overwrites)
+        for settings in (pending['after'],pending['before']):
+            if actual==shape(self.settings_acl(g,settings)):return settings
+        raise ValueError('Práva místnosti neodpovídají původní ani požadované změně.')
+    async def change_settings(self,g,c,r,after):
+        before=self.settings(g,c,r)
+        if before==after:return
+        self.store.begin_change(r['key'],'acl',before,after)
+        target=self.settings_acl(g,after)
+        if shape(c.overwrites)==shape(target):
+            self.store.reconcile_change(r['key'],after);return
+        await asyncio.wait_for(c.edit(overwrites=target,reason='POLYGON voice access settings'),15)
+        checked=await self.managed(g,r,allow_pending=True)
+        if self.observed_settings(g,checked,self.store.pending(r['key']))!=after:raise ValueError('Změna práv čeká na ověření vlastníkem serveru.')
+        self.store.reconcile_change(r['key'],after)
     def locked(self,g,c):
         actual=shape(c.overwrites)
         if actual==shape(self.base_acl(g)):return False
@@ -122,7 +145,8 @@ class DynamicVoice:
         c=await asyncio.wait_for(self.bot.fetch_channel(int(r['channel'])),10)
         if not isinstance(c,discord.VoiceChannel) or c.id!=int(r['channel']) or c.guild.id!=g.id or c.category_id!=self.state.get('voice_category') or c.id==self.state.get('voice_entry'):
             raise ValueError('Místnost už není ve spravované kategorii.')
-        self.room_mode(g,c,r)
+        if p and p['action']=='acl':self.observed_settings(g,c,p)
+        else:self.room_mode(g,c,r)
         names=(p['before'],p['after']) if p and p['action']=='name' else (r['name'],)
         if c.name not in names:raise ValueError('Název místnosti byl změněn mimo bota. Nutná ruční kontrola.')
         return c
@@ -178,25 +202,17 @@ class DynamicVoice:
                     has_access=bool(access['allow'] or access['deny'])
                     if action in ('name','limit','lock','mode'):
                         cur_mode=svc.room_mode(g,c,r)
-                        if action=='lock':
-                            before=cur_mode!='public'
-                            after=bool(value)
-                            target_mode='locked' if after else 'public'
-                        elif action=='mode':
-                            before=cur_mode
-                            after=value
-                            target_mode=value
+                        if action in ('lock','mode'):
+                            after=('locked' if value else 'public') if action=='lock' else value
+                            await svc.change_settings(g,c,r,{'owner':r['owner'],'mode':after,'access':access})
+                            return await svc.respond(i,'Režim místnosti byl aktualizován.')
                         elif action=='name':
                             before=c.name;after=room_name(value);target_mode=cur_mode
                         else:
                             before=c.user_limit;after=value;target_mode=cur_mode
                         if before==after:return await svc.respond(i,'Místnost již má požadované nastavení.')
                         svc.store.begin_change(r['key'],action,before,after)
-                        if action=='name':kwargs={'name':after}
-                        elif action=='limit':kwargs={'user_limit':after}
-                        else:
-                            ow=svc.base_acl(g,after if action=='lock' else False) if (not has_access and target_mode in ('public','locked')) else svc.base_acl(g,mode=target_mode,owner_id=m.id,access=access)
-                            kwargs={'overwrites':ow}
+                        kwargs={'name':after} if action=='name' else {'user_limit':after}
                         await asyncio.wait_for(c.edit(**kwargs,reason='POLYGON room owner settings'),15)
                         checked=await svc.managed(g,r,allow_pending=True)
                         if action=='name':observed=checked.name
@@ -209,10 +225,10 @@ class DynamicVoice:
                         target=await asyncio.wait_for(g.fetch_member(value),10)
                         if target.id!=value or target.bot or target.pending or target.is_timed_out() or target.id not in c.voice_states:
                             raise ValueError('Předat lze pouze přítomnému způsobilému členovi.')
-                        svc.store.transfer(r['key'],m.id,target.id)
+                        if target.id==m.id:raise ValueError('Vyber jiného člena.')
                         cur_mode=svc.room_mode(g,c,r)
-                        if cur_mode=='private' or has_access:
-                            await asyncio.wait_for(c.edit(overwrites=svc.base_acl(g,mode=cur_mode,owner_id=target.id,access=svc.store.access_list(r['key'])),reason='POLYGON voice owner transfer'),15)
+                        new_access={kind:[uid for uid in ids if uid!=str(target.id)] for kind,ids in access.items()}
+                        await svc.change_settings(g,c,r,{'owner':str(target.id),'mode':cur_mode,'access':new_access})
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:
                     return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Změnu nelze ověřit. Zkontroluj místnost, neopakuj naslepo.')
             await svc.respond(i,'Změna byla provedena.')
@@ -295,10 +311,8 @@ class DynamicVoice:
                         await asyncio.wait_for(target.move_to(None,reason='POLYGON voice room owner disconnect'),10)
                         return await svc.respond(i,f'Člen <@{target.id}> byl odpojen z místnosti.')
                     cur_mode=svc.room_mode(g,c,r)
-                    access=svc.store.set_access(r['key'],target.id,None if akce.value=='remove' else akce.value)
-                    has_access=bool(access['allow'] or access['deny'])
-                    ow=svc.base_acl(g,cur_mode=='locked') if (not has_access and cur_mode in ('public','locked')) else svc.base_acl(g,mode=cur_mode,owner_id=m.id,access=access)
-                    await asyncio.wait_for(c.edit(overwrites=ow,reason='POLYGON voice room member access'),15)
+                    access=svc.store.propose_access(r['key'],target.id,None if akce.value=='remove' else akce.value)
+                    await svc.change_settings(g,c,r,{'owner':r['owner'],'mode':cur_mode,'access':access})
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:
                     return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Přístup nelze ověřit.')
             await svc.respond(i,f'Přístup člena <@{clen.id}> byl aktualizován.')
@@ -324,10 +338,10 @@ class DynamicVoice:
                     if int(target_room['owner']) in target_channel.voice_states:
                         raise ValueError('Současný vlastník je stále v místnosti. Může ji předat přes /voice predat.')
                     cur_mode=svc.room_mode(g,target_channel,target_room)
-                    updated=svc.store.claim_abandoned(target_room['key'],m.id)
-                    access=svc.store.access_list(updated['key'])
-                    if cur_mode=='private' or access['allow'] or access['deny']:
-                        await asyncio.wait_for(target_channel.edit(overwrites=svc.base_acl(g,mode=cur_mode,owner_id=m.id,access=access),reason='POLYGON abandoned voice room claim'),15)
+                    if cur_mode=='private':raise ValueError('Soukromou místnost může předat pouze její vlastník.')
+                    access=svc.store.access_list(target_room['key'])
+                    access={kind:[uid for uid in ids if uid!=str(m.id)] for kind,ids in access.items()}
+                    await svc.change_settings(g,target_channel,target_room,{'owner':str(m.id),'mode':cur_mode,'access':access})
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:
                     return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Místnost nelze převzít.')
             await svc.respond(i,f'Převzal jsi vlastnictví místnosti {target_channel.mention}.')
@@ -363,6 +377,7 @@ class DynamicVoice:
                     if p['action']=='name':observed=c.name
                     elif p['action']=='limit':observed=c.user_limit
                     elif p['action']=='lock':observed=svc.room_mode(i.guild,c,r)!='public'
+                    elif p['action']=='acl':observed=svc.observed_settings(i.guild,c,p)
                     else:observed=svc.room_mode(i.guild,c,r)
                     if type(observed) is not type(p['before']) or observed not in (p['before'],p['after']):raise ValueError('Skutečný stav neodpovídá původní ani požadované hodnotě. Bot nic nezmění.')
                     if not potvrdit:return await svc.respond(i,'Ověřen '+('požadovaný' if observed==p['after'] else 'původní')+' stav. Potvrď dokončení evidence přes potvrdit:true. Discord se nezmění.')
