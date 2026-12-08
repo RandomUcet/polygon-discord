@@ -14,7 +14,7 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         self.store=Moderation(Path(self.tmp.name)/'moderation.sqlite3')
         self.client=discord.Client(intents=discord.Intents.none())
         self.tree=app_commands.CommandTree(self.client)
-        self.bot=SimpleNamespace(tree=self.tree,user=SimpleNamespace(id=900))
+        self.bot=SimpleNamespace(tree=self.tree,user=SimpleNamespace(id=900),fetch_guild=AsyncMock())
         self.gobj=discord.Object(id=123)
         self.default=self.role(123,0)
         self.mod=self.role(111,5,moderate_members=True)
@@ -31,6 +31,7 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         self.guild=SimpleNamespace(id=123,owner_id=99,roles=self.all_roles,
             fetch_roles=AsyncMock(return_value=self.all_roles),
             fetch_member=AsyncMock(side_effect=lambda uid:self.members[uid]))
+        self.bot.fetch_guild.return_value=self.guild
         async def timeout(until,**kwargs):self.target.timed_out_until=until
         self.target.timeout.side_effect=timeout
         async def respond(i,text):
@@ -48,7 +49,7 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         for r in roles:bits|=r.permissions.value
         p=discord.Permissions(bits)
         if p.administrator:p=discord.Permissions.all()
-        return SimpleNamespace(id=id,roles=roles,bot=bot,pending=False,guild_permissions=p,
+        return SimpleNamespace(id=id,roles=roles,_roles=[r.id for r in roles if r.id!=123],bot=bot,pending=False,guild_permissions=p,
             is_timed_out=lambda:False,timeout=AsyncMock(),timed_out_until=None)
     def interaction(self,user):
         response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock())
@@ -73,12 +74,12 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get(1)['kind'],'warning')
     async def test_lost_staff_role(self):
         i=self.interaction(self.actor);v=await self.prepared(i)
-        self.actor.roles=[self.default]
+        self.actor.roles=[self.default];self.actor._roles=[]
         await v.children[0].callback(i)
         self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
     async def test_target_protected_after_preview(self):
         i=self.interaction(self.actor);v=await self.prepared(i)
-        self.target.roles.append(self.admin)
+        self.target.roles.append(self.admin);self.target._roles.append(self.admin.id)
         await v.children[0].callback(i)
         self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
     async def test_ambiguous_rest_not_retried(self):
@@ -137,3 +138,54 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         i.followup.send.assert_awaited_once()
         self.assertTrue(i.followup.send.call_args.kwargs['ephemeral'])
         self.assertIn('Moderátorské centrum',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
+
+    async def test_stale_cached_staff_role_cannot_authorize(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.actor._roles=[]
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_raw_protected_role_missing_from_cache_blocks_target(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.target._roles.append(self.admin.id)
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_unknown_raw_role_fails_closed(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.target._roles.append(999)
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_fresh_owner_drift_denies_staff_action(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=20)
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_missing_expected_role_denies_staff_listing(self):
+        self.guild.fetch_roles.return_value=[r for r in self.all_roles if r.id!=112]
+        i=self.interaction(self.actor)
+        await self.cmd('fronta',i,app_commands.Choice(name='All',value='all'))
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_wrong_target_identity_denies_action(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.members[20]=self.reviewer
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_wrong_timeout_readback_identity_uncertain(self):
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        async def timeout(until,**kwargs):
+            self.members[20]=self.make_member(21,[self.default])
+            self.members[20].timed_out_until=until
+        self.target.timeout.side_effect=timeout
+        await v.children[0].callback(i)
+        self.assertEqual(self.store.get(1)['status'],'uncertain')
+    async def test_cancelled_timeout_is_uncertain(self):
+        import asyncio
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.target.timeout.side_effect=asyncio.CancelledError()
+        with self.assertRaises(asyncio.CancelledError):await v.children[0].callback(i)
+        self.assertEqual(self.store.get(1)['status'],'uncertain')
+    async def test_rest_timeout_no_action(self):
+        import asyncio
+        i=self.interaction(self.actor);v=await self.prepared(i)
+        self.guild.fetch_roles.side_effect=asyncio.TimeoutError()
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])

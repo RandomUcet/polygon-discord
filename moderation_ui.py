@@ -18,32 +18,41 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
     def safe(s,limit=1000):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
     async def current(g,*uids):
-        # fetch_roles gives actual permissions; fetch_member role objects depend on the guild cache.
-        # Fail closed on any role set mismatch instead of silently ignoring unknown role IDs.
-        fresh={r.id:r for r in await g.fetch_roles()}
-        if set(fresh)!={r.id for r in g.roles}:raise ValueError('Role serveru se právě mění. Zkus to později.')
+        # REST member.role IDs are authoritative; Member.roles is cache-backed
+        # and silently omits roles the gateway cache does not know.
+        fresh_guild=await asyncio.wait_for(bot.fetch_guild(g.id),timeout=10)
+        if fresh_guild.id!=g.id or fresh_guild.owner_id!=g.owner_id:
+            raise ValueError('Vlastnictví serveru se změnilo. Zkus to později.')
+        fresh={r.id:r for r in await asyncio.wait_for(g.fetch_roles(),timeout=10)}
+        if not ({g.id}|protected|staff)<=fresh.keys():
+            raise ValueError('Chybí očekávané bezpečnostní role.')
         out=[]
         for uid in uids:
-            m=await g.fetch_member(uid)
-            assigned=[fresh[r.id] for r in m.roles if r.id in fresh]
-            if not assigned:raise ValueError('Člen nemá ověřitelné role.')
-            top=max((r.position,-r.id) for r in assigned)
+            m=await asyncio.wait_for(g.fetch_member(uid),timeout=10)
+            raw=getattr(m,'_roles',None)
+            if m.id!=uid or raw is None or not set(raw)<=fresh.keys():
+                raise ValueError('Aktuální identitu nebo role člena nelze ověřit.')
+            ids=set(raw)|{g.id}
+            assigned=[fresh[rid] for rid in ids]
+            # @everyone is always below every other role, even on equal position.
+            top=max((-1,0) if r.id==g.id else (r.position,-r.id) for r in assigned)
             bits=0
             for r in assigned:bits|=r.permissions.value
             p=discord.Permissions(bits)
-            out.append((m,Actor(m.id,top,bool(protected & {r.id for r in assigned}),p.administrator,m.bot,p.moderate_members or p.administrator)))
+            out.append((m,Actor(m.id,top,bool(protected & ids),p.administrator,m.bot,p.moderate_members or p.administrator),ids))
         return out
-    async def fresh_staff(i,admin=False):
+    async def fresh_staff(i,admin=False,targets=()):
         if not (administrator(i) if admin else permitted(i)):raise ValueError('Oprávnění už není dostupné.')
-        (m,a),=await current(i.guild,i.user.id)
-        ids={r.id for r in m.roles}
-        if m.pending or m.is_timed_out() or (m.id!=i.guild.owner_id and (not a.moderate or not (ids & staff) or (admin and roles.get('Administrator') not in ids))):
+        rows=await current(i.guild,i.user.id,*targets)
+        m,a,ids=rows[0]
+        if m.bot or m.pending or m.is_timed_out() or (m.id!=i.guild.owner_id and (not a.moderate or not (ids & staff) or (admin and roles.get('Administrator') not in ids))):
             raise ValueError('Oprávnění už není dostupné.')
+        return rows
     async def verified(i,admin=False):
         if not (administrator(i) if admin else permitted(i)):return False
         if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
         try:await fresh_staff(i,admin);return True
-        except (ValueError,discord.HTTPException):return False
+        except (ValueError,discord.HTTPException,asyncio.TimeoutError):return False
     async def send_private(i,*args,**kwargs):
         kwargs.update(ephemeral=True,allowed_mentions=none)
         if i.response.is_done():await i.followup.send(*args,**kwargs)
@@ -71,7 +80,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             try:
                 async with lock:msg=await self.operation(i)
             except ValueError as exc:msg=str(exc)
-            except discord.HTTPException:msg='Discord nedovolil operaci ověřit. Zkontroluj stav případu, neopakuj akci naslepo.'
+            except (discord.HTTPException,asyncio.TimeoutError):msg='Discord nedovolil operaci ověřit. Zkontroluj stav případu, neopakuj akci naslepo.'
             await i.followup.send(msg,ephemeral=True,allowed_mentions=none)
         @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
         async def cancel(self,i,button):
@@ -89,20 +98,21 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         except ValueError as exc:return await respond(i,str(exc))
         uid=clen.id
         async def operation(j):
-            await fresh_staff(j)
-            (am,a),(tm,t),(bm,b)=await current(j.guild,j.user.id,uid,bot.user.id)
-            if am.pending or am.is_timed_out() or (am.id!=j.guild.owner_id and not ({r.id for r in am.roles}&staff)):
-                raise ValueError('Oprávnění už není dostupné.')
+            (am,a,_),(tm,t,_),(bm,b,_)=await fresh_staff(j,targets=(uid,bot.user.id))
+            if tm.pending or not bm.bot:raise ValueError('Identita nebo členství cíle či bota není ověřeno.')
             validate(a,t,b,j.guild.owner_id,kind,minuty,tm.is_timed_out())
             r=store.create(uid,j.user.id,kind,minuty,reason)
             if kind=='warning':return f"Varování #{r['id']} je evidováno. Člen je najde přes /moderace moje; žádná DM nebyla odeslána."
             confirmed=False
             try:
                 until=discord.utils.utcnow()+datetime.timedelta(minutes=minuty)
-                await tm.timeout(until,reason=f"POLYGON case #{r['id']}")
-                checked=await j.guild.fetch_member(uid)
+                await asyncio.wait_for(tm.timeout(until,reason=f"POLYGON case #{r['id']}"),timeout=15)
+                checked=await asyncio.wait_for(j.guild.fetch_member(uid),timeout=10)
                 observed=checked.timed_out_until
-                confirmed=observed is not None and abs((observed-until).total_seconds())<=5
+                confirmed=checked.id==uid and observed is not None and abs((observed-until).total_seconds())<=5
+            except asyncio.CancelledError:
+                store.finish(r['id'],False)
+                raise
             except Exception:
                 LOG.warning('Moderation timeout case %s requires reconciliation',r['id'])
             store.finish(r['id'],confirmed)

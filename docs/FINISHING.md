@@ -49,3 +49,5 @@ Guard drift recovery: current owner can explicitly acknowledge independently mod
 Desk specialist consent withdrawal: requester/current owner confirmation, exact ACL reduction, durable pending state, explicit retry only after verified original ACL or local completion after verified target ACL. Permission projection fails closed during pending withdrawal. No content deletion, no retroactive regrant; live QA remains required.
 
 Staging launch guard: explicit non-production guild confirmation, separate installer and data paths, guild binding before SQLite initialization, refusal of unbound nonempty data or offline copies, distinct staging Compose project/volume. No live startup performed. Does not detect other hosts using the same token; owner must stop them.
+
+Moderation security increment: raw fresh role IDs and ownership checks, verified member identity, bounded REST and uncertain cancelled timeout. No new commands or sanctions; existing live matrix remains required.
