@@ -45,3 +45,6 @@ Feature documentation describes capabilities and limitations. Optional external 
 Development ZIP artifacts are built and tested in CI; see [PACKAGE.md](docs/PACKAGE.md). They are not approved for production deployment.
 
 [Read-only Discord preflight](docs/PREFLIGHT.md) compares a verified offline snapshot with live REST data without starting the bot or changing the server.
+
+## First look — Preview bundle
+Download the commit-bound `polygon-preview-<sha>` Actions artifact from a successful push CI. Extract both ZIP layers if necessary. It includes the matching fresh-server installer and `preview.py`. With Python 3.11–3.13, create a private test guild, invite the existing app using `python3 preview.py --invite APPLICATION_ID`, stop the other bot runtime, then run `python3 preview.py`. Enter the test guild ID and the existing bot token locally. The wizard preflights and installs only if no verified marker exists; later launches reuse the same local state. Optional integrations are not inherited. No production deployment. See docs/STAGING.md.

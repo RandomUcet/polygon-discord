@@ -1,6 +1,6 @@
 import json,subprocess,tempfile,unittest,zipfile
 from pathlib import Path
-from scripts.package_candidate import build,verify,FILES,PREFIX,write_entry
+from scripts.package_candidate import build,verify,FILES,PREFIX,PREVIEW_FILES,PREVIEW_PREFIX,write_entry
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
@@ -10,7 +10,7 @@ class PackageTests(unittest.TestCase):
             return subprocess.check_output(['git','-C',str(self.repo),*args],stderr=subprocess.DEVNULL).decode().strip()
         self.git=git
         git('init');git('config','user.name','Package test');git('config','user.email','test@example.invalid')
-        for p in (*FILES,'docs/RELEASE.md','docs/UPGRADE.md'):
+        for p in (*PREVIEW_FILES,'docs/RELEASE.md','docs/UPGRADE.md'):
             dest=self.repo/p;dest.parent.mkdir(parents=True,exist_ok=True)
             dest.write_text('fixture '+p)
         for p in ('.env','data/state.json','backups/private.sqlite3','installer/state/private.json'):
@@ -49,3 +49,20 @@ class PackageTests(unittest.TestCase):
     def test_required_file_missing(self):
         self.git('rm','bot.py');self.git('commit','-m','remove required')
         with self.assertRaises(ValueError):build(self.repo,self.git('rev-parse','HEAD'),self.out)
+
+    def test_preview_includes_only_reviewed_installer_files(self):
+        for p in ('installer/upgrade.py','installer/publish.py','installer/backups/secret.json'):
+            dest=self.repo/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text('SECRET_FIXTURE')
+        self.git('add','.');self.git('commit','-m','extra private fixture')
+        sha=self.git('rev-parse','HEAD')
+        m=build(self.repo,sha,self.out,preview=True)
+        self.assertEqual(m['channel'],'staging-preview');self.assertFalse(m['production_ready'])
+        with zipfile.ZipFile(self.out) as z:
+            self.assertIn(PREVIEW_PREFIX+'preview.py',z.namelist())
+            self.assertIn(PREVIEW_PREFIX+'installer/assets/server.png',z.namelist())
+            self.assertNotIn(b'SECRET_FIXTURE',b''.join(z.read(i) for i in z.infolist()))
+        self.assertEqual(verify(self.out,sha),m)
+    def test_runtime_excludes_preview_and_installer(self):
+        build(self.repo,self.sha,self.out)
+        with zipfile.ZipFile(self.out) as z:
+            self.assertFalse(any('/installer/' in p or p.endswith('/preview.py') for p in z.namelist()))

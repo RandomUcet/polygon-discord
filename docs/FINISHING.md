@@ -69,3 +69,5 @@ Offline retention inventory: all eight verified snapshot stores, fixed allowlist
 Guard hardened command ownership/identity, automatic warning audit atomicity and source identity, cached edited-link detection with durable source deduplication. No additional content intent, history fetch or automatic punishment for links. External reputation and full raid controls remain open.
 
 Incident Centre: full open capacity pagination, filtered history and exclusive older-ID cursor, translated statuses and queue saturation counters. No claim of live review or complete signal delivery.
+
+First-look Preview: separate exact-commit staging artifact containing matching fresh-server installer, provisional assets and local wizard. Explicit guild confirmation, known production guard, clean optional environment, verified installation marker and separated runtime state. No live deployment, no change to release gates.

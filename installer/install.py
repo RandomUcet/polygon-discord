@@ -215,6 +215,7 @@ def main():
         print('https://discord.com/oauth2/authorize?client_id='+a.invite+'&scope=bot&permissions=8');return
     gid=a.guild or input('Discord server ID: ').strip()
     if not re.fullmatch(r'\d{17,22}',gid):raise RuntimeError('Invalid server ID')
+    if gid=='1579192544305221632':raise RuntimeError('Development installer must not target the existing production guild.')
     token=os.getenv('DISCORD_BOT_TOKEN','').strip() or getpass.getpass('Bot token (hidden): ').strip()
     if not token:raise RuntimeError('Missing token')
     build(lambda m,p,b=None:api(token,m,p,b),gid,not a.check,a.yes,allow_existing_members=a.allow_existing_members,native_automod=a.native_automod)

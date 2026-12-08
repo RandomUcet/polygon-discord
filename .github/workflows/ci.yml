@@ -30,12 +30,29 @@ jobs:
           python scripts/smoke_runtime.py
           python prepare_upgrade.py --help
           python preflight.py --help
+          cd "$GITHUB_WORKSPACE"
+          python scripts/package_candidate.py build --preview --commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/polygon-preview.zip"
+          python scripts/package_candidate.py verify "$RUNNER_TEMP/polygon-preview.zip" --commit "$(git rev-parse HEAD)"
+          mkdir "$RUNNER_TEMP/polygon-preview"
+          python -m zipfile -e "$RUNNER_TEMP/polygon-preview.zip" "$RUNNER_TEMP/polygon-preview"
+          cd "$RUNNER_TEMP/polygon-preview/Polygon-3.0-preview"
+          python preview.py --help
+          python installer/install.py --help
+          python scripts/smoke_runtime.py
       - name: Store development archive for review only
         if: matrix.python == '3.12'
         uses: actions/upload-artifact@v4
         with:
           name: polygon-development-${{ github.sha }}
           path: ${{ runner.temp }}/polygon-development.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Store private-guild preview archive
+        if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: polygon-preview-${{ github.sha }}
+          path: ${{ runner.temp }}/polygon-preview.zip
           retention-days: 7
           if-no-files-found: error
   installer:
