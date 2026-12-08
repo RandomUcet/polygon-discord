@@ -8,15 +8,15 @@ from pathlib import Path
 from datetime import datetime,timezone
 import discord
 from core import load_install,snowflake,CHANNEL_KEYS,PUBLISH,parse_ticket
-from recovery import verify,write_json
+from recovery import verify,write_json,validate_installer,validate_state,check_db,DATABASES,digest
 from permission_audit_ui import audit
 
 class ReadOnlyDesk:
-    def __init__(self,path):
+    def __init__(self,path,immutable=True):
         self.rows={}
         self.ids=set();self.placements={};self.routes={};self.pending_routes=set()
         if not path.exists():return
-        db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)
+        db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro'+('&immutable=1' if immutable else ''),uri=True)
         try:
             self.ids={r[0] for r in db.execute('SELECT id FROM cases')}
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone():
@@ -122,6 +122,25 @@ async def check(root,guild,token,client_factory=discord.Client):
         report=await asyncio.wait_for(inspect(client,guild,mapped,channels,state,desk),timeout=180)
     if verify(root,guild)!=before:raise ValueError('Snapshot changed during check.')
     report['snapshot_created']=before['created']
+    return report
+
+async def check_runtime(installer,data,guild,token,client_factory=discord.Client):
+    """Read the actual stopped runtime under its caller's exclusive lock.
+    Unlike a snapshot, SQLite WAL pages must be visible to this reader.
+    """
+    installer,data=Path(installer),Path(data)
+    validate_installer(installer,guild);validate_state(data/'state.json',guild)
+    for name,table in DATABASES.items():
+        path=data/name
+        if path.exists() or path.is_symlink():check_db(path,table)
+    before=digest(data/'state.json')
+    mapped,channels=load_install(installer,guild)
+    state={k:snowflake(v) for k,v in json.loads((data/'state.json').read_text())['objects'].items()}
+    desk=ReadOnlyDesk(data/'cases.sqlite3',immutable=False)
+    async with client_factory(intents=discord.Intents.none()) as client:
+        await asyncio.wait_for(client.login(token),timeout=20)
+        report=await asyncio.wait_for(inspect(client,guild,mapped,channels,state,desk),timeout=180)
+    if digest(data/'state.json')!=before:raise ValueError('Runtime se během kontroly změnil.')
     return report
 
 def main():

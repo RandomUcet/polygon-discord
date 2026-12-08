@@ -10,3 +10,18 @@ class ProductionAcceptanceTests(unittest.TestCase):
         findings=[{'area':'soukromí','object':'cases','issues':['chybí zákaz veřejného zobrazení']},
                   {'area':'instalační mapa / role','object':'Moderator','issues':['ID již neexistuje']}]
         self.assertEqual(blocking_findings({'administrator':True,'findings':findings}),findings)
+
+    def test_revision_requires_full_commit(self):
+        from production import verify_revision
+        for invalid in (None,'abc','g'*40):
+            with self.assertRaises(ValueError):verify_revision(invalid)
+
+    def test_revision_checks_checkout_and_tracked_changes(self):
+        from production import verify_revision
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        sha='a'*40
+        with patch('production.subprocess.run',side_effect=[SimpleNamespace(stdout=sha+'\n'),SimpleNamespace(stdout='')]):
+            verify_revision(sha)
+        with patch('production.subprocess.run',side_effect=[SimpleNamespace(stdout=sha+'\n'),SimpleNamespace(stdout=' M bot.py\n')]):
+            with self.assertRaises(ValueError):verify_revision(sha)

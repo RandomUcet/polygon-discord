@@ -30,10 +30,10 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
                 c=i.guild.get_channel(channels[key])
                 if isinstance(c,(discord.TextChannel,discord.ForumChannel)) and c.id==channels[key] and c.guild.id==guild.id and c.permissions_for(i.user).view_channel:
                     visible.append(c.mention)
-            return ' · '.join(visible) or 'Další dostupné části najdeš přes /polygon.'
+            return ' · '.join(visible) or '**/polygon**'
         copy=(
-            f'`01`　Začni pravidly a rozcestníkem: {links("rules","directory")}.\n\n'
-            '`02`　Vyber dobrovolné zájmové role. Nepřidělují odbornou kvalifikaci ani interní přístup.\n\n'
+            f'`01`　**Zorientuj se.** Pravidla a rozcestník: {links("rules","directory")}.\n\n'
+            '`02`　Vyber dobrovolné zájmové role přes **/role**. Nepřidělují odbornou kvalifikaci ani interní přístup.\n\n'
             f'`03`　Zapoj se v {links("general","intro","show")}. Představení je dobrovolné.\n\n'
             f'`04`　Kurzy a praktické úlohy najdeš v {links("archive","challenges")}; s konkrétním problémem pomůže {links("help")}.\n\n'
             f'`05`　Vlastní projekty a laboratorní žádosti: {links("projects","labaccess")}. Testuj jen povolené izolované cíle.\n\n'
