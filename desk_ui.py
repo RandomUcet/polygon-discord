@@ -359,9 +359,13 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     permissions=discord.Permissions(bits)
                     if not staff_ids&ids or not (permissions.moderate_members or permissions.administrator):
                         raise ValueError('Aktuální oprávnění nelze ověřit.')
+                # Re-read identity and exact ACL after the final authority snapshot.
+                latest=await asyncio.wait_for(bot.fetch_channel(c.id),timeout=10)
+                if not isinstance(latest,discord.TextChannel) or latest.id!=c.id or latest.guild.id!=g.id or latest.category_id!=c.category_id or latest.topic!=c.topic or acl_shape(latest.overwrites)!=acl_shape(c.overwrites):
+                    raise ValueError('Oprávnění nebo identita případu se změnily.')
                 if pripad is None:
                     if odpojit or potvrdit:raise ValueError('Pro změnu zadej konkrétní číslo moderátorského případu.')
-                    rows=moderation.ticket_links(c.id)
+                    rows=[cid for cid in moderation.ticket_links(c.id) if moderation.get(cid)['target']!=str(checked.id)]
                     e=embed('Bezpečnost | Interní vazby','Pouze moderace. Vazby nejsou důkazem viny a nejsou viditelné žadateli ani dotčenému členovi.',0xE18484,'OPERATIONS / CASE LINKS')
                     for cid in rows:
                         r=moderation.get(cid)

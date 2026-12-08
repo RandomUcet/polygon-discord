@@ -59,3 +59,5 @@ Knowledge lifecycle: same-ID returned proposal revision with renewed consent, re
 Native event discovery: on-demand actual Discord events, fresh role/channel ACL projection, public voice/stage or guild-only external events, explicit unavailable state, no registration duplication or storage. Existing calendar panel controls preserved and extended. Live staging remains required.
 
 Desk/Moderation internal linkage: explicit verified safety-ticket association, independent current base moderator and native permission, no ACL or sanction changes, no reporter ticket ID in member or moderation-detail views or audit projections. Live staging and retention remain required.
+
+Safety linkage follow-up: even a sanctioned member later promoted to moderator does not see their own linked ticket association in the ticket listing or moderation detail; re-read exact channel identity/ACL before recording. This is application-level privacy, not a way to restrict a privileged administrator who can read server channels/audit logs independently.

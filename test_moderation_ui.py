@@ -235,3 +235,12 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         j=self.interaction(self.reviewer);await self.cmd('detail',j,cid)
         e=str(j.followup.send.call_args.kwargs['embed'].to_dict())
         self.assertIn('Propojená bezpečnostní hlášení',e);self.assertNotIn('7654321',e)
+
+    async def test_promoted_subject_does_not_see_safety_link_events(self):
+        cid=self.store.create(20,10,'warning',0,'Test')['id']
+        self.store.ticket_link(cid,7654321,30,40)
+        self.target.roles.append(self.mod);self.target._roles.append(self.mod.id)
+        self.target.guild_permissions=discord.Permissions(moderate_members=True)
+        i=self.interaction(self.target);await self.cmd('detail',i,cid)
+        e=str(i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertNotIn('bezpečnostní hlášení',e);self.assertNotIn('safety_ticket_',e)

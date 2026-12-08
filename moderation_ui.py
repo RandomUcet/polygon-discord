@@ -64,10 +64,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         e.add_field(name='Stav',value=REMEDIES[remedy['outcome']] if remedy else STATUS[r['status']])
         e.add_field(name='Důvod sdílený s členem',value=safe(r['reason']),inline=False)
         e.add_field(name='Datum evidence',value=f"<t:{r['created']}:F>",inline=False)
-        if private:
-            e.add_field(name='Interní identifikátory',value=f"Člen {r['target']} · moderátor {r['actor']}",inline=False)
-            n=store.linked_ticket_count(r['id'])
-            if n:e.add_field(name='Propojená bezpečnostní hlášení',value=f'{n} · identita oznamovatelů a ID ticketů nejsou v tomto detailu zveřejněny.',inline=False)
+        if private:e.add_field(name='Interní identifikátory',value=f"Člen {r['target']} · moderátor {r['actor']}",inline=False)
         a=store.get_appeal(r['id'])
         if a:
             e.add_field(name='Odvolání',value=APPEALS[a['status']],inline=False)
@@ -158,7 +155,12 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         if not staff_view and (r['target']!=str(i.user.id) or r['status']!='applied'):return await respond(i,'Případ není dostupný.')
         e=case_card(r,staff_view)
         if staff_view:
-            e.add_field(name='Audit (poslední události)',value='\n'.join(f"<t:{x['created']}:R> · {x['event']} · {x['actor']}" for x in store.history(cislo)[:10])[:1024] or 'Bez záznamů',inline=False)
+            own=r['target']==str(i.user.id)
+            if not own:
+                n=store.linked_ticket_count(cislo)
+                if n:e.add_field(name='Propojená bezpečnostní hlášení',value=f'{n} · identita oznamovatelů a ID ticketů nejsou v tomto detailu zveřejněny.',inline=False)
+            history=[x for x in store.history(cislo) if not own or not x['event'].startswith('safety_ticket_')]
+            e.add_field(name='Audit (poslední události)',value='\n'.join(f"<t:{x['created']}:R> · {x['event']} · {x['actor']}" for x in history[:10])[:1024] or 'Bez záznamů',inline=False)
         else:e.add_field(name='Nesouhlasíš?',value='Použij /moderace odvolani. Vysvětli, co má tým znovu posoudit. Při omezení přístupu můžeš kontaktovat vedení nebo využít ticket po skončení timeoutu.',inline=False)
         await send_private(i,embed=e)
     @group.command(name='odvolani',description='Podat odvolání proti vlastnímu evidovanému opatření')

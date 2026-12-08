@@ -366,3 +366,12 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         cid=self.safety_fixture();self.route_fixture('lab',False)
         await self.cmd('moderace',self.interaction(self.moderator),cid,False,True)
         self.assertEqual(self.moderation.ticket_links(300),[])
+
+    async def test_promoted_sanction_subject_cannot_see_own_safety_link(self):
+        cid=self.safety_fixture()
+        self.moderation.ticket_link(cid,300,10,self.uid)
+        self.other.roles=[self.roles[0]];self.other._roles=[111]
+        i=self.interaction(self.other);await self.cmd('moderace',i)
+        self.assertNotIn(f'Případ #{cid}',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
+        await self.cmd('moderace',self.interaction(self.other),cid,True,True)
+        self.assertEqual(self.moderation.ticket_links(300),[cid])
