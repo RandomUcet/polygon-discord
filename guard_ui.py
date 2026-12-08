@@ -1,4 +1,5 @@
 """Owner policy configuration and moderator incident review."""
+import asyncio
 import discord
 from discord import app_commands
 from guard import RULES
@@ -134,9 +135,25 @@ class GuardService:
             if r['subject']:e.add_field(name='Člen ID',value=r['subject'])
             if r['channel']:e.add_field(name='Kanál ID',value=r['channel'])
             if r['message']:e.add_field(name='Zpráva ID',value=r['message'])
+            if r.get('minimized'):e.add_field(name='Minimalizace',value=f"<t:{r['minimized']}:D> · místní identifikátory odstraněny")
             if r['case_id']:e.add_field(name='Moderátorský případ',value=f"#{r['case_id']}")
             e.add_field(name='Další postup',value='Ověř kontext v Discordu. Případný zásah proveď přes /moderace zasah a potom jej propoj přes /guard uzavrit.')
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+        @group.command(name='minimalizovat',description='Vlastník: odstranit místní identifikátory starého nepotvrzeného incidentu')
+        async def minimize(i:discord.Interaction,cislo:int,potvrdit:bool=False):
+            if not await verify(i,True):return
+            if not self.bot.installed or not self.audit.active():return await respond(i,'Vyžaduje aktivní audit a ověřenou instalaci.')
+            try:
+                fresh=await asyncio.wait_for(self.bot.fetch_guild(i.guild.id),timeout=10)
+                if fresh.id!=self.guild.id or fresh.owner_id!=i.user.id:
+                    raise ValueError('Aktuální vlastnictví nelze ověřit.')
+                if not self.store.can_minimize(cislo):
+                    raise ValueError('Pouze nepotvrzený incident uzavřený nejméně 90 dní, bez sankce, opatření nebo auditní ochrany.')
+                if not potvrdit:return await respond(i,'Odstraní místní ID člena, kanálu, zprávy a posuzovatele. Měření a výsledek zůstanou. Auditní kopie a zálohy se nemění. Nevratnou změnu potvrď potvrdit:true až po schválení retenční politiky.')
+                self.store.minimize(cislo,i.user.id)
+            except ValueError as exc:return await respond(i,str(exc))
+            except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Aktuální vlastnictví nelze ověřit.')
+            await respond(i,'Místní identifikátory odstraněny. Auditní kopie, Discord a zálohy nebyly změněny.')
         @group.command(name='uzavrit',description='Posoudit signál nebo propojit provedený moderátorský případ')
         @app_commands.choices(vysledek=[app_commands.Choice(name=n,value=k) for k,n in [('dismissed','Nepotvrzeno'),('confirmed','Potvrzeno bez sankce'),('linked','Propojit provedený zásah')]])
         async def resolve(i:discord.Interaction,cislo:int,vysledek:app_commands.Choice[str],pripad:int|None=None,potvrdit:bool=False):

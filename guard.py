@@ -11,6 +11,7 @@ RULES={
  'links':('Rizikové domény',1,1,1,1,1,1),
 }
 OPEN_LIMIT=2000
+MINIMIZE_AGE=90*86400
 class Guard:
     def __init__(self,audit,clock=time.time,monotonic=time.monotonic):
         self.audit=audit;self.db=audit.db;self.clock=clock;self.monotonic=monotonic
@@ -39,6 +40,8 @@ class Guard:
             self.db.execute('ALTER TABLE guard_rules ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
         if 'rule_revision' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_incidents)')}:
             self.db.execute('ALTER TABLE guard_incidents ADD COLUMN rule_revision INTEGER NOT NULL DEFAULT -1')
+        if 'minimized' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_incidents)')}:
+            self.db.execute('ALTER TABLE guard_incidents ADD COLUMN minimized INTEGER')
         with self.db:
             for k,(_,n,w,*_) in RULES.items():
                 self.db.execute('INSERT OR IGNORE INTO guard_rules(rule,enabled,threshold,window,changed_by,changed) VALUES(?,?,?, ?,NULL,?)',(k,0,n,w,int(self.clock())))
@@ -169,6 +172,31 @@ class Guard:
     def list(self,page=1):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
         return [dict(r) for r in self.db.execute("SELECT * FROM guard_incidents WHERE state='open' ORDER BY id DESC LIMIT 10 OFFSET ?",((page-1)*10,))]
+    def _minimization_where(self):
+        # Containment is initialized separately. Refuse rather than assume that
+        # its absence means no measures exist.
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='guard_containment'").fetchone():
+            raise ValueError('Evidence opatření není dostupná.')
+        return """id=? AND state='dismissed' AND case_id IS NULL
+          AND minimized IS NULL AND resolved IS NOT NULL AND resolved>=created AND resolved<=?
+          AND NOT EXISTS (SELECT 1 FROM guard_containment c WHERE c.incident=guard_incidents.id)
+          AND NOT EXISTS (SELECT 1 FROM audit_outbox a WHERE a.object_id=CAST(guard_incidents.id AS TEXT)
+            AND ((a.stream='reports' AND a.event IN ('guard_flood','guard_mentions','guard_raid','guard_links'))
+              OR (a.stream='incidents' AND a.event='guard_dismissed')) AND a.retention_hold=1)"""
+    def can_minimize(self,cid):
+        return bool(self.db.execute('SELECT 1 FROM guard_incidents WHERE '+self._minimization_where(),
+            (cid,int(self.clock())-MINIMIZE_AGE)).fetchone())
+    def minimize(self,cid,actor):
+        """Explicit local identifier minimization, not erasure of Discord copies."""
+        actor=snowflake(actor)
+        if not self.audit.ready():raise ValueError('Audit musí být aktivní.')
+        now=int(self.clock())
+        with self.db:
+            changed=self.db.execute('UPDATE guard_incidents SET subject=NULL,channel=NULL,message=NULL,reviewer=NULL,minimized=? WHERE '+self._minimization_where(),
+                (now,cid,now-MINIMIZE_AGE)).rowcount
+            if changed!=1:raise ValueError('Incident nesplňuje podmínky minimalizace.')
+            if not self.audit._record('incidents','guard_minimized',object_id=cid,actor=actor,created=now):
+                raise ValueError('Auditní fronta je plná. Změna nebyla provedena.')
     def resolve(self,cid,reviewer,decision,case_id=None):
         if decision not in ('dismissed','confirmed','linked'):raise ValueError('Neplatné rozhodnutí.')
         with self.db:

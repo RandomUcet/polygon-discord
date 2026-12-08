@@ -124,3 +124,56 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(self.g.automatic_warning(cid,C,[],CH))
     def test_raid_reaction_rejected(self):
         with self.assertRaises(ValueError):self.g.reaction('raid','warning',B)
+
+    def aged_dismissed(self):
+        from guard_containment import Containment
+        Containment(self.g)
+        cid=self.hit();self.g.resolve(cid,B,'dismissed')
+        self.now+=90*86400
+        return cid
+    def test_minimize_exact_boundary_and_preserve_outcome(self):
+        cid=self.aged_dismissed()
+        self.now-=1;self.assertFalse(self.g.can_minimize(cid))
+        self.now+=1;self.assertTrue(self.g.can_minimize(cid))
+        self.g.minimize(cid,C)
+        r=self.g.get(cid)
+        self.assertEqual((r['subject'],r['channel'],r['message'],r['reviewer']),(None,None,None,None))
+        self.assertEqual((r['state'],r['observed'],r['minimized']),('dismissed',3,self.now))
+        self.assertFalse(self.g.can_minimize(cid))
+        self.assertEqual(self.g.db.execute("SELECT COUNT(*) FROM audit_outbox WHERE event='guard_minimized' AND subject IS NULL").fetchone()[0],1)
+        self.assertEqual(self.g.db.execute("SELECT COUNT(*) FROM audit_outbox WHERE event='guard_dismissed'").fetchone()[0],1)
+    def test_minimize_protects_audit_hold_and_containment(self):
+        cid=self.aged_dismissed()
+        with self.g.db:self.g.db.execute("UPDATE audit_outbox SET retention_hold=1 WHERE event='guard_dismissed'")
+        self.assertFalse(self.g.can_minimize(cid))
+        with self.assertRaises(ValueError):self.g.minimize(cid,C)
+        with self.g.db:
+            self.g.db.execute("UPDATE audit_outbox SET retention_hold=0")
+            self.g.db.execute("INSERT INTO guard_containment(incident,channel,owner,before_delay,after_delay,state,created,changed) VALUES(?,?,?,0,10,'restored',?,?)",(cid,str(CH),str(B),self.now,self.now))
+        self.assertFalse(self.g.can_minimize(cid))
+        self.assertEqual(self.g.get(cid)['subject'],str(A))
+    def test_minimize_never_touches_confirmed_linked_or_open(self):
+        from guard_containment import Containment
+        Containment(self.g)
+        a=self.hit();self.g.resolve(a,B,'confirmed')
+        self.mono=61;b=self.g.message(A,CH,M,[],3)[0]
+        case=self.m.create(A,B,'warning',0,'Keep')
+        self.g.resolve(b,B,'linked',case['id'])
+        self.mono=122;c=self.g.message(A,CH,M,[],3)[0]
+        self.now+=100*86400
+        for cid in (a,b,c):
+            self.assertFalse(self.g.can_minimize(cid))
+            with self.assertRaises(ValueError):self.g.minimize(cid,C)
+        self.assertEqual(self.m.get(case['id'])['target'],str(A))
+    def test_minimize_audit_failure_rolls_back(self):
+        from unittest.mock import patch
+        cid=self.aged_dismissed()
+        with patch('audit_stream.MAX_PENDING',0):
+            with self.assertRaises(ValueError):self.g.minimize(cid,C)
+        self.assertEqual(self.g.get(cid)['subject'],str(A))
+        self.assertIsNone(self.g.get(cid)['minimized'])
+        self.a.pause()
+        with self.assertRaises(ValueError):self.g.minimize(cid,C)
+    def test_minimize_requires_containment_schema(self):
+        cid=self.hit();self.g.resolve(cid,B,'dismissed');self.now+=100*86400
+        with self.assertRaises(ValueError):self.g.can_minimize(cid)

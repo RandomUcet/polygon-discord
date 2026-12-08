@@ -41,3 +41,5 @@ Editorial delivery: owner may positively reconcile a blocked article using the e
 Guard containment: owner-confirmed per-channel slowmode after a confirmed recent raid incident, original value stored before edit, no ACL changes, bounded active scope, restart reconciliation and explicit restore. Not a complete lockdown or automatic restoration. See GUARD.md; real permissions, bypass and API behavior need staging.
 
 Gateway contract review: confirmed current CYRIS and CYLAB intranet health contracts against their main-branch source. Optional mail degradation is explicit, invalid release opt-in fails closed and missing CloudStack/CzechCybertron adapters are visible in the private dashboard. No new external access or live verification; actual adapters remain open.
+
+Guard local retention increment: exact-ID owner preview and explicit minimization of old dismissed incidents, preserving linked/confirmed/open/held/containment records, atomic audit or rollback. No automatic action, no change to Discord copies or backups. Full domain retention and owner approval remain outstanding.

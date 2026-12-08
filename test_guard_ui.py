@@ -9,7 +9,7 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.client=discord.Client(intents=discord.Intents.none());self.tree=app_commands.CommandTree(self.client)
         self.guild=discord.Object(id=123)
-        self.bot=SimpleNamespace(tree=self.tree,installed=True,is_ready=lambda:True)
+        self.bot=SimpleNamespace(tree=self.tree,installed=True,is_ready=lambda:True,fetch_guild=AsyncMock())
         self.audit=MagicMock();self.audit.active.return_value=True;self.audit.visible_public.return_value=True
         self.store=MagicMock();self.store.rules.return_value={k:{'enabled':False,'threshold':v[1],'window':v[2]} for k,v in RULES.items()}
         self.g=SimpleNamespace(id=123,owner_id=99,fetch_member=AsyncMock(),fetch_roles=AsyncMock())
@@ -82,3 +82,21 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         self.s.message(message);self.store.link_message.assert_not_called()
         self.audit.visible_public.return_value=True
         self.s.message(message);self.store.link_message.assert_called_once_with(10,100,200,[],'test')
+
+    async def test_minimize_owner_preview_then_confirm(self):
+        self.store.can_minimize.return_value=True
+        self.bot.fetch_guild.return_value=self.g
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        cmd=self.group.get_command('minimalizovat').callback
+        await cmd(i,12,False)
+        self.store.minimize.assert_not_called()
+        await cmd(self.interaction(),12,True)
+        self.store.minimize.assert_called_once_with(12,99)
+    async def test_minimize_denies_moderator_and_changed_owner(self):
+        cmd=self.group.get_command('minimalizovat').callback
+        await cmd(self.interaction(10,[5]),12,True)
+        self.bot.fetch_guild.assert_not_awaited()
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=10)
+        await cmd(i,12,True)
+        self.store.minimize.assert_not_called()
