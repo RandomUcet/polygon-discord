@@ -122,6 +122,8 @@ class Challenges:
         initialize_catalog(self.db)
         from learning_journey import initialize as initialize_journey
         initialize_journey(self.db)
+        from challenge_forum import initialize as initialize_forum
+        initialize_forum(self.db)
     def get(self,cid):
         r=self.db.execute('SELECT * FROM challenges WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Výzva není dostupná.')

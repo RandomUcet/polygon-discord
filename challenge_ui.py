@@ -527,7 +527,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             if fresh.owner_id!=actor.id or actor.id!=i.user.id or actor.bot or actor.pending or actor.is_timed_out():return await respond(i,'Oprávnění vlastníka nelze ověřit.')
             count=install(store,bot.user.id,actor.id)
         except (discord.HTTPException,ValueError) as exc:return await respond(i,'Balíček nebyl zaveden: '+type(exc).__name__)
-        await respond(i,f'Zveřejněno {count} výzev.' if count else 'Startovní balíček již existuje. Žádné výzvy nebyly přepsány.')
+        await respond(i,(f'Zveřejněno {count} výzev.' if count else 'Startovní balíček již existuje. Žádné výzvy nebyly přepsány.')+' Pro skutečné příspěvky ve fóru použij /vyzvy forum.')
     from learning_drills_ui import register as register_drills
     open_drills=register_drills(group,store,embed,respond,participate)
     from learning_journey_ui import register as register_journey
@@ -539,6 +539,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         @discord.ui.button(label='Můj pokrok',style=discord.ButtonStyle.secondary,custom_id='polygon:challenges:progress:v1')
         async def progress(self,i,button):await mine.callback(i)
         # Keep the existing persistent panel IDs unchanged; new entry is in the path browser.
+    from challenge_forum_ui import register as register_forum
+    ChallengePanel.ForumView=register_forum(bot,group,guild,channels,store,card,respond,read,check_guild,lambda i,cid:detail.callback(i,cid))
     bot.tree.add_command(group,guild=guild)
     return group,ChallengePanel
 

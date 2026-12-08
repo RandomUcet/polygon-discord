@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
         expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','redakcni-upravit','redakcni-overit','znalosti','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard'}
         assert expected <= commands, expected-commands
         assert {p.name for p in bot.bot.tree.get_command('ticket-fronta',guild=bot.GUILD_OBJ).parameters}=={'strana','stav','moje'}
-        for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel()):
+        for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel(),bot.ChallengePanel.ForumView()):
             assert view.is_persistent(), type(view).__name__
         e=bot.desk_embed(); assert len(e.fields)<=25 and len(e)<=6000
         for field in e.fields: assert len(field.name)<=256 and len(field.value)<=1024
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
         obs=bot.bot.tree.get_command('observatory',guild=bot.GUILD_OBJ)
         assert {c.name for c in obs.commands}=={'fronta','detail','odlozit','stav','tyden','digest'}
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
-        assert {c.name for c in challenges.commands}=={'pripravit','upravit','schvalit','prehled','trasy','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost','lab','startovni-balicek','procvicit','trenink','pokrok'}
+        assert {c.name for c in challenges.commands}=={'pripravit','upravit','schvalit','prehled','trasy','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost','lab','startovni-balicek','procvicit','trenink','pokrok','forum','forum-pripojit'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
         assert {c.name for c in system.commands}=={'centrum','panely-obnovit','inicializovat-panely','panel-pripojit','kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
