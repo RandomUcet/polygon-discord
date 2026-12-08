@@ -8,6 +8,7 @@ from audit_stream_ui import AuditService
 from audit_sources import Sources
 from audit_retention import Retention,RetentionService
 from guard import Guard
+from guard_containment import Containment,ContainmentService
 from guard_ui import GuardService
 from guard_reactions import Reactions
 from worker_health import WorkerHealth, stop_workers
@@ -832,6 +833,8 @@ RECOGNITION.audit=AUDIT_STORE
 GUARD_STORE=Guard(AUDIT_STORE)
 GUARD=GuardService(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES,AUDIT_MEMBERS,GUARD_LINKS)
 GUARD.register(embed,respond,check_guild)
+CONTAINMENT=Containment(GUARD_STORE)
+ContainmentService(bot,GUILD_OBJ,AUDIT,CONTAINMENT).register(embed,respond,check_guild)
 GUARD_REACTIONS=Reactions(bot,GUILD_OBJ,AUDIT,GUARD_STORE,ROLES)
 
 @tasks.loop(seconds=30)
