@@ -2,7 +2,7 @@
 """CYLAB / in-place server redesign. Run beside the original install.py and state/."""
 import argparse, datetime, getpass, json, os, re, sys
 from pathlib import Path
-from builder import api, key, actual, desired, load_manifest
+from builder import api, key, actual, desired, load_manifest, display_name
 from permissions import BITS, mask
 from config import CATEGORIES, SEEDS
 ROOT=Path(__file__).resolve().parent
@@ -103,7 +103,7 @@ def plan(call,gid,storage=ROOT):
     if set(roles)!=set(r['name'] for r in rows) or len(set(roles.values()))!=len(rows):raise RuntimeError('Neúplná nebo neznámá mapa rolí. Zastavuji bez změn.')
     for n,rid in roles.items():
         r=byrole.get(rid)
-        if not r or r['name']!=n or r.get('managed') or key(r)>=key(highest):raise RuntimeError('Role chybí, je přejmenovaná, spravovaná aplikací nebo příliš vysoko: '+n)
+        if not r or r['name'] not in (n,display_name(n)) or r.get('managed') or key(r)>=key(highest):raise RuntimeError('Role chybí, je přejmenovaná, spravovaná aplikací nebo příliš vysoko: '+n)
     needed=set(ORDER)|set(CHANNELS)
     if not needed<=ids.keys() or len(set(ids.values()))!=len(ids):raise RuntimeError('Původní instalace není kompletní nebo mapa kanálů není jednoznačná.')
     # Extra unknown permissions are not silently erased. Known-role overwrites are reconciled after confirmation.

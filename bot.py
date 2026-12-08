@@ -1264,6 +1264,48 @@ class DirectoryPanel(discord.ui.View):
             btn.callback=clicked
             self.add_item(btn)
 
+def pre_cylab_entry(key):
+    # Each public message is editorial copy with actual destinations, not
+    # a uniform collection of dashboard fields.
+    link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    entries={
+        'welcome':('Vítej v Polygonu',
+            'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
+            f'`01`　Přečti si {link("rules")}.\n\n'
+            '`02`　Vyber si témata a oznámení pomocí tlačítka **Vybrat role**.\n\n'
+            f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
+            '*Nemusíš být expert. Začni tím, co tě zajímá.*',ACCENT),
+        'directory':('Kam dál?',
+            f'**Chci se učit**\n{link("archive")} · {link("challenges")}\nKurzy, certifikační příprava, vlastní praktické úlohy.\n\n'
+            f'**Chci vědět, co se děje**\n{link("brief")} · {link("security")} · {link("news")}\n\n'
+            f'**Chci něco tvořit**\n{link("projects")} · {link("labaccess")} · {link("show")}\n\n'
+            f'**Hledám příležitosti**\n{link("opportunities")} · {link("events")} · {link("schools")}\n\n'
+            f'**Potřebuji pomoc**\n{link("help")} · <#{STATE.get("panel")}>',ACCENT),
+        'ideas':('Co můžeme zlepšit?',
+            'Popiš konkrétní problém, koho ovlivňuje a jak by se dal řešit.\n\n'
+            '**Než přidáš návrh**, prohlédni si existující. Můžeš jej podpořit nebo doplnit. Citlivá hlášení patří do soukromého ticketu.',0x313131),
+        'events':('Akce a workshopy',
+            'Najdi termín, podmínky účasti a přihlášení v přehledu akcí.\n\n'
+            'Chceš uspořádat vlastní workshop? Připrav návrh a předej jej týmu ke schválení.',ACCENT),
+        'challenges':('Výzvy & praktický trénink',
+            '**Vyber zadání. Vyřeš ho. Získej zpětnou vazbu.**\n\n'
+            'Ve studijních trasách najdeš základy i případové studie. Praktický trénink můžeš opakovat s okamžitou kontrolou výsledků.\n\n'
+            '*Pracuj pouze ve vlastním nebo výslovně povoleném izolovaném prostředí. Řešení odevzdávej neveřejně.*',ACCENT),
+        'knowledge':('Znalostní báze',
+            'Návody a ověřené zdroje k Linuxu, sítím, bezpečnosti, vývoji a kariéře v IT.\n\n'
+            'Hledej podle tématu nebo přidej vlastní materiál ke schválení. Kurzy a certifikační přípravu najdeš v Polygon Learning.',0x313131),
+        'opportunities':('Příležitosti',
+            'Soutěže, vzdělávací programy, stáže a open-source projekty.\n\n'
+            '**Před přihlášením** si zkontroluj termín, cenu a podmínky pořadatele. Přihlášení probíhá u původního organizátora.',ACCENT),
+        'labaccess':('Open Lab',
+            'Potřebuješ izolované prostředí pro výuku nebo schválený technický projekt?\n\n'
+            'V žádosti popiš účel, požadované zdroje a předpokládanou dobu využití. Tým posoudí kapacitu a bezpečnost.\n\n'
+            '*Žádost sama o sobě neuděluje přístup. Neposílej přihlašovací údaje.*',ACCENT),
+    }
+    title,body,color=entries[key]
+    return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
+
+
 def old_entry_embeds(key):
     # Exact shipped copy, including pre-brand palette, for safe in-place refresh.
     if key=='desk':
@@ -1285,9 +1327,10 @@ def old_entry_embeds(key):
         'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
         'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
     }
+    if key=='directory':return [pre_cylab_entry(key)]
     if key not in previous:return []
     title,body,color=previous[key];section='ENTRY / '+key.upper()
-    result=[embed(title,body,color,section)]
+    result=[embed(title,body,color,section),pre_cylab_entry(key)]
     if key in old:result.append(embed(title,old[key],0xE6C57C,section))
     return result
 
