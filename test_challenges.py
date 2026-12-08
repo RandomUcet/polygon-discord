@@ -74,3 +74,33 @@ class ChallengeTests(unittest.TestCase):
         aid=self.s.submit(cid,C,'Vlastní vypracované řešení');self.s.grade(aid,B,True,'Ověřeno')
         counts,points,visible=self.s.progress(C)
         self.assertEqual(counts['advanced'],1);self.assertEqual(points,300);self.assertFalse(visible)
+    def test_prerequisites_learning_paths_and_revise(self):
+        from challenges import CylabCtfBoundary
+        c1=self.s.create(A,'Základ sítí','Analyzuj lokální síťové rozhraní a trasy.','Pouze vlastní VM.','Ověřitelný výstup ip route.','net','beginner',path='net_ops')['id']
+        self.s.publish(c1,B,False,'Doplň detaily')
+        rev=self.s.revise(c1,A,'Základ sítí v2','Analyzuj lokální síťové rozhraní, DNS a trasy.','Pouze vlastní VM.','Ověřitelný výstup ip route.')
+        self.assertEqual((rev['status'],rev['revision']),('draft',2))
+        self.s.publish(c1,B,True,'Schváleno')
+        c2=self.s.create(A,'Pokročilé směrování','Nastav izolované směrování ve dvou síťových jmenných prostorech.','Pouze lokální netns.','Funkční ping mezi netns.','net','intermediate',prerequisite=c1,path='net_ops',external_platform='cylab_ctf',external_ref='cylab:net-02')['id']
+        self.s.publish(c2,B,True,'Schváleno')
+        # Prerequisite blocks c2 until c1 is solved.
+        with self.assertRaises(ValueError):self.s.submit(c2,C,'Pokus bez prerekvizity.')
+        p0=self.s.path_progress(C,'net_ops')[0]
+        self.assertEqual((p0['solved'],p0['total'],p0['next']['id']),(0,2,c1))
+        a1=self.s.submit(c1,C,'Kompletní řešení první výzvy.');self.s.grade(a1,B,True,'Skvělé')
+        p1=self.s.path_progress(C,'net_ops')[0]
+        self.assertEqual((p1['solved'],p1['next']['id']),(1,c2))
+        a2=self.s.submit(c2,C,'Kompletní řešení druhé výzvy.');self.assertGreater(a2,0)
+        b=CylabCtfBoundary.status()
+        self.assertFalse(b['enabled']);self.assertEqual(b['state'],'disabled_missing_contract')
+    def test_open_lab_resource_requests(self):
+        cid=self.opened()
+        r1=self.s.create_lab_request(C,'sandbox','Potřebuji čistý Linux sandbox pro procvičení síťových úloh.',24,cid)
+        r2=self.s.create_lab_request(C,'network','Testování směrování mezi třemi kontejnery v izolaci.',12)
+        with self.assertRaises(ValueError):
+            self.s.create_lab_request(C,'ad_lab','Třetí souběžná žádost by měla být odmítnuta.',12)
+        with self.assertRaises(ValueError):self.s.review_lab_request(r1['id'],C,True,'Sám sobě')
+        approved=self.s.review_lab_request(r1['id'],B,True,'Připraveno k předání operátorovi CYLAB.')
+        self.assertEqual(approved['status'],'approved')
+        withdrawn=self.s.withdraw_lab_request(r2['id'],C)
+        self.assertEqual(withdrawn['status'],'withdrawn')
