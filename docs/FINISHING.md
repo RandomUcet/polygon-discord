@@ -47,3 +47,5 @@ Guard local retention increment: exact-ID owner preview and explicit minimizatio
 Guard drift recovery: current owner can explicitly acknowledge independently modified slowmode, preserving before/applied/observed values and closing the tracking slot without editing Discord. Does not extend containment to ACL lockdown; live verification required.
 
 Desk specialist consent withdrawal: requester/current owner confirmation, exact ACL reduction, durable pending state, explicit retry only after verified original ACL or local completion after verified target ACL. Permission projection fails closed during pending withdrawal. No content deletion, no retroactive regrant; live QA remains required.
+
+Staging launch guard: explicit non-production guild confirmation, separate installer and data paths, guild binding before SQLite initialization, refusal of unbound nonempty data or offline copies, distinct staging Compose project/volume. No live startup performed. Does not detect other hosts using the same token; owner must stop them.

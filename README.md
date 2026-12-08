@@ -32,6 +32,10 @@ These are offline/simulated-interaction checks, not live acceptance. CI covers P
 
 Feature documentation describes capabilities and limitations. Optional external feeds, infrastructure endpoints and event DM delivery are disabled by default; live verification required. No fake infrastructure metrics, no mandatory message content intent. Do not remove Administrator solely based on an offline projection.
 
+## Staging launch
+
+[Staging guide](docs/STAGING.md): the development entrypoints require an explicitly confirmed non-production guild, separate installer maps and guild-bound data. The known production guild is hard blocked before Discord login. Use a fresh private staging server and stop the existing bot before starting this candidate with the same application.
+
 ## State and release
 
 [Recovery](docs/RECOVERY.md) documents offline snapshot/verify/restore. Never commit tokens, private data, state or backups. Restore produces a separate directory and cannot undo Discord-side mutations. Do not start two hosts with different copies of the same state and token. Production rollout instructions will be finalized only after actual staging, backup/restore and rollback validation. No new installation or version is requested now.

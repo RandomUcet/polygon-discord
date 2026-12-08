@@ -60,3 +60,38 @@ class State:
             os.replace(tmp,self.path)
         finally:
             if os.path.exists(tmp):os.unlink(tmp)
+
+
+def staging_target(guild,confirmation,installer,data):
+    """Development-only live launch guard. Offline imports remain supported."""
+    if guild is None or confirmation is None or not installer or not data:
+        raise ValueError('Vývojová verze vyžaduje výslovné ID staging serveru, potvrzení a oddělené cesty.')
+    gid=snowflake(guild)
+    if gid==GUILD:raise ValueError('Vývojová verze nesmí být spuštěna na produkčním serveru.')
+    if snowflake(confirmation)!=gid:raise ValueError('Potvrzení staging serveru nesouhlasí.')
+    root=Path(data).resolve();install=Path(installer).resolve()
+    if root==install or root.is_relative_to(install) or install.is_relative_to(root):
+        raise ValueError('Staging data a instalační mapy musí být oddělené adresáře.')
+    if (root.parent/'upgrade-report.json').exists() or (root.parent/'manifest.json').exists():
+        raise ValueError('Offline migrační kopie nebo záloha není určena k přímému spuštění.')
+    load_install(install,gid)
+    if root.exists():
+        if not root.is_dir():raise ValueError('Staging data nejsou adresář.')
+        state=root/'state.json'
+        if state.is_symlink():raise ValueError('Staging stav nesmí být symbolický odkaz.')
+        if state.exists():State(state,gid)
+        elif any(p.name!='.runtime.lock' for p in root.iterdir()):
+            raise ValueError('Neprázdná data bez ověřeného ID serveru nelze spustit.')
+    return gid,install,root
+
+def bind_staging_state(root,gid):
+    """Called under exclusive_runtime before opening any database."""
+    state=root/'state.json'
+    if state.exists():
+        State(state,gid);return
+    if any(p.name!='.runtime.lock' for p in root.iterdir()):
+        raise ValueError('Neprázdná data bez ověřeného ID serveru nelze spustit.')
+    fd=os.open(state,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,'w') as stream:
+        json.dump({'guild':gid,'objects':{}},stream)
+        stream.flush();os.fsync(stream.fileno())
