@@ -59,7 +59,7 @@ class ContainmentService:
         if not self.bot.installed or not self.bot.is_ready() or g.id!=self.guild.id or g.unavailable:
             raise ValueError('Server není dostupný.')
         c=await asyncio.wait_for(self.bot.fetch_channel(cid),timeout=10)
-        if c.id!=cid or not self.audit.visible_public(c) or c.guild.id!=g.id:
+        if not isinstance(c,discord.TextChannel) or c.id!=cid or not self.audit.visible_public(c) or c.guild.id!=g.id:
             raise ValueError('Pouze spravovaný veřejný textový kanál.')
         return c
     async def owner(self,g,uid):
@@ -75,6 +75,7 @@ class ContainmentService:
             c=await self.channel(g,int(r['channel']))
             await self.owner(g,uid)
             if c.slowmode_delay!=old:raise ValueError('Hodnota se změnila. Bot ji nepřepíše.')
+            if not restore and (not self.audit.active() or self.store.guard.excluded([],c.id)):raise ValueError('Audit nebo pravidlo se změnilo.')
             if restore:self.store.transition(cid,expected,working,uid)
             await asyncio.wait_for(c.edit(slowmode_delay=new,reason=f'POLYGON Guard containment #{cid}'),timeout=15)
             checked=await self.channel(g,c.id)

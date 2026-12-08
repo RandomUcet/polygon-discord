@@ -24,7 +24,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 | MO-01 | M/U | Warn and timeout synthetic ordinary member; confirm hierarchy and explicit confirmation. Attempt action against owner/staff, self and higher roles; denied. |
 | MO-02 | U/M/A | Submit appeal; original actor cannot adjudicate own action; independent review records result without pretending to undo timeout. |
 | MO-03 | O/U/M | Activate audit in staging, verify 17 owned webhook destinations and read-only staff policy. Trigger sample events; verify no message contents or secrets; tamper ACL or add foreign webhook, delivery stops. |
-| MO-04 | O/U/M | Configure flood, mass mention and join burst in synthetic channels. Check threshold, cooldown, exemptions, incident review, default no sanctions and explicit warning mode. No live raids or real spam campaigns. |
+| MO-04 | O/U/M | Configure flood, mass mention and join burst in synthetic channels. Check threshold, cooldown, exemptions, incident review, default no sanctions and explicit warning mode. No live raids or real spam campaigns. Owner confirms synthetic raid and explicitly applies bounded slowmode to a public staging channel; verify restore, drift and ambiguous response without repeating mutations. |
 | MO-05 | O/U | Enable content intent only if approved; synthetic reserved .example domain denylist and benign links; test exact/subdomain match, no URL visit, no private text capture. Restore default policy. |
 | MO-06 | O | Preview retention; use synthetic aged receipts only. Verify exact owned webhook deletion, pinned/held/untracked/uncertain rows preserved. Do not delete real member data. |
 | ED-01 | E/M | Draft sourced article, independent approval, scheduled publication in staging. Remove reviewer role before send; block. Check no duplicate send after ambiguous failure or restart. Owner positively reconciles exact delivered message; reject mismatched message or revision. |
@@ -50,7 +50,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 - Events/opportunities: reviewed external opportunity catalogue implemented but not live verified; native discovery incomplete.
 - Challenges: actual authorized lab provisioning and curated content not verified.
 - Integrations: CYLAB/CloudStack and CzechCybertron coverage incomplete; actual optional endpoints not verified.
-- Guard: full native AutoMod replacement, raid lockdown, reputation coverage and invite attribution incomplete.
+- Guard: full native AutoMod replacement, raid lockdown beyond owner-confirmed per-channel slowmode, reputation coverage and invite attribution incomplete.
 - Privacy: full domain/backup retention policy; audit-copy policy is not enough.
 - Official artwork and actual client review outstanding.
 
