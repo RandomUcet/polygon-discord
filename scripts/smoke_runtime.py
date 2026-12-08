@@ -47,7 +47,10 @@ with tempfile.TemporaryDirectory() as tmp:
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
         assert {c.name for c in reports.commands}=={'moje','odznaky','souhrn','provoz','digest'}
         assert all(r.state=='disabled' for r in bot.GATEWAY.report().values())
-        assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','uzavrit','zpomalenit','obnovit','omezeni-overit','omezeni'}
+        assert {c.name for c in bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ).commands}=={'pravidla','nastavit','odkazy','domena','domeny','reakce','vyjimka','vyjimky','fronta','detail','minimalizovat','uzavrit','zpomalenit','obnovit','omezeni-overit','omezeni'}
+        guard=bot.bot.tree.get_command('guard',guild=bot.GUILD_OBJ)
+        assert {p.name for p in guard.get_command('minimalizovat').parameters}=={'cislo','potvrdit'}
+        assert {p.name for p in guard.get_command('omezeni-overit').parameters}=={'cislo','potvrdit','ponechat'}
         assert not any(r['enabled'] for r in bot.GUARD_STORE.rules().values())
         assert not bot.GUARD_LINKS
         assert not any(p['enabled'] for p in bot.DIGESTS.policies().values())
