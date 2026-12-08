@@ -39,7 +39,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'general' in visible:field('Potkej ostatní','Představ se, sdílej projekty nebo se zapoj do diskuse.',link(objects,'general','intro','show'))
         elif key=='learn':
             if 'help' in visible:field('Poradna','Zeptej se komunity, pokud potřebuješ poradit.',link(objects,'help'))
-            if 'archive' in visible:field('Znalostní katalog','**/znalosti hledat** — schválené materiály.\n**/znalosti pridat** — vlastní zdroj.',link(objects,'archive'))
+            if 'archive' in visible:field('Znalostní katalog','**/znalosti hledat** — schválené materiály.\n**/znalosti pridat** — vlastní zdroj.\n**/znalosti upravit** — oprava vráceného návrhu.',link(objects,'archive'))
             if 'challenges' in visible:field('Challenge Engine','**/vyzvy prehled** — praktické výzvy.\n**/vyzvy moje** — soukromý pokrok.',link(objects,'challenges'))
         elif key=='lab':
             if visible&{'projects','development','journal'}:field('Tvoříme společně','Projekty, vývoj a poznatky z laboratoře.',link(objects,'projects','development','journal'))

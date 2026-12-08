@@ -53,3 +53,5 @@ Staging launch guard: explicit non-production guild confirmation, separate insta
 Moderation security increment: raw fresh role IDs and ownership checks, verified member identity, bounded REST and uncertain cancelled timeout. No new commands or sanctions; existing live matrix remains required.
 
 Moderation accepted appeal lifecycle: dedicated queue, explicit independent remediation, durable warning invalidation or read-only verified inactive timeout, member-visible note and audit event. No automatic Discord timeout removal; legacy accepted appeals are included. Live QA remains required.
+
+Knowledge lifecycle: same-ID returned proposal revision with renewed consent, revision-bound moderation, explicit rights-review evidence, public mapped forum references verified without copying messages. Legacy approvals are labeled. Live role/forum and desktop/mobile verification remain required.

@@ -33,7 +33,7 @@ class KnowledgeUITests(unittest.IsolatedAsyncioTestCase):
         ch.permissions_for.return_value=SimpleNamespace(view_channel=visible)
         g=SimpleNamespace(id=guild_id,owner_id=99,get_channel=lambda cid:ch if cid==20 else None)
         return SimpleNamespace(guild=g,user=SimpleNamespace(id=uid,roles=[SimpleNamespace(id=r) for r in roles],pending=pending),
-            response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),send_modal=AsyncMock()))
+            response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),send_modal=AsyncMock(),defer=AsyncMock(),is_done=lambda:False),followup=SimpleNamespace(send=AsyncMock()),edit_original_response=AsyncMock())
 
     async def invoke(self,name,i,*args,**kwargs):
         await self.group.get_command(name).callback(i,*args,**kwargs)
@@ -90,3 +90,31 @@ class KnowledgeUITests(unittest.IsolatedAsyncioTestCase):
         await view.children[0].callback(i)
         i.response.send_modal.assert_awaited_once()
         self.assertEqual(self.store.listing(author=2),[])
+
+    async def test_returned_revision_modal_and_stale_review_denied(self):
+        cid=self.record['id']
+        reviewer=self.interaction(roles=(11,))
+        await self.invoke('posoudit',reviewer,cid,True)
+        stale=reviewer.response.send_message.call_args.kwargs['view']
+        self.store.review(cid,3,False,'Oprav')
+        owner=self.interaction(uid=1)
+        await self.invoke('upravit',owner,cid)
+        consent=owner.response.send_message.call_args.kwargs['view']
+        await consent.children[0].callback(owner)
+        modal=owner.response.send_modal.call_args.args[0]
+        self.assertEqual(modal.heading.default,'Síťový návod')
+        self.store.revise(cid,1,1,'Nový','Popis','https://example.org/new','','CC BY 4.0',True)
+        await stale.children[0].callback(reviewer)
+        self.assertEqual(self.store.get(cid)['status'],'pending')
+        self.assertEqual(self.store.get(cid)['revision'],2)
+    async def test_only_author_can_revise_returned(self):
+        self.store.review(self.record['id'],3,False,'Oprav')
+        i=self.interaction(uid=2)
+        await self.invoke('upravit',i,self.record['id'])
+        self.assertNotIn('view',i.response.send_message.call_args.kwargs)
+    async def test_wrong_guild_forum_link_cannot_be_approved(self):
+        r=self.store.submit(1,'Jiný','Popis','https://discord.com/channels/100000000000000001/100000000000000002','network','cs','reference','','Jen odkaz',True)
+        i=self.interaction(roles=(11,))
+        await self.invoke('posoudit',i,r['id'],True)
+        await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
+        self.assertEqual(self.store.get(r['id'])['status'],'pending')

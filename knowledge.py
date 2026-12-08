@@ -51,6 +51,9 @@ class Knowledge:
         CREATE UNIQUE INDEX IF NOT EXISTS knowledge_active_url ON knowledge(url)
           WHERE status IN ('pending','published');
         """)
+        existing={r['name'] for r in self.db.execute('PRAGMA table_info(knowledge)')}
+        for name,definition in [('revision','INTEGER NOT NULL DEFAULT 1'),('consented','INTEGER'),('rights_reviewed','INTEGER')]:
+            if name not in existing:self.db.execute(f'ALTER TABLE knowledge ADD COLUMN {name} {definition}')
         self.db.commit()
     def get(self,aid):
         row=self.db.execute('SELECT * FROM knowledge WHERE id=?',(aid,)).fetchone()
@@ -65,28 +68,45 @@ class Knowledge:
         try:
             self.db.execute('BEGIN IMMEDIATE')
             if self.db.execute("SELECT COUNT(*) FROM knowledge WHERE author=? AND status='pending'",(str(author),)).fetchone()[0]>=5:raise ValueError('Máš pět návrhů čekajících na posouzení.')
-            cur=self.db.execute("""INSERT INTO knowledge(author,title,summary,url,topic,language,kind,attribution,rights,created,updated)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?)""",(str(author),title,summary,url,topic,language,kind,attribution,rights,now,now))
+            cur=self.db.execute("""INSERT INTO knowledge(author,title,summary,url,topic,language,kind,attribution,rights,created,updated,consented)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",(str(author),title,summary,url,topic,language,kind,attribution,rights,now,now,now))
             self.db.commit();return self.get(cur.lastrowid)
         except sqlite3.IntegrityError:
             self.db.rollback();raise ValueError('Odkaz už je v katalogu nebo čeká na posouzení.') from None
         except Exception:
             self.db.rollback();raise
-    def review(self,aid,reviewer,approve,note=''):
+    def revise(self,aid,author,expected_revision,title,summary,url,attribution,rights,consent):
+        if consent is not True:raise ValueError('Bez výslovného souhlasu návrh nezměníme.')
+        title,summary=clean(title,100),clean(summary,700)
+        url=public_link(url);attribution,rights=clean(attribution,80,False),clean(rights,100)
+        now=int(time.time())
+        try:
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                row=self.get(aid)
+                if row['author']!=str(author) or row['status']!='returned' or row['revision']!=expected_revision:raise ValueError('Vrácený návrh nebo jeho revize už není dostupná.')
+                if self.db.execute("SELECT COUNT(*) FROM knowledge WHERE author=? AND status='pending'",(str(author),)).fetchone()[0]>=5:raise ValueError('Máš pět návrhů čekajících na posouzení.')
+                self.db.execute("UPDATE knowledge SET title=?,summary=?,url=?,attribution=?,rights=?,status='pending',reviewer=NULL,note=NULL,revision=revision+1,consented=?,rights_reviewed=NULL,updated=? WHERE id=?",(title,summary,url,attribution,rights,now,now,aid))
+        except sqlite3.IntegrityError:raise ValueError('Odkaz už je v katalogu nebo čeká na posouzení.') from None
+        emit(self.audit,'resources','resource_revised',object_id=aid)
+        return self.get(aid)
+    def review(self,aid,reviewer,approve,note='',expected_revision=None,rights_checked=False):
         note=clean(note,500,required=not approve)
         with self.db:
             row=self.get(aid)
             if row['author']==str(reviewer):raise ValueError('Vlastní návrh nemůžeš posoudit.')
-            if row['status']!='pending':raise ValueError('Návrh už není ve frontě.')
-            cur=self.db.execute("""UPDATE knowledge SET status=?,reviewer=?,note=?,updated=?
-            WHERE id=? AND status='pending' AND author<>?""",('published' if approve else 'returned',str(reviewer),note,int(time.time()),aid,str(reviewer)))
+            if row['status']!='pending' or (expected_revision is not None and row['revision']!=expected_revision):raise ValueError('Návrh nebo jeho revize už není ve frontě.')
+            if approve and rights_checked is not True:raise ValueError('Před schválením výslovně ověř licenci a oprávnění.')
+            now=int(time.time())
+            cur=self.db.execute("""UPDATE knowledge SET status=?,reviewer=?,note=?,updated=?,rights_reviewed=?
+            WHERE id=? AND status='pending' AND author<>? AND revision=?""",('published' if approve else 'returned',str(reviewer),note,now,now if approve else None,aid,str(reviewer),row['revision']))
             if cur.rowcount!=1:raise ValueError('Stav návrhu se mezitím změnil.')
-        if approve:emit(self.audit,'resources','resource_published',object_id=aid)
+        emit(self.audit,'resources','resource_published' if approve else 'resource_returned',object_id=aid)
         return self.get(aid)
-    def remove(self,aid,actor,staff=False):
+    def remove(self,aid,actor,staff=False,expected_revision=None):
         with self.db:
             row=self.get(aid)
-            if row['author']!=str(actor) and not staff:raise ValueError('Položka není dostupná.')
+            if (row['author']!=str(actor) and not staff) or (expected_revision is not None and row['revision']!=expected_revision):raise ValueError('Položka nebo její revize není dostupná.')
             self.db.execute('DELETE FROM knowledge WHERE id=?',(aid,))
         if row['status']=='published':emit(self.audit,'resources','resource_removed',object_id=aid)
     def search(self,query='',topic=None,language=None,page=1):

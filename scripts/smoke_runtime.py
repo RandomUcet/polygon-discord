@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
         e=bot.desk_embed(); assert len(e.fields)<=25 and len(e)<=6000
         for field in e.fields: assert len(field.name)<=256 and len(field.value)<=1024
         group=bot.bot.tree.get_command('znalosti',guild=bot.GUILD_OBJ)
-        assert {c.name for c in group.commands}=={'pridat','hledat','detail','moje','fronta','posoudit','odstranit'}
+        assert {c.name for c in group.commands}=={'pridat','upravit','hledat','detail','moje','fronta','posoudit','odstranit'}
         mod=bot.bot.tree.get_command('moderace',guild=bot.GUILD_OBJ)
         assert {c.name for c in mod.commands}=={'zasah','moje','fronta','detail','odvolani','posoudit','naprava','overit'}
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)

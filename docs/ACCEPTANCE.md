@@ -29,7 +29,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 | MO-06 | O | Preview retention; use synthetic aged receipts only. Verify exact owned webhook deletion, pinned/held/untracked/uncertain rows preserved. Also preview and explicitly minimize a synthetic dismissed incident aged 90 days; deny moderator, held, linked and containment-associated records. Verify audit event and unchanged source copies. Do not delete real member data. |
 | ED-01 | E/M | Draft sourced article, independent approval, scheduled publication in staging. Remove reviewer role before send; block. Check no duplicate send after ambiguous failure or restart. Owner positively reconciles exact delivered message; reject mismatched message or revision. |
 | ED-02 | E | Enable approved feed, verify real source response or clear disabled/unavailable state, dedup and reviewed draft; malformed response and timeout covered with controlled fixture. Use /observatory tyden and digest for a source-bound weekly selection, stale source denial, cross-feed denial, independent approval and no duplicate per feed/week. |
-| KN-01 | U/E | Submit resource with attribution and explicit consent; independent review, accent-insensitive search, duplicate link handling, removal and private pending items. |
+| KN-01 | U/E | Submit resource with attribution and explicit consent; independent review, accent-insensitive search, duplicate link handling, removal and private pending items. Return and revise under same ID, reject stale approval, confirm rights review, test current public forum post and reject foreign/private thread links. |
 | CO-01 | U/V/M | Suggest, review, vote once, decide, withdraw; no private data leaked. Test limits and denied unauthorized review. |
 | CO-02 | U/E/O | Prepare and review event, register/waitlist/leave, promotion and cancellation, optional private reminder, disabled DM handling; Verify external free opportunity draft, independent confirmation, official link, expiry and withdrawal; no Polygon registration. Native event discovery recorded separately. |
 | CO-03 | U/V/M | Starboard nomination threshold, author consent, independent review, edited-message revalidation, withdrawal; private achievement/scoreboard opt-in and no access escalation. |
@@ -46,7 +46,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 
 - Desk: explicit owner-controlled archive frees active capacity but is finite and not live verified; opt-in specialist routing implemented but not live verified; approved retention and moderation-case linkage remain incomplete; specialist consent withdrawal implemented, not live verified.
 - Editorial/Observatory: source-bound public weekly digest draft workflow implemented but not live verified; author revision and stale approval protection implemented; positive delivery reconciliation implemented; missing or ambiguous delivery stays blocked.
-- Knowledge: explicit licence and forum integration acceptance still outstanding.
+- Knowledge: explicit rights-review record, same-ID revision and verified public forum links implemented; live acceptance outstanding.
 - Events/opportunities: reviewed external opportunity catalogue implemented but not live verified; native discovery incomplete.
 - Challenges: actual authorized lab provisioning and curated content not verified.
 - Integrations: CYLAB/CloudStack and CzechCybertron coverage incomplete; actual optional endpoints not verified.
