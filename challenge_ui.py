@@ -90,15 +90,74 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         async def solve(self,i,button):
             if i.user.id!=self.uid or not participate(i) or staff(i):return await respond(i,'Formulář není dostupný.')
             await i.response.send_modal(Submit(self.uid,self.cid))
+        @discord.ui.button(label='Nápověda',style=discord.ButtonStyle.secondary)
+        async def hint(self,i,button):
+            if i.user.id!=self.uid or not participate(i):return await respond(i,'Nápověda není dostupná.')
+            from learning_practice import hint
+            try:r=store.get(self.cid)
+            except ValueError:return await respond(i,'Výzva není dostupná.')
+            if r['status']!='open':return await respond(i,'Výzva není dostupná.')
+            text=hint(store,self.cid)
+            await respond(i,text or 'K této výzvě zatím není připravena samostatná nápověda. Vycházej ze zadání a povoleného prostředí.')
+    class Practice(discord.ui.View):
+        def __init__(self,uid,path,answers=()):
+            super().__init__(timeout=300);self.uid=uid;self.path=path;self.answers=answers;self.used=False
+            from learning_practice import QUESTIONS
+            q=QUESTIONS[path][len(answers)]
+            for idx,choice in enumerate(q[1]):
+                b=discord.ui.Button(label=choice[:80],style=discord.ButtonStyle.secondary,row=idx)
+                async def pick(i,n=idx):
+                    if self.used or i.user.id!=self.uid or not participate(i):return await respond(i,'Procvičování není dostupné.')
+                    self.used=True;self.stop()
+                    answers=self.answers+(n,)
+                    correct=n==q[2]
+                    e=embed('Správně' if correct else 'Zkus si zapamatovat',q[3],TEAL if correct else GOLD,'LEARNING / PRACTICE')
+                    if len(answers)==len(QUESTIONS[self.path]):
+                        from learning_practice import record
+                        score=record(store,i.user.id,self.path,answers)
+                        e.add_field(name='Výsledek',value=f'{score}/{len(answers)} správně · nejlepší výsledek uložen',inline=False)
+                        e.add_field(name='Co dál',value='Procvičování neuděluje soutěžní body. Pokračuj praktickou výzvou ve studijní trase.',inline=False)
+                        v=discord.ui.View(timeout=180)
+                        again=discord.ui.Button(label='Zkusit znovu',style=discord.ButtonStyle.primary)
+                        async def retry(j):
+                            if j.user.id!=self.uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+                            nxt=Practice(self.uid,self.path)
+                            await j.response.edit_message(embed=nxt.card(),view=nxt)
+                        again.callback=retry;v.add_item(again)
+                    else:
+                        v=discord.ui.View(timeout=180)
+                        next_b=discord.ui.Button(label='Další otázka',style=discord.ButtonStyle.primary)
+                        async def advance(j):
+                            if j.user.id!=self.uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+                            nxt=Practice(self.uid,self.path,answers)
+                            await j.response.edit_message(embed=nxt.card(),view=nxt)
+                        next_b.callback=advance;v.add_item(next_b)
+                    await i.response.edit_message(embed=validate_embed(e),view=v)
+                b.callback=pick;self.add_item(b)
+        def card(self):
+            from learning_practice import QUESTIONS
+            q=QUESTIONS[self.path][len(self.answers)]
+            e=embed(PATHS[self.path][0],q[0],TEAL,'LEARNING / PRACTICE')
+            e.add_field(name='Otázka',value=f'{len(self.answers)+1}/{len(QUESTIONS[self.path])}')
+            return validate_embed(e)
+    @group.command(name='procvicit',description='Krátké procvičování s okamžitou zpětnou vazbou')
+    @app_commands.choices(trasa=[app_commands.Choice(name=v[0],value=k) for k,v in PATHS.items()])
+    async def practice(i:discord.Interaction,trasa:app_commands.Choice[str]):
+        if not participate(i):return await respond(i,'Procvičování není dostupné.')
+        v=Practice(i.user.id,trasa.value)
+        await i.response.send_message(embed=v.card(),view=v,ephemeral=True,allowed_mentions=none)
     class GradeModal(discord.ui.Modal):
         def __init__(self,uid,aid,accept):
             super().__init__(title=('Uznat řešení' if accept else 'Vrátit řešení')+f' #{aid}',timeout=300)
             self.uid=uid;self.aid=aid;self.accept=accept
-            self.fb=discord.ui.TextInput(label='Zpětná vazba pro řešitele',style=discord.TextStyle.paragraph,min_length=5,max_length=1000)
+            self.fb=discord.ui.TextInput(label='Co je správně / co chybí',style=discord.TextStyle.paragraph,min_length=5,max_length=550)
             self.add_item(self.fb)
+            self.next_step=discord.ui.TextInput(label='Doporučený další krok',style=discord.TextStyle.paragraph,min_length=5,max_length=350,required=not accept)
+            self.add_item(self.next_step)
         async def on_submit(self,i):
             if i.user.id!=self.uid or not staff(i):return await respond(i,'Hodnocení není dostupné.')
-            fb=self.fb.value
+            fb=self.fb.value.strip()
+            if self.next_step.value.strip():fb+='\n\nDalší krok: '+self.next_step.value.strip()
             def op(j):
                 store.grade(self.aid,j.user.id,self.accept,fb);return 'Hodnocení uloženo. Člen jej uvidí v detailu řešení.'
             await i.response.send_message(('Uznat řešení' if self.accept else 'Vrátit k dopracování')+f' #{self.aid}?\n'+safe(fb),view=Confirm(self.uid,op,staff),ephemeral=True,allowed_mentions=none)
@@ -186,6 +245,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             if j.user.id!=uid or not read(j):return await respond(j,'Žebříček není dostupný.')
             await board.callback(j)
         sb.callback=board_btn;v.add_item(sb)
+        pf=discord.ui.Button(label='Můj studijní přehled',style=discord.ButtonStyle.secondary,row=2)
+        async def portfolio_btn(j):
+            if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+            await open_portfolio(j)
+        pf.callback=portfolio_btn;v.add_item(pf)
         return validate_embed(e),v
     @group.command(name='prehled',description='Dostupné schválené výzvy')
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],obtiznost=[app_commands.Choice(name=v,value=k) for k,v in LEVELS.items()],trasa=[app_commands.Choice(name=v[0],value=k) for k,v in PATHS.items()])
@@ -200,9 +264,31 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         items=store.path_progress(i.user.id,trasa.value if trasa else None)
         e=embed('Challenge Engine | Studijní trasy','Postupuj systematicky od základů k pokročilým laboratorním výzvám.',TEAL,'LEARNING / PATHS')
         for p in items:
-            nxt=f"\nDoporučený další krok: **#{p['next']['id']} · {safe(p['next']['title'],80)}**" if p['next'] else ('\nTrasa dokončena.' if p['total'] else '\nZatím bez zveřejněných výzev.')
+            nxt=f"\nDoporučený další krok: **#{p['next']['id']} · {safe(p['next']['title'],80)}**" if p['next'] else ('\nTrasa dokončena.' if p['total'] and p['solved']==p['total'] else ('\nDalší krok zatím čeká na hodnocení nebo není dostupný.' if p['total'] else '\nZatím bez zveřejněných výzev.'))
             e.add_field(name=f"{p['title']} ({p['solved']}/{p['total']})",value=p['summary']+nxt,inline=False)
-        await i.response.send_message(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+        from learning_practice import progress
+        practice_scores=progress(store,i.user.id)
+        v=discord.ui.View(timeout=300)
+        uid=i.user.id
+        select=discord.ui.Select(placeholder='Procvičit znalosti ve studijní trase',options=[discord.SelectOption(label=PATHS[k][0],value=k,description=('Nejlepší výsledek: '+str(practice_scores[k]['best'])+'/3') if k in practice_scores else 'Tři otázky s okamžitou zpětnou vazbou') for k in PATHS])
+        async def start(j):
+            if j.user.id!=uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+            pv=Practice(uid,select.values[0])
+            await j.response.send_message(embed=pv.card(),view=pv,ephemeral=True,allowed_mentions=none)
+        select.callback=start;v.add_item(select)
+        drill=discord.ui.Button(label='Praktický trénink',style=discord.ButtonStyle.primary,row=2)
+        async def drills_cb(j):
+            if j.user.id!=uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+            await open_drills(j)
+        drill.callback=drills_cb;v.add_item(drill)
+        options=[discord.SelectOption(label=p['next']['title'][:100],description=p['title'][:100],value=str(p['next']['id'])) for p in items if p['next']]
+        if options:
+            nxt=discord.ui.Select(placeholder='Otevřít další výzvu',options=options,row=1)
+            async def open_next(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Výzva není dostupná.')
+                await detail.callback(j,int(nxt.values[0]))
+            nxt.callback=open_next;v.add_item(nxt)
+        await i.response.send_message(embed=validate_embed(e),view=v,ephemeral=True,allowed_mentions=none)
     @group.command(name='detail',description='Zadání výzvy a neveřejné odevzdání')
     async def detail(i:discord.Interaction,cislo:int):
         if not read(i):return await respond(i,'Výzva není dostupná.')
@@ -218,7 +304,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @group.command(name='fronta',description='Koncepty výzev nebo řešení k posouzení')
     async def queue(i:discord.Interaction,reseni:bool=False,strana:app_commands.Range[int,1,100]=1):
         if not staff(i):return await respond(i,'Fronta není dostupná.')
-        rows=store.attempts(pending=True,page=strana) if reseni else store.listing('draft',strana)
+        if reseni:return await open_review_queue(i,strana)
+        rows=store.listing('draft',strana)
         e=embed('Fronta hodnocení' if reseni else 'Koncepty výzev','Vyber položku ze seznamu nebo použij /vyzvy reseni a /vyzvy schvalit.',TEAL,'LEARNING / REVIEW')
         for r in rows:
             e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=LEVELS[r['level']],inline=False)
@@ -295,6 +382,12 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                         def op(x):store.withdraw(aid,x.user.id);return 'Text řešení byl odstraněn z aktivní evidence.'
                         await ev.response.send_message('Stáhnout vlastní čekající řešení?',view=Confirm(ev.user.id,op,participate),ephemeral=True,allowed_mentions=none)
                     wb.callback=wd_cb;av.add_item(wb)
+                if a['status']=='returned' and ch['status']=='open' and participate(j) and not staff(j):
+                    retry=discord.ui.Button(label='Dopracovat řešení',style=discord.ButtonStyle.primary)
+                    async def retry_cb(ev):
+                        if ev.user.id!=uid or not participate(ev) or staff(ev):return await respond(ev,'Řešení není dostupné.')
+                        await detail.callback(ev,ch['id'])
+                    retry.callback=retry_cb;av.add_item(retry)
                 await j.response.send_message(embed=validate_embed(ae),view=av if av.children else None,ephemeral=True,allowed_mentions=none)
             pick.callback=opened;v.add_item(pick)
         if participate(i):
@@ -305,7 +398,12 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 def op(x):store.visibility(x.user.id,target);return 'Viditelnost v žebříčku byla změněna.'
                 await j.response.send_message('Zveřejnit Discord účet, součet bodů a počet uznaných výzev v žebříčku?' if target else 'Skrýt výsledky ze žebříčku? Hodnocení zůstane zachované.',view=Confirm(j.user.id,op,participate),ephemeral=True,allowed_mentions=none)
             vb.callback=vis_cb;v.add_item(vb)
-        await i.response.send_message(embed=validate_embed(e),view=v if v.children else None,ephemeral=True,allowed_mentions=none)
+        pf=discord.ui.Button(label='Studijní přehled',style=discord.ButtonStyle.primary,row=2)
+        async def open_pf(j):
+            if j.user.id!=uid or not read(j):return await respond(j,'Přehled není dostupný.')
+            await open_portfolio(j)
+        pf.callback=open_pf;v.add_item(pf)
+        await i.response.send_message(embed=validate_embed(e),view=v,ephemeral=True,allowed_mentions=none)
     @group.command(name='reseni',description='Detail vlastního řešení nebo neveřejné hodnocení')
     async def attempt(i:discord.Interaction,cislo:int):
         if not read(i):return await respond(i,'Řešení není dostupné.')
@@ -423,12 +521,40 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 await j.response.send_message(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
             pick.callback=pick_req;v.add_item(pick)
         await i.response.send_message(embed=validate_embed(e),view=v if v.children else None,ephemeral=True,allowed_mentions=none)
+    @group.command(name='startovni-balicek',description='Vlastník: zkontrolovat a schválit vzdělávací balíček Polygonu')
+    @app_commands.choices(balicek=[app_commands.Choice(name='Základní výzvy',value='foundation-2026-01'),app_commands.Choice(name='Případové studie a projekty',value='case-studies-2026-01')])
+    async def starter_pack(i:discord.Interaction,potvrdit:bool=False,balicek:app_commands.Choice[str]|None=None):
+        if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():
+            return await respond(i,'Pouze vlastník serveru.')
+        from challenge_catalog import preview,install,PACK,pack_items
+        pack=balicek.value if balicek else PACK
+        import io
+        if not potvrdit:
+            await i.response.send_message(f'Balíček obsahuje {len(pack_items(pack))} výzev ve čtyřech trasách. Projdi celé zadání a kritéria v příloze; po schválení použij tento příkaz s potvrdit:true. Existující výzvy se nepřepisují.',file=discord.File(io.BytesIO(preview(pack).encode('utf-8')),filename=pack+'.txt'),ephemeral=True,allowed_mentions=none)
+            return
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            fresh=await bot.fetch_guild(guild.id)
+            actor=await i.guild.fetch_member(i.user.id)
+            if fresh.owner_id!=actor.id or actor.id!=i.user.id or actor.bot or actor.pending or actor.is_timed_out():return await respond(i,'Oprávnění vlastníka nelze ověřit.')
+            count=install(store,bot.user.id,actor.id,pack)
+        except (discord.HTTPException,ValueError) as exc:return await respond(i,'Balíček nebyl zaveden: '+type(exc).__name__)
+        await respond(i,(f'Zveřejněno {count} výzev.' if count else 'Vybraný balíček již existuje. Žádné výzvy nebyly přepsány.')+' Pro skutečné příspěvky ve fóru použij /vyzvy forum.')
+    from learning_review_ui import register as register_review
+    open_review_queue=register_review(store,embed,respond,staff,safe,GradeModal)
+    from learning_drills_ui import register as register_drills
+    open_drills=register_drills(group,store,embed,respond,participate)
+    from learning_journey_ui import register as register_journey
+    open_portfolio=register_journey(group,store,embed,respond,read,participate,lambda i:paths_cmd.callback(i,None),open_drills,lambda i,cid:detail.callback(i,cid))
     class ChallengePanel(discord.ui.View):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Prohlédnout výzvy',style=discord.ButtonStyle.primary,custom_id='polygon:challenges:browse:v1')
         async def browse(self,i,button):await listing.callback(i)
         @discord.ui.button(label='Můj pokrok',style=discord.ButtonStyle.secondary,custom_id='polygon:challenges:progress:v1')
         async def progress(self,i,button):await mine.callback(i)
+        # Keep the existing persistent panel IDs unchanged; new entry is in the path browser.
+    from challenge_forum_ui import register as register_forum
+    ChallengePanel.ForumView=register_forum(bot,group,guild,channels,store,card,respond,read,check_guild,lambda i,cid:detail.callback(i,cid))
     bot.tree.add_command(group,guild=guild)
     return group,ChallengePanel
 

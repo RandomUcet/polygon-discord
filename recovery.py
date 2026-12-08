@@ -198,7 +198,7 @@ INVENTORY={
     'culture.sqlite3':{'proposals':'updated','proposal_votes':None,'proposal_events':'created','highlights':'created','highlight_votes':'created','digest_policy':'changed','digests':'finished'},
     'voice.sqlite3':{'voice_rooms':'created','voice_pending':'created','voice_access':None},
     'events.sqlite3':{'events':'ends','event_regs':None,'event_notice_preferences':None,'event_notices':'finished','opportunities':'deadline','opportunity_reports':'created','opportunities_catalog':None},
-    'challenges.sqlite3':{'challenges':'created','attempts':'created','leaderboard_members':None,'lab_requests':'created','learning_resources':'updated','learning_progress':'updated','learning_catalog':None},
+    'challenges.sqlite3':{'challenges':'created','attempts':'created','leaderboard_members':None,'lab_requests':'created','learning_resources':'updated','learning_progress':'updated','learning_catalog':None,'challenge_catalog':None,'learning_practice':'updated','learning_drills':'updated','learning_preferences':'updated','challenge_forum':None,'challenge_review_claims':'expires'},
 }
 
 def inventory(root,guild):

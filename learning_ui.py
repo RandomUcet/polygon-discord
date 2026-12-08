@@ -208,6 +208,13 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
                     await bev.response.edit_message(embed=e2,view=v2,allowed_mentions=none)
                 await ev.response.edit_message(embed=resource_card(r,st),view=ResourceView(uid,r,st,go_back),allowed_mentions=none)
             psel.callback=p_cb;v.add_item(psel)
+        practice=discord.ui.Button(label='Praktické výzvy a trénink',style=discord.ButtonStyle.primary,row=2)
+        async def open_practice(ev):
+            if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')
+            group=bot.tree.get_command('vyzvy',guild=guild)
+            if group is None:return await respond(ev,'Výzvy nejsou dostupné.')
+            await group.get_command('pokrok').callback(ev)
+        practice.callback=open_practice;v.add_item(practice)
         back=discord.ui.Button(label='Zpět do katalogu',style=discord.ButtonStyle.secondary,row=2)
         async def back_cb(ev):
             if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')

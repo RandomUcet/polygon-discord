@@ -294,6 +294,9 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
             if notice:e.add_field(name='Výsledek akce',value=notice[:1000],inline=False)
             learning=deps.get('learning');knowledge=deps.get('knowledge');opps=deps.get('opportunities')
             e.add_field(name='Polygon Learning',value=f"Aktuálně zveřejněno: **{learning.count_published() if learning else 0}** zdrojů (startovní sada obsahuje 34 ověřených kurzů).",inline=False)
+            if deps.get('challenges'):
+                count=deps['challenges'].db.execute("SELECT COUNT(*) FROM challenges WHERE status='open'").fetchone()[0]
+                e.add_field(name='Praktické výzvy',value=f'{count} otevřených výzev · startovní sada 20 zadání',inline=False)
             n_know=knowledge.db.execute("SELECT COUNT(*) FROM knowledge WHERE status='published'").fetchone()[0] if knowledge else 0
             e.add_field(name='Znalostní báze',value=f"Aktuálně schváleno: **{n_know}** článků (startovní sada obsahuje 12 českých průvodců).",inline=False)
             n_opp=len(opps.list('public',0,1)) if opps else 0
@@ -718,6 +721,22 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                             return f'Zavedeno {n} nových příležitostí.' if n else 'Všechny startovní příležitosti již existují.'
                         await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Potvrdit zavedení příležitostí',do_o),allowed_mentions=none)
                     ob.callback=ob_cb;self.add_item(ob)
+                if deps.get('challenges'):
+                    cb=discord.ui.Button(label='Zavést výzvy (20)',style=discord.ButtonStyle.primary,row=1)
+                    async def cb_open(i):
+                        if i.user.id!=self.uid:return await respond(i,'Panel není dostupný.')
+                        lvl=await verify_operator(i,owner_only=True)
+                        if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
+                        from challenge_catalog import install,preview,PACK,CASE_PACK
+                        import io
+                        self.stop()
+                        e=embed('Praktické výzvy','Základní výzvy a případové studie ve čtyřech trasách. Zkontroluj přiložené zadání a kritéria. Existující výsledky se nemění.',SIGNAL_ORANGE,'CONTROL CENTRE / CONTENT')
+                        async def do_ch(ev):
+                            count=install(deps['challenges'],bot.user.id,ev.user.id,PACK)
+                            count+=install(deps['challenges'],bot.user.id,ev.user.id,CASE_PACK)
+                            return f'Zavedeno {count} výzev. Pro samostatné příspěvky ve fóru použij /vyzvy forum pro každý balíček.'
+                        await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Potvrdit zavedení výzev',do_ch),attachments=[discord.File(io.BytesIO((preview(PACK)+'\n\n'+preview(CASE_PACK)).encode('utf-8')),filename='polygon-vyzvy.txt')],allowed_mentions=none)
+                    cb.callback=cb_open;self.add_item(cb)
                 if deps.get('channels'):
                     bm=discord.ui.Button(label='Vizuální identita (náhled)',style=discord.ButtonStyle.secondary,row=2)
                     async def bm_cb(i):
