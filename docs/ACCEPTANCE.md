@@ -71,3 +71,5 @@ Moderation queue UX: compare scoped workload with filtered queues, select detail
 Guard interactive UX: check own-subject exclusion versus global capacity, aggregate raid visibility, filtered select/refresh/older IDs, stale selection and other member denial, and reject new link to an accepted appeal. No Discord mutations from navigation.
 
 Gateway contract evidence: run standalone check with no configured endpoint (exit 1, no network), approved endpoints (redacted result), known CYLAB 503 without timestamp (explicit degraded), stale positive source timestamps, and owner drift denial. No private student data or credentials in report; live endpoints still require operator-approved routes.
+
+Gateway Preview opt-in: with approved test routes, launch --gateway and confirm exact staging guild. Verify only the three allowlisted settings pass to runtime, no integration values reach installer, default wizard remains disabled and cancelled confirmation does not prompt for token or launch.

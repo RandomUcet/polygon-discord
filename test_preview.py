@@ -57,3 +57,31 @@ class PreviewTests(unittest.TestCase):
         with patch('sys.argv',['preview.py','--guild',str(T),'--check']),patch('builtins.input',return_value=str(T)),patch('preview.getpass.getpass',return_value='synthetic-token'),patch('preview.subprocess.run') as run:
             preview.main();run.assert_called_once()
             self.assertIn('--check',run.call_args.args[0])
+
+    def test_explicit_gateway_preserves_only_approved_runtime_variables(self):
+        self.maps()
+        settings={'POLYGON_CYRIS_ORIGIN':'https://example.invalid','POLYGON_INTRANET_ORIGIN':'https://cylab.invalid','POLYGON_GITHUB_RELEASE':'1','POLYGON_EVENT_DM':'1','POLYGON_GUARD_LINKS':'1','POLYGON_OBSERVATORY':'1','POLYGON_DATA':'/production','DISCORD_BOT_TOKEN':'old-token'}
+        with patch.dict(os.environ,settings,clear=True),patch('sys.argv',['preview.py','--guild',str(T),'--gateway']),patch('builtins.input',side_effect=[str(T),f'GATEWAY {T}']),patch('preview.getpass.getpass',return_value='synthetic-token'),patch('preview.subprocess.run') as run:
+            preview.main();run.assert_called_once()
+            env=run.call_args.kwargs['env']
+            self.assertEqual({k:v for k,v in env.items() if k.startswith('POLYGON_')},{k:settings[k] for k in preview.GATEWAY_KEYS})
+            self.assertEqual(env['DISCORD_TOKEN'],'synthetic-token')
+            self.assertNotIn('DISCORD_BOT_TOKEN',env)
+    def test_gateway_no_confirmation_never_reads_token_or_starts(self):
+        with patch.dict(os.environ,{'POLYGON_GITHUB_RELEASE':'1'},clear=True),patch('sys.argv',['preview.py','--guild',str(T),'--gateway']),patch('builtins.input',side_effect=[str(T),'wrong']),patch('preview.getpass.getpass') as token,patch('preview.subprocess.run') as run:
+            with self.assertRaises(ValueError):preview.main()
+            token.assert_not_called();run.assert_not_called()
+    def test_gateway_settings_not_forwarded_to_installer(self):
+        with patch.dict(os.environ,{'POLYGON_GITHUB_RELEASE':'1'},clear=True),patch('sys.argv',['preview.py','--guild',str(T),'--gateway']),patch('builtins.input',side_effect=[str(T),f'GATEWAY {T}']),patch('preview.getpass.getpass',return_value='synthetic-token'),patch('preview.subprocess.run') as run:
+            def effect(args,**kw):
+                if str(self.inst/'install.py') in args and '--check' not in args:self.maps()
+            run.side_effect=effect;preview.main()
+            self.assertEqual(run.call_count,3)
+            for call in run.call_args_list[:2]:self.assertNotIn('POLYGON_GITHUB_RELEASE',call.kwargs['env'])
+            self.assertEqual(run.call_args_list[2].kwargs['env']['POLYGON_GITHUB_RELEASE'],'1')
+    def test_gateway_configuration_required_and_conflicting_modes_denied(self):
+        for env in ({},{'POLYGON_GITHUB_RELEASE':'0'},{'POLYGON_GITHUB_RELEASE':'yes'}):
+            with self.assertRaises(ValueError):preview.gateway_environment(env)
+        with patch('sys.argv',['preview.py','--guild',str(T),'--gateway','--check']),patch('preview.getpass.getpass') as token,patch('preview.subprocess.run') as run:
+            with self.assertRaises(SystemExit):preview.main()
+            token.assert_not_called();run.assert_not_called()

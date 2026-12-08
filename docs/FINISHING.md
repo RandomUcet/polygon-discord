@@ -83,3 +83,5 @@ Moderation workbench follow-through: interactive scoped case queues, exclusive I
 Guard workbench follow-through: interactive scoped incident selection, refresh, cursor and back navigation, fresh role checks and current filtered row, accepted-appeal linking restriction. No new automatic action or historical rewrite.
 
 Gateway contract recheck against actual CYRIS/CYLAB main: fixed observed timestamp-less CYLAB 503 handling, explicit source timestamps/age, standalone redacted one-batch diagnostic and fresh owner authorization. CTF API requires session RBAC; CloudStack/event contracts remain unverified, not simulated or scraped. Live endpoint validation remains required.
+
+Preview Gateway opt-in: only the three existing fixed adapter settings reach runtime after additional staging-guild confirmation; installer remains disconnected from integration config and other optional features stay disabled. No change to production guard.

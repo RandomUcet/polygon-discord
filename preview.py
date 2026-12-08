@@ -6,10 +6,21 @@ from core import GUILD,snowflake,load_install,staging_target
 from runtime_lock import exclusive_runtime
 
 ROOT=Path(__file__).resolve().parent
+GATEWAY_KEYS=('POLYGON_CYRIS_ORIGIN','POLYGON_INTRANET_ORIGIN','POLYGON_GITHUB_RELEASE')
 
 def clean_environment():
     # Ignore inherited production targets, optional integrations and old tokens.
     return {k:v for k,v in os.environ.items() if not k.startswith('POLYGON_') and k not in ('DISCORD_TOKEN','DISCORD_BOT_TOKEN','DISCORD_GUILD_ID','POLYGON_WEBHOOK_URL')}
+
+def gateway_environment(source):
+    # Only the three fixed read-only adapter settings can cross the Preview
+    # environment boundary. The runtime validates HTTPS origins and flags.
+    values={k:source[k] for k in GATEWAY_KEYS if k in source}
+    if not any(values.get(k,'') for k in GATEWAY_KEYS[:2]) and values.get('POLYGON_GITHUB_RELEASE','0')=='0':
+        raise ValueError('Nejprve nakonfiguruj alespoň jeden schválený Gateway adaptér.')
+    if values.get('POLYGON_GITHUB_RELEASE','0') not in ('0','1'):
+        raise ValueError('POLYGON_GITHUB_RELEASE musí být 0 nebo 1.')
+    return values
 
 def target(value,root=ROOT):
     gid=snowflake(value)
@@ -24,8 +35,10 @@ def main():
     if sys.version_info<(3,11):raise ValueError('Použij Python 3.11–3.13.')
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--guild',help='ID nového soukromého testovacího serveru')
-    p.add_argument('--invite',metavar='APPLICATION_ID',help='Pouze vypíše odkaz pro dočasnou instalaci')
-    p.add_argument('--check',action='store_true',help='Pouze read-only kontrola instalátoru; vyžaduje dočasný Administrator')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--invite',metavar='APPLICATION_ID',help='Pouze vypíše odkaz pro dočasnou instalaci')
+    mode.add_argument('--check',action='store_true',help='Pouze read-only kontrola instalátoru; vyžaduje dočasný Administrator')
+    mode.add_argument('--gateway',action='store_true',help='Výslovně povolí schválené read-only Gateway adaptéry z prostředí')
     a=p.parse_args()
     if a.invite:
         app=snowflake(a.invite)
@@ -35,6 +48,12 @@ def main():
     print('PREVIEW / pouze soukromý testovací server. Existující produkční server nepoužívej.')
     print('Použij existující aplikaci, ale nejprve zastav všechny ostatní procesy se stejným tokenem.')
     if input(f'Potvrď ID testovacího serveru {gid}: ').strip()!=str(gid):raise ValueError('Potvrzení nesouhlasí.')
+    gateway={}
+    if a.gateway:
+        gateway=gateway_environment(os.environ)
+        print('Gateway může číst pouze pevné cesty schválených HTTPS API a veřejné GitHub vydání. Ověř povolené síťové trasy; žádné další integrace se nezapnou.')
+        if input(f'Potvrď read-only Gateway zadáním GATEWAY {gid}: ').strip()!=f'GATEWAY {gid}':
+            raise ValueError('Gateway nebyl potvrzen.')
     token=getpass.getpass('Token existujícího bota (skrytý vstup): ').strip()
     if not token:raise ValueError('Chybí token.')
     env=clean_environment()
@@ -57,9 +76,9 @@ def main():
         if not marker.is_file():raise ValueError('Instalátor nedoložil ověření.')
     load_install(installer,gid)
     staging_target(gid,gid,installer,data)
-    print('Spouštím Preview; volitelné integrace, DM, content intent a automatické sankce jsou ve výchozím stavu vypnuté.')
+    print('Spouštím Preview; DM, content intent a automatické sankce jsou vypnuté. Gateway: '+('výslovně povolené adaptéry' if a.gateway else 'vypnuto')+'.')
     print('Po POLYGON ONLINE otevři /polygon nebo /zacni. Stop: Ctrl+C. Produkční proces spusť až po ukončení Preview.')
-    subprocess.run([sys.executable,str(ROOT/'start.py'),'--guild',str(gid),'--installer',str(installer),'--data',str(data)],cwd=ROOT,env={**env,'DISCORD_TOKEN':token},check=True)
+    subprocess.run([sys.executable,str(ROOT/'start.py'),'--guild',str(gid),'--installer',str(installer),'--data',str(data)],cwd=ROOT,env={**env,**gateway,'DISCORD_TOKEN':token},check=True)
 
 if __name__=='__main__':
     try:main()
