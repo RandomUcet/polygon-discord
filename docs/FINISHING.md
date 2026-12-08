@@ -89,3 +89,5 @@ Preview Gateway opt-in: only the three existing fixed adapter settings reach run
 Desk workflow consistency: atomic transition/history, assigned priority, transactional transfer/triage checks, fresh owner and exact channel identity, bounded lifecycle REST. No new commands or changes to Discord retention policy.
 
 Desk staff workflow: complete prioritized paginated queue, status/own-assignment filters, current authority and exact case identity, own-requester workflow restriction, distinguish committed state from presentation failure. No new commands, no release packaging focus.
+
+Dynamic Voice: durable pending settings edits, owner-only explicit readback reconciliation and blocked cleanup during uncertainty, fresh owner and exact channel identity. Live voice behavior remains unverified.

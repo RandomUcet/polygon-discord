@@ -77,3 +77,5 @@ Gateway Preview opt-in: with approved test routes, launch --gateway and confirm 
 Desk regression: simulate history insert failure during claim/state/transfer/priority; verify no partial update. Deny unregistered transition and unclaimed priority even with override; deny wrong fetched channel identity, ownership drift and REST timeout. Actual live workflow still requires staging.
 
 Desk queue: compare all 40 active category children, priority ordering and own/status filters; reject foreign/mismatched IDs, missing local registration, drifted ACL and missing roles. Specialist cannot see base-only case counts. Verify presentation failure after committed workflow does not trigger a repeat or falsely report rollback. Requester with staff role cannot claim own case.
+
+Voice recovery: simulate lost response after rename/limit/lock, restart, deny additional changes and cleanup; owner previews and reconciles exact before/after without another edit. Deny unexpected state, wrong channel ID and owner drift.

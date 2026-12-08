@@ -1,5 +1,5 @@
 """Dynamic voice rooms scoped to a dedicated managed category."""
-import asyncio,logging
+import asyncio,logging,sqlite3
 import discord
 from discord import app_commands
 from voice import room_name,CAPACITY
@@ -32,8 +32,8 @@ class DynamicVoice:
     async def objects(self,g):
         cat_id,entry_id=self.state.get('voice_category'),self.state.get('voice_entry')
         if not cat_id or not entry_id:raise ValueError('Dynamic Voice zatím není aktivní.')
-        cat=await self.bot.fetch_channel(cat_id);entry=await self.bot.fetch_channel(entry_id)
-        if not isinstance(cat,discord.CategoryChannel) or not isinstance(entry,discord.VoiceChannel) or cat.guild.id!=g.id or entry.guild.id!=g.id or entry.category_id!=cat.id:
+        cat=await asyncio.wait_for(self.bot.fetch_channel(cat_id),10);entry=await asyncio.wait_for(self.bot.fetch_channel(entry_id),10)
+        if not isinstance(cat,discord.CategoryChannel) or not isinstance(entry,discord.VoiceChannel) or cat.id!=cat_id or entry.id!=entry_id or cat.guild.id!=g.id or entry.guild.id!=g.id or entry.category_id!=cat.id:
             raise ValueError('Konfigurace Dynamic Voice neodpovídá serveru.')
         if self.locked(g,cat) or self.locked(g,entry):raise ValueError('Vstupní místnost má změněná oprávnění.')
         return cat,entry
@@ -84,15 +84,18 @@ class DynamicVoice:
                 if (fresh.id in entry.voice_states and not fresh.bot and not fresh.pending and not fresh.is_timed_out()
                         and c.permissions_for(fresh).view_channel and c.permissions_for(fresh).connect):
                     await fresh.move_to(c,reason='POLYGON temporary voice room')
-            except (ValueError,discord.HTTPException,AttributeError):
+            except (ValueError,discord.HTTPException,AttributeError,asyncio.TimeoutError,sqlite3.Error):
                 LOG.warning('Dynamic Voice entry could not be completed; pending reservation preserved')
-    async def managed(self,g,r):
+    async def managed(self,g,r,allow_pending=False):
         if not r or not r['channel']:raise ValueError('Místnost není evidována.')
-        c=await self.bot.fetch_channel(int(r['channel']))
-        if not isinstance(c,discord.VoiceChannel) or c.guild.id!=g.id or c.category_id!=self.state.get('voice_category') or c.id==self.state.get('voice_entry'):
+        p=self.store.pending(r['key'])
+        if p and not allow_pending:raise ValueError('Místnost čeká na ověření vlastníkem serveru.')
+        c=await asyncio.wait_for(self.bot.fetch_channel(int(r['channel'])),10)
+        if not isinstance(c,discord.VoiceChannel) or c.id!=int(r['channel']) or c.guild.id!=g.id or c.category_id!=self.state.get('voice_category') or c.id==self.state.get('voice_entry'):
             raise ValueError('Místnost už není ve spravované kategorii.')
         self.locked(g,c)
-        if c.name!=r['name']:raise ValueError('Název místnosti byl změněn mimo bota. Nutná ruční kontrola.')
+        names=(p['before'],p['after']) if p and p['action']=='name' else (r['name'],)
+        if c.name not in names:raise ValueError('Název místnosti byl změněn mimo bota. Nutná ruční kontrola.')
         return c
     async def sweep(self,g):
         if g.id!=self.guild.id:return
@@ -100,13 +103,13 @@ class DynamicVoice:
             self.store.reset_observations();return
         async with self.lock:
             try:await self.objects(g)
-            except (ValueError,discord.HTTPException):return
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):return
             for r in self.store.all():
-                if not r['channel']:continue
+                if not r['channel'] or self.store.pending(r['key']):continue
                 try:c=await self.managed(g,r)
                 except discord.NotFound:
                     self.store.forget(r['key']);continue
-                except (ValueError,discord.HTTPException):continue
+                except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):continue
                 # Voice state cache is populated by the non-privileged voice_states intent.
                 if not self.store.observe(r['key'],bool(c.voice_states)):continue
                 if g.unavailable or not self.bot.is_ready():
@@ -127,8 +130,8 @@ class DynamicVoice:
             if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
         async def owner_context(i,allow_remote_unlock=False):
             if not eligible(i):raise ValueError('Služba není dostupná.')
-            g=i.guild;member=await g.fetch_member(i.user.id)
-            if member.bot or member.pending or member.is_timed_out():raise ValueError('Služba není dostupná.')
+            g=i.guild;member=await asyncio.wait_for(g.fetch_member(i.user.id),10)
+            if member.id!=i.user.id or member.bot or member.pending or member.is_timed_out():raise ValueError('Služba není dostupná.')
             await svc.objects(g)
             r=svc.store.by_owner(member.id)
             c=await svc.managed(g,r)
@@ -141,28 +144,23 @@ class DynamicVoice:
             async with svc.lock:
                 try:
                     g,c,r,m=await owner_context(i,allow_remote_unlock=action=='lock' and value is False)
-                    if action=='name':
-                        name=room_name(value)
-                        # Record the observed new name only after a successful REST readback.
-                        await c.edit(name=name,reason='POLYGON room owner rename')
-                        checked=await svc.bot.fetch_channel(c.id)
-                        if checked.name!=name:raise ValueError('Změnu názvu nelze ověřit. Kontaktuj správce.')
-                        svc.store.renamed(r['key'],name)
-                    elif action=='limit':
-                        if not 0<=value<=25:raise ValueError('Limit je 0–25 členů.')
-                        await c.edit(user_limit=value,reason='POLYGON room owner limit')
-                        checked=await svc.bot.fetch_channel(c.id)
-                        if checked.user_limit!=value:raise ValueError('Limit nelze ověřit.')
-                    elif action=='lock':
-                        await c.edit(overwrites=svc.base_acl(g,value),reason='POLYGON room owner lock')
-                        checked=await svc.bot.fetch_channel(c.id)
-                        if svc.locked(g,checked)!=value:raise ValueError('Zámek nelze ověřit.')
+                    if action in ('name','limit','lock'):
+                        before={'name':c.name,'limit':c.user_limit,'lock':svc.locked(g,c)}[action]
+                        after=room_name(value) if action=='name' else value
+                        if before==after:return await svc.respond(i,'Místnost již má požadované nastavení.')
+                        svc.store.begin_change(r['key'],action,before,after)
+                        kwargs={'name':{'name':after},'limit':{'user_limit':after},'lock':{'overwrites':svc.base_acl(g,after)}}[action]
+                        await asyncio.wait_for(c.edit(**kwargs,reason='POLYGON room owner settings'),15)
+                        checked=await svc.managed(g,r,allow_pending=True)
+                        observed={'name':checked.name,'limit':checked.user_limit,'lock':svc.locked(g,checked)}[action]
+                        if observed!=after:raise ValueError('Změnu nelze ověřit. Čeká na ruční kontrolu.')
+                        svc.store.reconcile_change(r['key'],observed)
                     else:
-                        target=await g.fetch_member(value)
-                        if target.bot or target.pending or target.is_timed_out() or target.id not in c.voice_states:
+                        target=await asyncio.wait_for(g.fetch_member(value),10)
+                        if target.id!=value or target.bot or target.pending or target.is_timed_out() or target.id not in c.voice_states:
                             raise ValueError('Předat lze pouze přítomnému způsobilému členovi.')
                         svc.store.transfer(r['key'],m.id,target.id)
-                except (ValueError,discord.HTTPException) as exc:
+                except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:
                     return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Změnu nelze ověřit. Zkontroluj místnost, neopakuj naslepo.')
             await svc.respond(i,'Změna byla provedena.')
         class Control(discord.ui.View):
@@ -186,7 +184,7 @@ class DynamicVoice:
             e.add_field(name='Životnost a soukromí',value='Prázdná místnost se po nejméně dvou minutách smaže. Bot nezaznamenává zvuk ani historii účasti. Uzamčení není skrytí kanálu.',inline=False)
             try:
                 g,c,r,m=await owner_context(i,allow_remote_unlock=True)
-            except (ValueError,discord.HTTPException):
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):
                 await i.followup.send(embed=e,ephemeral=True,allowed_mentions=svc.none);return
             e.add_field(name='Tvoje místnost',value=c.mention+'\n'+('Uzamčena' if svc.locked(g,c) else 'Otevřena')+f' · {len(c.voice_states)} připojených · limit {c.user_limit or "bez limitu"}',inline=False)
             await i.followup.send(embed=e,view=Control(i.user.id),ephemeral=True,allowed_mentions=svc.none)
@@ -202,21 +200,51 @@ class DynamicVoice:
             if not potvrdit:return await svc.respond(i,'Aktivace vytvoří samostatnou kategorii a vstupní hlasový kanál. Existující kanály nezmění. Spusť příkaz s potvrdit:true.')
             await ack(i)
             try:
+                if not await server_owner(i):raise ValueError('Oprávnění nelze ověřit.')
                 if not i.guild.me.guild_permissions.manage_channels or not i.guild.me.guild_permissions.move_members:raise ValueError('Bot potřebuje Manage Channels a Move Members.')
                 cat,entry=await svc.install(i.guild)
-            except (ValueError,discord.HTTPException) as exc:return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Aktivaci nelze ověřit. Před opakováním zkontroluj stav.')
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Aktivaci nelze ověřit. Před opakováním zkontroluj stav.')
             await svc.respond(i,f'Služba je aktivní. Vstup: {entry.mention}.')
+        async def server_owner(i):
+            if not eligible(i) or i.user.id!=i.guild.owner_id:return False
+            try:
+                fresh=await asyncio.wait_for(svc.bot.fetch_guild(i.guild.id),10)
+                m=await asyncio.wait_for(i.guild.fetch_member(i.user.id),10)
+                return fresh.id==svc.guild.id and fresh.owner_id==i.guild.owner_id==m.id==i.user.id and not m.bot and not m.pending and not m.is_timed_out()
+            except (discord.HTTPException,asyncio.TimeoutError):return False
+        @group.command(name='overit-zmenu',description='Vlastník ověří rozpracované nastavení hlasové místnosti')
+        async def reconcile(i:discord.Interaction,klic:str,potvrdit:bool=False):
+            if not eligible(i) or i.user.id!=i.guild.owner_id:return await svc.respond(i,'Pouze vlastník serveru.')
+            await ack(i)
+            async with svc.lock:
+                if not await server_owner(i):return await svc.respond(i,'Oprávnění nelze ověřit.')
+                try:
+                    r=svc.store.get(klic);p=svc.store.pending(klic)
+                    if not r or not p:raise ValueError('Žádná rozpracovaná změna.')
+                    await svc.objects(i.guild)
+                    c=await svc.managed(i.guild,r,allow_pending=True)
+                    observed={'name':c.name,'limit':c.user_limit,'lock':svc.locked(i.guild,c)}[p['action']]
+                    if type(observed) is not type(p['before']) or observed not in (p['before'],p['after']):raise ValueError('Skutečný stav neodpovídá původní ani požadované hodnotě. Bot nic nezmění.')
+                    if not potvrdit:return await svc.respond(i,'Ověřen '+('požadovaný' if observed==p['after'] else 'původní')+' stav. Potvrď dokončení evidence přes potvrdit:true. Discord se nezmění.')
+                    applied=svc.store.reconcile_change(klic,observed)
+                except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Stav nelze ověřit.')
+            await svc.respond(i,'Evidence srovnána; '+('změna byla provedena.' if applied else 'změna se neprovedla.')+' Žádný další zásah do Discordu.')
         @group.command(name='diagnostika',description='Vlastník serveru zkontroluje rezervace a spravované místnosti')
         async def diagnostic(i:discord.Interaction):
             if not eligible(i) or i.user.id!=i.guild.owner_id:return await svc.respond(i,'Diagnostika je dostupná vlastníkovi serveru.')
+            await ack(i)
+            if not await server_owner(i):return await svc.respond(i,'Oprávnění nelze ověřit.')
             e=svc.embed('Dynamic Voice | Evidence',f'Místnosti a rezervace: {len(svc.store.all())}/{CAPACITY}. Neověřené rezervace se automaticky neopakují.',0x83B9AA,'OPERATIONS / VOICE')
-            for r in svc.store.all():e.add_field(name=r['key'],value=f"Vlastník {r['owner']} · "+(f"<#{r['channel']}>" if r['channel'] else 'Neověřená rezervace'),inline=False)
-            await i.response.send_message(embed=e,ephemeral=True,allowed_mentions=svc.none)
+            for r in svc.store.all():
+                p=svc.store.pending(r['key'])
+                e.add_field(name=r['key'],value=f"Vlastník {r['owner']} · "+(f"<#{r['channel']}>" if r['channel'] else 'Neověřená rezervace')+(' · změna čeká na /voice overit-zmenu' if p else ''),inline=False)
+            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=svc.none)
         @group.command(name='uvolnit-rezervaci',description='Vlastník ověří a odstraní rezervaci bez vytvořeného kanálu')
         async def release(i:discord.Interaction,klic:str):
             if not eligible(i) or i.user.id!=i.guild.owner_id:return await svc.respond(i,'Pouze vlastník serveru.')
             await ack(i)
             async with svc.lock:
+                if not await server_owner(i):return await svc.respond(i,'Oprávnění nelze ověřit.')
                 r=svc.store.get(klic)
                 if not r or r['channel']:return await svc.respond(i,'Tato rezervace není dostupná.')
                 try:
@@ -224,7 +252,7 @@ class DynamicVoice:
                     if any(c.name==r['name'] for c in await i.guild.fetch_channels()):
                         raise ValueError('Kanál s tímto názvem existuje. Nejdříve ověř jeho původ; bot jej nepřevezme ani nesmaže.')
                     svc.store.forget(klic)
-                except (ValueError,discord.HTTPException) as exc:return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Rezervaci nelze ověřit.')
+                except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await svc.respond(i,str(exc) if isinstance(exc,ValueError) else 'Rezervaci nelze ověřit.')
             await svc.respond(i,'Rezervace byla uvolněna. Žádný kanál nebyl odstraněn.')
         svc.bot.tree.add_command(group,guild=svc.guild)
         return group

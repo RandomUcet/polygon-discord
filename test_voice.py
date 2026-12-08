@@ -50,3 +50,23 @@ class VoiceTests(unittest.TestCase):
     def test_forget_releases_capacity(self):
         key=self.room()['key'];self.v.forget(key)
         self.assertIsNone(self.v.by_channel(100));self.v.reserve(1)
+
+    def test_pending_change_survives_restart_and_blocks_cleanup(self):
+        r=self.room();key=r['key'];new=room_name('Linux lab')
+        self.v.begin_change(key,'name',r['name'],new)
+        self.v.db.close();self.v=VoiceRooms(self.path)
+        self.assertEqual(self.v.pending(key)['after'],new)
+        self.assertFalse(self.v.observe(key,False,500))
+        with self.assertRaises(ValueError):self.v.transfer(key,1,2)
+        with self.assertRaises(ValueError):self.v.reconcile_change(key,'foreign')
+        self.assertTrue(self.v.reconcile_change(key,new))
+        self.assertEqual(self.v.get(key)['name'],new)
+        self.assertIsNone(self.v.pending(key))
+    def test_reconcile_original_value_without_repeating_mutation(self):
+        key=self.room()['key']
+        self.v.begin_change(key,'lock',False,True)
+        self.assertFalse(self.v.reconcile_change(key,False))
+        self.assertIsNone(self.v.pending(key))
+        self.v.begin_change(key,'limit',8,12)
+        with self.assertRaises(ValueError):self.v.reconcile_change(key,True)
+        self.v.forget(key);self.assertIsNone(self.v.pending(key))

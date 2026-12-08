@@ -24,7 +24,7 @@ class VoiceUITests(unittest.IsolatedAsyncioTestCase):
         self.channels={200:self.cat,201:self.entry,202:self.room}
         self.g.fetch_channels=AsyncMock(side_effect=lambda:list(self.channels.values()))
         self.g.create_voice_channel=AsyncMock(side_effect=self.create)
-        self.bot=SimpleNamespace(tree=self.tree,installed=True,is_ready=lambda:True,fetch_channel=AsyncMock(side_effect=lambda cid:self.channels[cid]))
+        self.bot=SimpleNamespace(tree=self.tree,installed=True,is_ready=lambda:True,fetch_channel=AsyncMock(side_effect=lambda cid:self.channels[cid]),fetch_guild=AsyncMock(return_value=self.g))
         self.state=SimpleNamespace(get=lambda k:{'voice_category':200,'voice_entry':201}.get(k))
         async def respond(i,text):
             if i.response.is_done():await i.followup.send(text,ephemeral=True)
@@ -124,3 +124,36 @@ class VoiceUITests(unittest.IsolatedAsyncioTestCase):
         self.room.voice_states[20]=object()
         await self.cmd('predat',self.interaction(),self.other)
         self.assertEqual(self.store.get(r['key'])['owner'],'20')
+
+    async def test_lost_rename_response_reconciled_without_second_edit(self):
+        r=self.track();self.room.voice_states={10:object()}
+        async def lost(**kwargs):
+            self.room.name=kwargs['name'];raise asyncio.TimeoutError()
+        self.room.edit.side_effect=lost
+        await self.cmd('nazev',self.interaction(),'Linux lab')
+        self.assertEqual(self.store.pending(r['key'])['action'],'name')
+        await self.cmd('nazev',self.interaction(),'Other lab')
+        self.room.edit.assert_awaited_once()
+        self.room.voice_states={};await self.svc.sweep(self.g)
+        self.room.delete.assert_not_awaited()
+        owner=self.make_member(99);self.members[99]=owner
+        await self.cmd('overit-zmenu',self.interaction(owner),r['key'],False)
+        self.assertIsNotNone(self.store.pending(r['key']))
+        await self.cmd('overit-zmenu',self.interaction(owner),r['key'],True)
+        self.assertIsNone(self.store.pending(r['key']))
+        self.assertEqual(self.store.get(r['key'])['name'],'「🎙」 Linux lab')
+        self.room.edit.assert_awaited_once()
+    async def test_reconcile_denies_owner_drift_and_foreign_state(self):
+        r=self.track();self.store.begin_change(r['key'],'limit',8,12)
+        owner=self.make_member(99);self.members[99]=owner
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=20)
+        await self.cmd('overit-zmenu',self.interaction(owner),r['key'],True)
+        self.assertIsNotNone(self.store.pending(r['key']))
+        self.bot.fetch_guild.return_value=self.g;self.room.user_limit=9
+        await self.cmd('overit-zmenu',self.interaction(owner),r['key'],True)
+        self.assertIsNotNone(self.store.pending(r['key']))
+        self.room.edit.assert_not_awaited()
+    async def test_wrong_channel_identity_denies_mutation(self):
+        self.track();self.room.voice_states={10:object()};self.room.id=999
+        await self.cmd('limit',self.interaction(),12)
+        self.room.edit.assert_not_awaited()
