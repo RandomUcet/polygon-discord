@@ -117,3 +117,25 @@ class ModerationTests(unittest.TestCase):
         self.m.finish(cid,True)
         for ticket in range(300,320):self.m.ticket_link(cid,ticket,4,20)
         with self.assertRaises(ValueError):self.m.ticket_link(cid,320,4,20)
+
+    def test_scoped_queue_and_cursor_match_workload(self):
+        own=self.m.create(4,1,'warning',0,'Test')['id']
+        authored=self.m.create(2,4,'warning',0,'Test')['id']
+        independent=self.m.create(3,1,'warning',0,'Test')['id']
+        for cid,uid in ((own,4),(authored,2),(independent,3)):self.m.appeal(cid,uid,'Test')
+        self.assertEqual([r['id'] for r in self.m.listing(queue='appeals',viewer=4)],[independent])
+        self.assertEqual(self.m.listing(queue='appeals',viewer=4,case_id=authored),[])
+        self.assertEqual([r['id'] for r in self.m.listing(queue='all',viewer=4,before=independent)],[authored])
+        self.assertEqual([r['id'] for r in self.m.listing(target=4)],[own])
+        self.assertEqual(self.m.listing(queue='all',viewer=4,case_id=own),[])
+        self.m.decide(independent,4,True,'Oprava')
+        self.assertEqual(self.m.listing(queue='appeals',viewer=4,case_id=independent),[])
+        self.assertEqual([r['id'] for r in self.m.listing(queue='remedies',viewer=4)],[independent])
+    def test_executing_visible_but_own_uncertain_not_reconciled(self):
+        cid=self.m.create(2,1,'timeout',5,'Test')['id']
+        self.assertEqual([r['id'] for r in self.m.listing(queue='uncertain',viewer=4)],[cid])
+        self.m.finish(cid,False)
+        with self.assertRaises(ValueError):self.m.reconcile(cid,2,True,'Vlastní')
+        self.assertEqual(self.m.get(cid)['status'],'uncertain')
+        for kwargs in ({'before':0},{'case_id':-1},{'page':True}):
+            with self.assertRaises(ValueError):self.m.listing(queue='all',**kwargs)

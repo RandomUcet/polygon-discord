@@ -111,6 +111,7 @@ class Moderation:
     def reconcile(self,cid,actor,applied,note):
         note=text(note)
         with self.db:
+            if self.get(cid)['target']==str(actor):raise ValueError('Vlastní případ musí ověřit jiný správce.')
             cur=self.db.execute("UPDATE sanctions SET status=?,updated=? WHERE id=? AND status='uncertain'",('applied' if applied else 'not_applied',int(time.time()),cid))
             if cur.rowcount!=1:raise ValueError('Pouze neověřený zásah lze ručně uzavřít.')
             self.event(cid,actor,'manual_verified' if applied else 'manual_not_applied',note)
@@ -178,15 +179,27 @@ class Moderation:
                 (cid,str(actor),outcome,note,int(time.time())))
             self.event(cid,actor,'remedy_'+outcome)
         return self.remedy(cid)
-    def listing(self,target=None,queue=None,page=1):
-        if not 1<=page<=100:raise ValueError('Neplatná strana.')
-        sql='SELECT s.* FROM sanctions s';params=[]
-        if target is not None:sql+=" WHERE s.target=? AND s.status='applied'";params.append(str(target))
-        elif queue=='appeals':sql+=" JOIN appeals a ON s.id=a.case_id WHERE a.status='pending'"
-        elif queue=='uncertain':sql+=" WHERE s.status='uncertain'"
-        elif queue=='remedies':sql+=" JOIN appeals a ON s.id=a.case_id LEFT JOIN moderation_remedies r ON s.id=r.case_id WHERE s.status='applied' AND a.status='accepted' AND r.case_id IS NULL"
-        elif queue=='all':pass
-        else:raise ValueError('Neplatný přehled.')
+    def listing(self,target=None,queue=None,page=1,viewer=None,before=None,case_id=None):
+        if type(page) is not int or not 1<=page<=100:raise ValueError('Neplatná strana.')
+        for value in (before,case_id):
+            if value is not None and (type(value) is not int or value<=0):raise ValueError('Neplatné číslo případu.')
+        sql='SELECT s.* FROM sanctions s';params=[];where=[]
+        if target is not None:
+            if queue is not None or viewer is not None:raise ValueError('Neplatný přehled.')
+            where.extend(('s.target=?',"s.status='applied'"));params.append(str(target))
+        elif queue=='appeals':
+            sql+=' JOIN appeals a ON s.id=a.case_id';where.append("a.status='pending'")
+        elif queue=='uncertain':where.append("s.status IN ('executing','uncertain')")
+        elif queue=='remedies':
+            sql+=' JOIN appeals a ON s.id=a.case_id LEFT JOIN moderation_remedies r ON s.id=r.case_id'
+            where.extend(("s.status='applied'","a.status='accepted'",'r.case_id IS NULL'))
+        elif queue!='all':raise ValueError('Neplatný přehled.')
+        if viewer is not None:
+            where.append('s.target<>?');params.append(str(viewer))
+            if queue in ('appeals','remedies'):where.append('s.actor<>?');params.append(str(viewer))
+        if before is not None:where.append('s.id<?');params.append(before)
+        if case_id is not None:where.append('s.id=?');params.append(case_id)
+        if where:sql+=' WHERE '+' AND '.join(where)
         return [dict(r) for r in self.db.execute(sql+' ORDER BY s.id DESC LIMIT 10 OFFSET ?',params+[(page-1)*10])]
     def history(self,cid):
         return [dict(r) for r in self.db.execute('SELECT * FROM moderation_events WHERE case_id=? ORDER BY id DESC LIMIT 20',(cid,))]

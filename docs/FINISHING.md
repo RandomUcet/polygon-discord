@@ -77,3 +77,5 @@ Onboarding polish: persistent Navigator entry from existing welcome message, per
 First-look readiness UX: explicit per-panel startup results and observation timestamp in /stav; Preview branch distinguished from historical runtime version. Bounded optional panel reconciliation, no false global all-panel readiness and no automatic overwrite of custom controls. Actual live panel QA still outstanding.
 
 Control Centre workload increment: expanded owner backlog, separate scoped moderator count-only workbench, fresh ownership and moderator raw-role checks; old digest schema stable. Live role and mobile/desktop acceptance remains open.
+
+Moderation workbench follow-through: interactive scoped case queues, exclusive ID cursor, private detail and back navigation with fresh role checks and stale-selection rejection; own-case reconciliation denied. Live validation remains outstanding.

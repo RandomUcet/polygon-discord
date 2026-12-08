@@ -65,3 +65,5 @@ Guard history: verify open/default and filtered closed records, page 200 in a sy
 First-look UX increment: old welcome panel upgrades in place with Navigator button; personal guide hides inaccessible mapped channels, role picker supports back/cancel/repeat without bypassing explicit confirmation, other member cannot operate its private view. Verify on desktop/mobile.
 
 Workload UI: verify owner grouped counts against synthetic pending moves, appeals, remedies, Guard and audit rows; moderator gets only scoped moderation counts, no own target or own-decision appeals, no Desk/other team totals. Revoke moderator role and change ownership; deny access. Unavailable schema must not appear as zero. Check desktop/mobile and synced command links.
+
+Moderation queue UX: compare scoped workload with filtered queues, select detail, refresh, browse older IDs, return, reject another user's component and stale appeal after another moderator decides it. Promoted subject sees only member-visible detail; cannot reconcile own case. No Discord mutation from navigation.

@@ -244,3 +244,50 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         i=self.interaction(self.target);await self.cmd('detail',i,cid)
         e=str(i.followup.send.call_args.kwargs['embed'].to_dict())
         self.assertNotIn('bezpečnostní hlášení',e);self.assertNotIn('safety_ticket_',e)
+
+    async def test_queue_selection_and_back_rechecks_staff(self):
+        cid=self.store.create(20,10,'warning',0,'Test')['id']
+        self.store.appeal(cid,20,'Nesouhlas')
+        i=self.interaction(self.reviewer);await self.cmd('fronta',i,app_commands.Choice(name='Odvolání',value='appeals'))
+        view=i.followup.send.call_args.kwargs['view'];view.children[0]._values=[str(cid)]
+        j=self.interaction(self.reviewer);await view.children[0].callback(j)
+        kw=j.followup.send.call_args.kwargs
+        self.assertIn(f'#{cid}',kw['embed'].title)
+        self.assertIn('/moderace posoudit',str(kw['embed'].to_dict()))
+        self.assertTrue(kw['ephemeral'])
+        self.reviewer._roles=[]
+        k=self.interaction(self.reviewer);await kw['view'].children[0].callback(k)
+        self.assertNotIn('embed',k.followup.send.call_args.kwargs)
+    async def test_stale_case_selection_denied(self):
+        cid=self.store.create(20,10,'warning',0,'Test')['id']
+        self.store.appeal(cid,20,'Test')
+        i=self.interaction(self.reviewer);await self.cmd('fronta',i,app_commands.Choice(name='Odvolání',value='appeals'))
+        v=i.followup.send.call_args.kwargs['view'];v.children[0]._values=[str(cid)]
+        self.store.decide(cid,40,True,'Oprava')
+        j=self.interaction(self.reviewer);await v.children[0].callback(j)
+        self.assertNotIn('embed',j.followup.send.call_args.kwargs)
+    async def test_queue_cursor_and_foreign_view_denied(self):
+        for _ in range(12):self.store.create(20,10,'warning',0,'Test')
+        i=self.interaction(self.reviewer);await self.cmd('fronta',i,app_commands.Choice(name='All',value='all'))
+        v=i.followup.send.call_args.kwargs['view']
+        self.assertEqual(len(v.children[0].options),10)
+        other=self.interaction(self.actor);await v.children[2].callback(other)
+        self.assertNotIn('embed',other.response.send_message.call_args.kwargs)
+        j=self.interaction(self.reviewer);await v.children[2].callback(j)
+        self.assertEqual([o.value for o in j.followup.send.call_args.kwargs['view'].children[0].options],['2','1'])
+    async def test_member_selects_own_case_only(self):
+        cid=self.store.create(20,10,'warning',0,'Test')['id']
+        self.store.create(30,10,'warning',0,'Jiný')
+        i=self.interaction(self.target);await self.cmd('moje',i)
+        v=i.response.send_message.call_args.kwargs['view']
+        self.assertEqual([o.value for o in v.children[0].options],[str(cid)])
+        v.children[0]._values=[str(cid)]
+        j=self.interaction(self.target);await v.children[0].callback(j)
+        self.assertNotIn('Interní identifikátory',str(j.response.send_message.call_args.kwargs['embed'].to_dict()))
+    async def test_promoted_subject_gets_member_detail_only(self):
+        cid=self.store.create(20,10,'warning',0,'Test')['id']
+        self.target.roles.append(self.admin);self.target._roles.append(self.admin.id)
+        self.target.guild_permissions=discord.Permissions.all()
+        i=self.interaction(self.target);await self.cmd('detail',i,cid)
+        card=str(i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertNotIn('Interní identifikátory',card);self.assertNotIn('Audit (poslední události)',card)

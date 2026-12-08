@@ -11,3 +11,5 @@ First-look onboarding: the existing welcome panel gains a persistent Navigator b
 Preview service status: /stav identifies the 3.0 development branch while retaining the historical runtime version, and reports the last startup result for all five managed entry panels. Existing custom content, missing maps, archived posts, unavailable results and timeouts are not counted as attached. Startup results are not continuous ACL or availability monitoring; an optional panel failure does not block unrelated commands. No private IDs or error payloads displayed.
 
 Operational UX: five grouped owner workload fields and a separate private four-field moderator workbench, direct synced command links, no identities or unrelated staff queues, no invented operational health. Existing digest format preserved.
+
+Moderation workbench now connects directly to private case selection, refresh, older-ID pagination and return from detail. Current filtered membership is checked before opening a selected case; action hints are based on existing commands, never a bypass of authorization. Personal and staff case content remain distinct.
