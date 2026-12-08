@@ -90,6 +90,62 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         async def solve(self,i,button):
             if i.user.id!=self.uid or not participate(i) or staff(i):return await respond(i,'Formulář není dostupný.')
             await i.response.send_modal(Submit(self.uid,self.cid))
+        @discord.ui.button(label='Nápověda',style=discord.ButtonStyle.secondary)
+        async def hint(self,i,button):
+            if i.user.id!=self.uid or not participate(i):return await respond(i,'Nápověda není dostupná.')
+            from learning_practice import hint
+            try:r=store.get(self.cid)
+            except ValueError:return await respond(i,'Výzva není dostupná.')
+            if r['status']!='open':return await respond(i,'Výzva není dostupná.')
+            text=hint(store,self.cid)
+            await respond(i,text or 'K této výzvě zatím není připravena samostatná nápověda. Vycházej ze zadání a povoleného prostředí.')
+    class Practice(discord.ui.View):
+        def __init__(self,uid,path,answers=()):
+            super().__init__(timeout=300);self.uid=uid;self.path=path;self.answers=answers;self.used=False
+            from learning_practice import QUESTIONS
+            q=QUESTIONS[path][len(answers)]
+            for idx,choice in enumerate(q[1]):
+                b=discord.ui.Button(label=choice[:80],style=discord.ButtonStyle.secondary,row=idx)
+                async def pick(i,n=idx):
+                    if self.used or i.user.id!=self.uid or not participate(i):return await respond(i,'Procvičování není dostupné.')
+                    self.used=True;self.stop()
+                    answers=self.answers+(n,)
+                    correct=n==q[2]
+                    e=embed('Správně' if correct else 'Zkus si zapamatovat',q[3],TEAL if correct else GOLD,'LEARNING / PRACTICE')
+                    if len(answers)==len(QUESTIONS[self.path]):
+                        from learning_practice import record
+                        score=record(store,i.user.id,self.path,answers)
+                        e.add_field(name='Výsledek',value=f'{score}/{len(answers)} správně · nejlepší výsledek uložen',inline=False)
+                        e.add_field(name='Co dál',value='Procvičování neuděluje soutěžní body. Pokračuj praktickou výzvou ve studijní trase.',inline=False)
+                        v=discord.ui.View(timeout=180)
+                        again=discord.ui.Button(label='Zkusit znovu',style=discord.ButtonStyle.primary)
+                        async def retry(j):
+                            if j.user.id!=self.uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+                            nxt=Practice(self.uid,self.path)
+                            await j.response.edit_message(embed=nxt.card(),view=nxt)
+                        again.callback=retry;v.add_item(again)
+                    else:
+                        v=discord.ui.View(timeout=180)
+                        next_b=discord.ui.Button(label='Další otázka',style=discord.ButtonStyle.primary)
+                        async def advance(j):
+                            if j.user.id!=self.uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+                            nxt=Practice(self.uid,self.path,answers)
+                            await j.response.edit_message(embed=nxt.card(),view=nxt)
+                        next_b.callback=advance;v.add_item(next_b)
+                    await i.response.edit_message(embed=validate_embed(e),view=v)
+                b.callback=pick;self.add_item(b)
+        def card(self):
+            from learning_practice import QUESTIONS
+            q=QUESTIONS[self.path][len(self.answers)]
+            e=embed(PATHS[self.path][0],q[0],TEAL,'LEARNING / PRACTICE')
+            e.add_field(name='Otázka',value=f'{len(self.answers)+1}/{len(QUESTIONS[self.path])}')
+            return validate_embed(e)
+    @group.command(name='procvicit',description='Krátké procvičování s okamžitou zpětnou vazbou')
+    @app_commands.choices(trasa=[app_commands.Choice(name=v[0],value=k) for k,v in PATHS.items()])
+    async def practice(i:discord.Interaction,trasa:app_commands.Choice[str]):
+        if not participate(i):return await respond(i,'Procvičování není dostupné.')
+        v=Practice(i.user.id,trasa.value)
+        await i.response.send_message(embed=v.card(),view=v,ephemeral=True,allowed_mentions=none)
     class GradeModal(discord.ui.Modal):
         def __init__(self,uid,aid,accept):
             super().__init__(title=('Uznat řešení' if accept else 'Vrátit řešení')+f' #{aid}',timeout=300)
@@ -200,9 +256,26 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         items=store.path_progress(i.user.id,trasa.value if trasa else None)
         e=embed('Challenge Engine | Studijní trasy','Postupuj systematicky od základů k pokročilým laboratorním výzvám.',TEAL,'LEARNING / PATHS')
         for p in items:
-            nxt=f"\nDoporučený další krok: **#{p['next']['id']} · {safe(p['next']['title'],80)}**" if p['next'] else ('\nTrasa dokončena.' if p['total'] else '\nZatím bez zveřejněných výzev.')
+            nxt=f"\nDoporučený další krok: **#{p['next']['id']} · {safe(p['next']['title'],80)}**" if p['next'] else ('\nTrasa dokončena.' if p['total'] and p['solved']==p['total'] else ('\nDalší krok zatím čeká na hodnocení nebo není dostupný.' if p['total'] else '\nZatím bez zveřejněných výzev.'))
             e.add_field(name=f"{p['title']} ({p['solved']}/{p['total']})",value=p['summary']+nxt,inline=False)
-        await i.response.send_message(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+        from learning_practice import progress
+        practice_scores=progress(store,i.user.id)
+        v=discord.ui.View(timeout=300)
+        uid=i.user.id
+        select=discord.ui.Select(placeholder='Procvičit znalosti ve studijní trase',options=[discord.SelectOption(label=PATHS[k][0],value=k,description=('Nejlepší výsledek: '+str(practice_scores[k]['best'])+'/3') if k in practice_scores else 'Tři otázky s okamžitou zpětnou vazbou') for k in PATHS])
+        async def start(j):
+            if j.user.id!=uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+            pv=Practice(uid,select.values[0])
+            await j.response.send_message(embed=pv.card(),view=pv,ephemeral=True,allowed_mentions=none)
+        select.callback=start;v.add_item(select)
+        options=[discord.SelectOption(label=p['next']['title'][:100],description=p['title'][:100],value=str(p['next']['id'])) for p in items if p['next']]
+        if options:
+            nxt=discord.ui.Select(placeholder='Otevřít další výzvu',options=options,row=1)
+            async def open_next(j):
+                if j.user.id!=uid or not read(j):return await respond(j,'Výzva není dostupná.')
+                await detail.callback(j,int(nxt.values[0]))
+            nxt.callback=open_next;v.add_item(nxt)
+        await i.response.send_message(embed=validate_embed(e),view=v,ephemeral=True,allowed_mentions=none)
     @group.command(name='detail',description='Zadání výzvy a neveřejné odevzdání')
     async def detail(i:discord.Interaction,cislo:int):
         if not read(i):return await respond(i,'Výzva není dostupná.')

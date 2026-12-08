@@ -114,6 +114,8 @@ class Challenges:
         ):
             if name not in cols:self.db.execute(f'ALTER TABLE challenges ADD COLUMN {name} {defn}')
         self.db.commit()
+        from learning_practice import initialize
+        initialize(self.db)
     def get(self,cid):
         r=self.db.execute('SELECT * FROM challenges WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Výzva není dostupná.')
