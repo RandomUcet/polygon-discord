@@ -116,6 +116,10 @@ class Challenges:
         self.db.commit()
         from learning_practice import initialize
         initialize(self.db)
+        from learning_drills import initialize as initialize_drills
+        initialize_drills(self.db)
+        from challenge_catalog import initialize as initialize_catalog
+        initialize_catalog(self.db)
     def get(self,cid):
         r=self.db.execute('SELECT * FROM challenges WHERE id=?',(cid,)).fetchone()
         if not r:raise ValueError('Výzva není dostupná.')

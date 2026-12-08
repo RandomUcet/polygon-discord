@@ -268,6 +268,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             pv=Practice(uid,select.values[0])
             await j.response.send_message(embed=pv.card(),view=pv,ephemeral=True,allowed_mentions=none)
         select.callback=start;v.add_item(select)
+        drill=discord.ui.Button(label='Praktický trénink',style=discord.ButtonStyle.primary,row=2)
+        async def drills_cb(j):
+            if j.user.id!=uid or not participate(j):return await respond(j,'Procvičování není dostupné.')
+            await open_drills(j)
+        drill.callback=drills_cb;v.add_item(drill)
         options=[discord.SelectOption(label=p['next']['title'][:100],description=p['title'][:100],value=str(p['next']['id'])) for p in items if p['next']]
         if options:
             nxt=discord.ui.Select(placeholder='Otevřít další výzvu',options=options,row=1)
@@ -513,12 +518,15 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             count=install(store,bot.user.id,actor.id)
         except (discord.HTTPException,ValueError) as exc:return await respond(i,'Balíček nebyl zaveden: '+type(exc).__name__)
         await respond(i,f'Zveřejněno {count} výzev.' if count else 'Startovní balíček již existuje. Žádné výzvy nebyly přepsány.')
+    from learning_drills_ui import register as register_drills
+    open_drills=register_drills(group,store,embed,respond,participate)
     class ChallengePanel(discord.ui.View):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Prohlédnout výzvy',style=discord.ButtonStyle.primary,custom_id='polygon:challenges:browse:v1')
         async def browse(self,i,button):await listing.callback(i)
         @discord.ui.button(label='Můj pokrok',style=discord.ButtonStyle.secondary,custom_id='polygon:challenges:progress:v1')
         async def progress(self,i,button):await mine.callback(i)
+        # Keep the existing persistent panel IDs unchanged; new entry is in the path browser.
     bot.tree.add_command(group,guild=guild)
     return group,ChallengePanel
 

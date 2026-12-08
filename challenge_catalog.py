@@ -48,6 +48,10 @@ ITEMS=(
 def preview():
     return '\n\n'.join(f"{n}. {r[5]} | {PATHS[r[1]][0]} | {LEVELS[r[3]]}\nZadání: {r[6]}\nProstředí: {SCOPE}\nHodnocení: {r[7]}\nPrerekvizita: {r[4] or 'žádná'}" for n,r in enumerate(ITEMS,1))
 
+def initialize(db):
+    db.execute('CREATE TABLE IF NOT EXISTS challenge_catalog (pack TEXT NOT NULL, slug TEXT NOT NULL, challenge INTEGER NOT NULL UNIQUE REFERENCES challenges(id), PRIMARY KEY(pack,slug))')
+    db.commit()
+
 def install(store,author,reviewer):
     """Atomic owner-approved catalog; keep prior records, including retired ones."""
     author,reviewer=str(snowflake(author)),str(snowflake(reviewer))
@@ -55,7 +59,6 @@ def install(store,author,reviewer):
     db=store.db
     try:
         db.execute('BEGIN IMMEDIATE')
-        db.execute('CREATE TABLE IF NOT EXISTS challenge_catalog (pack TEXT NOT NULL, slug TEXT NOT NULL, challenge INTEGER NOT NULL UNIQUE REFERENCES challenges(id), PRIMARY KEY(pack,slug))')
         known={r[0]:r[1] for r in db.execute('SELECT slug,challenge FROM challenge_catalog WHERE pack=?',(PACK,))}
         if known:
             if set(known)!={r[0] for r in ITEMS}:raise ValueError('Neúplný katalog; nejprve ověř jeho stav.')
