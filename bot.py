@@ -1115,20 +1115,23 @@ from culture_ui import SEED_TEXT as IDEAS_SEED
 from challenge_ui import SEED_TEXT as CHALLENGE_SEED
 KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity Polygon. Použij tlačítka níže.'
 def rules_embed():
-    e=embed('Pravidla komunity','Polygon je otevřený prostor pro vzdělávání, výzkum a spolupráci. Tato pravidla platí pro všechny členy i členy týmu.',ACCENT,'ENTRY / RULES')
-    e.add_field(name='01  |  Chování v komunitě',value=(
-        '**1. Respekt.** Bez obtěžování, diskriminace, výhrůžek nebo ponižování. Nesouhlas řeš věcně.\n\n'
-        '**2. Obsah a komunikace.** Dodržuj účel kanálů. Bez spamu, zneužívání zmínek, nevyžádané reklamy, podvodů a explicitního sexuálního obsahu.\n\n'
-        '**3. Soukromí.** Nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace bez oprávnění.'),inline=False)
-    e.add_field(name='02  |  Odpovědná práce s technologiemi',value=(
-        '**4. Oprávnění.** Testuj výhradně vlastní nebo výslovně povolené izolované prostředí a dodržuj dohodnutý rozsah. Bez neoprávněného přístupu k systémům.\n\n'
-        '**5. Odbornost.** Uváděj zdroje, respektuj licence, rozlišuj hypotézy od ověřených informací.\n\n'
-        '**6. Otevřenost.** Základní komunitní vzdělávání Polygonu je bezplatné; nevydávej neověřené nabídky za oficiální spolupráci.'),inline=False)
-    e.add_field(name='03  |  Moderování a odpovědnost',value=(
-        '**7. Pravidla platformy.** Dodržuj platné právní předpisy, [podmínky Discordu](https://discord.com/terms) a [pravidla komunity Discordu](https://discord.com/guidelines).\n\n'
-        '**8. Hlášení.** Problémy oznam moderátorům přes soukromý Community Desk. Neřeš citlivé případy veřejně.\n\n'
-        '**9. Přiměřenost.** Opatření se řídí závažností a okolnostmi, nikoli pevným počtem prohřešků. Rozhodnutí lze nechat přezkoumat.'),inline=False)
-    e.add_field(name='Potřebuješ pomoc?',value=f'<#{STATE.get("panel")}> · tlačítka níže',inline=False)
+    # Editorial composition: one reading column, stable numbering and meaningful emphasis.
+    copy=(
+        '*Pro všechny členy serveru, včetně členů týmu.*\n\n'
+        '`01`　**Respektuj ostatní.** Nesouhlas je v pořádku, obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
+        '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního sexuálního obsahu.\n\n'
+        '`03`　**Chraň soukromí.** Bez oprávnění nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace.\n\n'
+        '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří pouze do vlastních nebo výslovně povolených izolovaných prostředí, v dohodnutém rozsahu.\n\n'
+        '`05`　**Pracuj se zdroji.** Respektuj licence a odlišuj ověřené informace od domněnek.\n\n'
+        '`06`　**Nezneužívej jméno Polygonu.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+        '`07`　Dodržuj **platné právní předpisy** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
+        '`08`　**Citlivá hlášení řeš neveřejně.** K oznámení problému slouží Community Desk, nikoliv veřejný spor v chatu.\n\n'
+        '`09`　Moderátorská opatření musí být **přiměřená okolnostem**. Rozhodnutí lze nechat přezkoumat.\n\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        '*Při porušení pravidel se postupuje podle závažnosti případu; nikoli podle pevného počtu prohřešků.*'
+    )
+    e=embed('Pravidla serveru',copy,ACCENT,'ENTRY / RULES')
+    e.set_author(name='POLYGON  /  Community Safety')
     return validate_embed(e)
 
 class RulesPanel(discord.ui.View):
@@ -1146,7 +1149,7 @@ class RulesPanel(discord.ui.View):
     @discord.ui.button(label='Nahlásit problém',style=discord.ButtonStyle.primary,custom_id='polygon:rules:report:v1')
     async def report(self,i,button):
         if not self.valid(i):return await respond(i,'Neověřený panel.')
-        await respond(i,f'Přejdi do <#{STATE.get("panel")}> a vyber bezpečnostní nebo komunitní hlášení. Nesdílej citlivé údaje veřejně.')
+        await begin_ticket(i,'safety')
 
 async def publish_rules(g):
     async with bot.lock:
