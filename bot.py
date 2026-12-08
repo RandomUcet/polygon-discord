@@ -254,6 +254,8 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         current=await g.fetch_channels()
         for row in CASES.db.execute("SELECT d.id FROM desk_cases d JOIN desk_archive a ON a.id=d.id WHERE d.owner=? AND a.pending IS NOT NULL",(str(i.user.id),)):
             return await respond(i,'Předchozí ticket čeká na ověření přesunu.')
+        if CASES.db.execute('SELECT 1 FROM desk_cases d JOIN desk_routing r ON r.id=d.id WHERE d.owner=? AND r.revoking=1 LIMIT 1',(str(i.user.id),)).fetchone():
+            return await respond(i,'Předchozí ticket čeká na ověření odvolání souhlasu.')
         tickets=[c for c in current if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
         for c in tickets:
             if parse_ticket(c.topic)[0]==i.user.id:

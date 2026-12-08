@@ -34,6 +34,28 @@ class LocalPreflightTests(unittest.TestCase):
             self.assertEqual(ReadOnlyDesk(p).phase(CASE),'closed')
             self.assertEqual(digest(p),before)
 
+    def test_pending_specialist_revocation_fails_closed_without_snapshot_write(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'cases.sqlite3';c=Desk(p)
+            mapped={'Infrastructure':G+1,'Engineering':G+2}
+            c.save(CASE,'open');c.track(CASE,OWNER,'lab')
+            c.record_route(CASE,OWNER,'lab',mapped)
+            c.revoke_begin(CASE,OWNER,'lab',mapped);c.db.close()
+            before=digest(p);reader=ReadOnlyDesk(p)
+            with self.assertRaises(ValueError):reader.route(CASE,'lab',mapped)
+            self.assertIn(str(CASE),reader.pending_routes)
+            self.assertEqual(digest(p),before)
+    def test_legacy_routing_schema_remains_readable(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'cases.sqlite3';c=Desk(p)
+            mapped={'Infrastructure':G+1,'Engineering':G+2}
+            c.save(CASE,'open');c.track(CASE,OWNER,'lab')
+            c.record_route(CASE,OWNER,'lab',mapped)
+            c.db.execute('ALTER TABLE desk_routing DROP COLUMN revoking');c.db.commit();c.db.close()
+            before=digest(p)
+            self.assertEqual(ReadOnlyDesk(p).route(CASE,'lab',mapped),set(mapped.values()))
+            self.assertEqual(digest(p),before)
+
 class LivePreflightTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)

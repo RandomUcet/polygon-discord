@@ -84,6 +84,7 @@ async def inspect(client,guild,mapped,channels,state,desk):
     for key in desk.ids:
         c=by_id.get(int(key))
         placement=desk.archive_state(key)
+        if key in desk.pending_routes:finding('evidence případů',key,'odvolání souhlasu čeká na ověření')
         expected=state.get('cases_archive' if placement['location']=='archive' else 'cases')
         if placement['pending'] or not expected or not isinstance(c,discord.TextChannel) or c.category_id!=expected:
             finding('evidence případů',key,'kanál chybí, je přesunut nebo čeká na ověření')
