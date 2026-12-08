@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""POLYGON / in-place server redesign. Run beside the original install.py and state/."""
+"""CYLAB / in-place server redesign. Run beside the original install.py and state/."""
 import argparse, datetime, getpass, json, os, re, sys
 from pathlib import Path
 from builder import api, key, actual, desired, load_manifest
@@ -8,10 +8,10 @@ from config import CATEGORIES, SEEDS
 ROOT=Path(__file__).resolve().parent
 BITS.update(CREATE_PRIVATE_THREADS=36,USE_EMBEDDED_ACTIVITIES=39,SEND_VOICE_MESSAGES=46,SEND_POLLS=49,USE_EXTERNAL_APPS=50,PIN_MESSAGES=51,BYPASS_SLOWMODE=52,MENTION_EVERYONE=17,SEND_TTS_MESSAGES=12)
 # Keep all IDs, role names and channel types. No deletion, no new channels, no new roles.
-CAT=[('info','01 ━ POLYGON'),('commons','02 ━ KOMUNITA'),('knowledge','03 ━ ZNALOSTI'),('lab','04 ━ LABORATOŘ'),('network','05 ━ PŘÍLEŽITOSTI'),('feedback','06 ━ COMMUNITY DESK'),('staff','90 ━ PROVOZ'),('internal','91 ━ PROJEKTY')]
+CAT=[('info','01 ━ CYLAB'),('commons','02 ━ KOMUNITA'),('knowledge','03 ━ ZNALOSTI'),('lab','04 ━ LABORATOŘ'),('network','05 ━ PŘÍLEŽITOSTI'),('feedback','06 ━ COMMUNITY DESK'),('staff','90 ━ PROVOZ'),('internal','91 ━ PROJEKTY')]
 # Ordered keys within each category. Reuse channel IDs, no loss of history.
 ORDER={ 'info':['welcome','rules','news','directory'], 'commons':['general','discussion','intro','show','off','lobby','after'], 'knowledge':['help','archive','brief','security','talks'], 'lab':['projects','development','challenges','journal','labaccess','workroom'], 'network':['schools','opportunities','events','cct'], 'feedback':['suggestions','support'], 'staff':['staff-chat','modlog','discordupdates','editorial','staffvoice'], 'internal':['internal-chat','cylab','cyris','excon','beta'] }
-NAMES=dict(welcome='vítej',rules='pravidla',news='oznámení',directory='rozcestník',general='komunita',discussion='technologie',intro='představení',show='co-tvoříme',off='mimo-téma',lobby='Atrium',after='After Hours',help='poradna',archive='znalostní-báze',brief='polygon-brief',security='security-radar',talks='Workshop',projects='projekty',development='vývoj',challenges='výzvy-a-ctf',journal='lab-journal',labaccess='open-lab',workroom='Project Room',schools='školy-a-spolupráce',opportunities='příležitosti',events='kalendář-akcí',cct='czechcybertron',suggestions='nápady-a-feedback',support='kontakt-a-bezpečnost',**{'staff-chat':'koordinace','modlog':'moderace-log','discordupdates':'discord-updates','editorial':'redakce','staffvoice':'Operations','internal-chat':'polygon-team','cylab':'cylab','cyris':'cyris','excon':'czechcybertron-excon','beta':'beta-testing'})
+NAMES=dict(welcome='vítej',rules='pravidla',news='oznámení',directory='rozcestník',general='komunita',discussion='technologie',intro='představení',show='co-tvoříme',off='mimo-téma',lobby='Atrium',after='After Hours',help='poradna',archive='znalostní-báze',brief='cylab-brief',security='security-radar',talks='Workshop',projects='projekty',development='vývoj',challenges='výzvy-a-ctf',journal='lab-journal',labaccess='open-lab',workroom='Project Room',schools='školy-a-spolupráce',opportunities='příležitosti',events='kalendář-akcí',cct='czechcybertron',suggestions='nápady-a-feedback',support='kontakt-a-bezpečnost',**{'staff-chat':'koordinace','modlog':'moderace-log','discordupdates':'discord-updates','editorial':'redakce','staffvoice':'Operations','internal-chat':'cylab-team','cylab':'cylab','cyris':'cyris','excon':'czechcybertron-excon','beta':'beta-testing'})
 CHANNELS={c['key']:c for _,_,_,cs in CATEGORIES for c in cs}
 READ=set(['VIEW_CHANNEL','READ_MESSAGE_HISTORY'])
 WRITE=set(['SEND_MESSAGES','SEND_MESSAGES_IN_THREADS','CREATE_PUBLIC_THREADS','ATTACH_FILES','EMBED_LINKS','SEND_POLLS','ADD_REACTIONS','USE_APPLICATION_COMMANDS','USE_EXTERNAL_EMOJIS','USE_EXTERNAL_STICKERS'])
@@ -167,7 +167,7 @@ def run(call,gid,apply=False,storage=ROOT,confirm=True):
 def refresh_foundation(call,me,state):
     """Edit only original installer-authored messages; never create or delete posts."""
     ids=state['channels']; updated=0; skipped=[]
-    labels={'welcome':('POLYGON / START','Technologie patří všem.'),'rules':('POLYGON / COMMUNITY STANDARD','Pravidla komunity'),'directory':('POLYGON / DIRECTORY','Kam se vydat dál?'),'news':('POLYGON / BULLETIN','Oznámení'),'brief':('POLYGON / BRIEF','Technologie v souvislostech'),'security':('POLYGON / RADAR','Bezpečnostní přehled'),'journal':('POLYGON / LAB JOURNAL','Z laboratoře'),'labaccess':('POLYGON / OPEN LAB','Přístup do laboratoře'),'events':('POLYGON / EVENTS','Kalendář komunity'),'support':('POLYGON / COMMUNITY DESK','Potřebuješ pomoc?'),'intro':('POLYGON / COMMUNITY','Představ se'),'show':('POLYGON / SHOWCASE','Co právě tvoříš?')}
+    labels={'welcome':('CYLAB / START','Technologie patří všem.'),'rules':('CYLAB / COMMUNITY STANDARD','Pravidla komunity'),'directory':('CYLAB / DIRECTORY','Kam se vydat dál?'),'news':('CYLAB / BULLETIN','Oznámení'),'brief':('CYLAB / BRIEF','Technologie v souvislostech'),'security':('CYLAB / RADAR','Bezpečnostní přehled'),'journal':('CYLAB / LAB JOURNAL','Z laboratoře'),'labaccess':('CYLAB / OPEN LAB','Přístup do laboratoře'),'events':('CYLAB / EVENTS','Kalendář komunity'),'support':('CYLAB / COMMUNITY DESK','Potřebuješ pomoc?'),'intro':('CYLAB / COMMUNITY','Představ se'),'show':('CYLAB / SHOWCASE','Co právě tvoříš?')}
     for k,mid in state.get('messages',{}).items():
         if k not in labels or k not in SEEDS:continue
         path='/channels/'+ids[k]+'/messages/'+mid
@@ -175,10 +175,10 @@ def refresh_foundation(call,me,state):
         except RuntimeError as e:
             if 'HTTP 404' in str(e):skipped.append(k);continue
             raise
-        if not isinstance(old,dict) or old.get('author',{}).get('id')!=me['id'] or not any(e.get('footer',{}).get('text') in ('POLYGON / FOUNDATION / '+k.upper(),labels[k][0]) for e in old.get('embeds',[])):
+        if not isinstance(old,dict) or old.get('author',{}).get('id')!=me['id'] or not any(e.get('footer',{}).get('text') in ('CYLAB / FOUNDATION / '+k.upper(),labels[k][0],'POLYGON / FOUNDATION / '+k.upper(),labels[k][0].replace('CYLAB','POLYGON',1)) for e in old.get('embeds',[])):
             skipped.append(k);continue
         footer,title=labels[k];text=re.sub(r'\{([a-z-]+)\}',lambda m:ids[m.group(1)],SEEDS[k][1])
-        if k=='welcome':text='Otevřená česko-slovenská technologická komunita. Bezplatné znalosti, skutečné projekty a prostor zkoušet nové věci.\n\n**01 / ZORIENTUJ SE**\nPřečti si <#{rules}> a prohlédni <#{directory}>.\n\n**02 / NASTAV SI POLYGON**\nV Kanály a role vyber témata a upozornění.\n\n**03 / ZAPOJ SE**\nPřijď do <#{general}>, zeptej se v <#{help}> nebo ukaž, co tvoříš v <#{show}>.\n\n*Nemusíš být expert. Zvědavost stačí.*';text=re.sub(r'\{([a-z-]+)\}',lambda m:ids[m.group(1)],text)
+        if k=='welcome':text='Otevřená česko-slovenská technologická komunita. Bezplatné znalosti, skutečné projekty a prostor zkoušet nové věci.\n\n**01 / ZORIENTUJ SE**\nPřečti si <#{rules}> a prohlédni <#{directory}>.\n\n**02 / NASTAV SI CYLAB**\nV Kanály a role vyber témata a upozornění.\n\n**03 / ZAPOJ SE**\nPřijď do <#{general}>, zeptej se v <#{help}> nebo ukaž, co tvoříš v <#{show}>.\n\n*Nemusíš být expert. Zvědavost stačí.*';text=re.sub(r'\{([a-z-]+)\}',lambda m:ids[m.group(1)],text)
         color=0xE6C57C if k in ('welcome','rules','directory','news') else 0x81B9B0 if k in ('journal','labaccess') else 0xE18484 if k=='security' else 0x92B6DA
         embed={'title':title,'description':text,'color':color,'footer':{'text':footer}}
         previous=old.get('embeds',[{}])[0]

@@ -777,6 +777,22 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                         await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Schválit a zveřejnit pravidla',do_rules),allowed_mentions=none)
                     rb.callback=rb_open;self.add_item(rb)
                 if deps.get('channels'):
+                    nb=discord.ui.Button(label='Přejmenovat na CYLAB',style=discord.ButtonStyle.secondary,row=3)
+                    async def nb_cb(i):
+                        if i.user.id!=self.uid:return await respond(i,'Panel není dostupný.')
+                        lvl=await verify_operator(i,owner_only=True)
+                        if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
+                        from brand_migration import preview_names,apply_names
+                        plan=await preview_names(i.guild,bot.user.id,roles,deps['channels'],deps['state'])
+                        if not plan:return await respond(i,'Žádné známé staré názvy nevyžadují změnu.')
+                        self.stop()
+                        lines=[f"{x['before'] or '(bez přezdívky)'} → {x['after']}" for x in plan]
+                        e=embed('Přejmenování na CYLAB','\n'.join(lines)+'\n\nZachová ID, role, přiřazení a oprávnění. Vlastní názvy nemění.',SIGNAL_ORANGE,'CONTROL CENTRE / BRAND')
+                        async def do_names(ev):
+                            rows=await apply_names(ev.guild,bot.user.id,roles,deps['channels'],deps['state'],plan,Path(data_dir))
+                            return '\n'.join(rows)
+                        await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Potvrdit přejmenování',do_names),allowed_mentions=none)
+                    nb.callback=nb_cb;self.add_item(nb)
                     bm=discord.ui.Button(label='Vizuální identita (náhled)',style=discord.ButtonStyle.secondary,row=2)
                     async def bm_cb(i):
                         if i.user.id!=self.uid:return await respond(i,'Panel není dostupný.')

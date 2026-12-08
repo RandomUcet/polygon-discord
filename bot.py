@@ -639,7 +639,7 @@ async def help_command(i:discord.Interaction):
 async def status_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na CYLAB.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('CYLAB | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x313131,'SYSTEM / LIVE')
+    e=embed('CYLAB | Stav služeb','Aktuální údaje o provozu Discord aplikace. Nejde o monitoring laboratorní infrastruktury ani CYRIS.',0x313131,'SYSTEM / LIVE')
     e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
     e.add_field(name='Platforma',value=f'CYLAB 3.0 · jádro {VERSION}',inline=True)
     e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)

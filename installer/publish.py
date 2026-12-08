@@ -10,7 +10,7 @@ if not re.fullmatch(r'https://discord\.com/api(?:/v10)?/webhooks/\d{17,22}/[A-Za
 text=a.body.read_text(); colors={'bulletin':0xD4B16A,'brief':0x91B2D0,'security':0xDC7777,'lab':0x83B9AA,'events':0xCFB4E8,'open-lab':0x83B9AA}
 if a.source and not a.source.startswith('https://'):sys.exit('Source must be HTTPS')
 if len(a.title)>256 or len(text)>4000:sys.exit('Embed too long')
-e=dict(title=a.title,description=text,color=colors[a.kind],footer={'text':'POLYGON / '+a.kind.upper()})
+e=dict(title=a.title,description=text,color=colors[a.kind],footer={'text':'CYLAB / '+a.kind.upper()})
 if a.source:e['url']=a.source
 body={'embeds':[e],'allowed_mentions':{'parse':[]}}
 for _ in range(5):

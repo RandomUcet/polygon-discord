@@ -41,7 +41,9 @@ class PublicationHooks:
             if self.state.get(self.pending(service)):raise ValueError('Vydavatel čeká na ověření.')
             return None
         if channel.id!=self.target(g,service).id or channel.guild.id!=g.id:raise ValueError('Cíl vydavatele nesouhlasí.')
-        return await self.lookup(g,service,wid)
+        w=await self.lookup(g,service,wid)
+        if w.name!=IDENTITIES[service]:raise ValueError('Vydavatel čeká na přejmenování na CYLAB.')
+        return w
     async def provision(self,g,service):
         async with self.lock:
             c=self.target(g,service)

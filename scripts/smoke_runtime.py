@@ -25,6 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert rules.author.name=='CYLAB  /  Community Safety'
         e=bot.desk_embed(); assert not e.fields and len(e)<=6000
         assert len(bot.DirectoryPanel().children)==5
+        assert 'https://www.instagram.com/sposdk_cylab/' in bot.public_entry('directory').description
         for key in ('welcome','directory','ideas','events','challenges','knowledge','opportunities','labaccess'):
             assert len(bot.public_entry(key))<=6000
         for field in e.fields: assert len(field.name)<=256 and len(field.value)<=1024

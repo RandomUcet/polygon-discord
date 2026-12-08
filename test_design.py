@@ -5,7 +5,10 @@ from design import embed,footer,PALETTE,command_index,command_links,validate_emb
 from navigator import SECTIONS
 class DesignTests(unittest.TestCase):
     def test_existing_footer_identity(self):
-        self.assertEqual(footer('COMMUNITY SERVICES / 01'),'POLYGON  /  COMMUNITY SERVICES / 01  •  Technologie patří všem.')
+        from design import footer_matches,legacy_footer
+        self.assertEqual(footer('COMMUNITY SERVICES / 01'),'CYLAB  /  COMMUNITY SERVICES / 01  •  Technologie patří všem.')
+        self.assertTrue(footer_matches(legacy_footer('COMMUNITY SERVICES / 01'),'COMMUNITY SERVICES / 01'))
+        self.assertFalse(footer_matches('POLYGON / custom','COMMUNITY SERVICES / 01'))
     def test_palette(self):
         self.assertTrue(all(s.color in PALETTE for s in SECTIONS.values()))
         self.assertIn(embed('Test','Text').color.value,PALETTE)
