@@ -2,7 +2,7 @@
 import asyncio,logging
 import discord
 from core import snowflake
-from challenge_catalog import PACK
+from challenge_catalog import PACK,pack_items
 
 LOG=logging.getLogger('polygon.learning.forum')
 NONE=discord.AllowedMentions.none()
@@ -22,13 +22,14 @@ class ChallengeForum:
         c=g.get_channel(self.forum_id)
         if not isinstance(c,discord.ForumChannel) or c.guild.id!=g.id:raise ValueError('Fórum výzev není dostupné.')
         return c
-    def ids(self,cid=None):
+    def ids(self,cid=None,pack=PACK):
         if cid is not None:
             r=self.store.get(cid)
             if r['status']!='open':raise ValueError('Publikovat lze pouze otevřenou schválenou výzvu.')
             return [cid]
+        pack_items(pack)
         return [r[0] for r in self.store.db.execute("""SELECT c.id FROM challenge_catalog k
-            JOIN challenges c ON c.id=k.challenge WHERE k.pack=? AND c.status='open' ORDER BY c.id""",(PACK,))]
+            JOIN challenges c ON c.id=k.challenge WHERE k.pack=? AND c.status='open' ORDER BY c.id""",(pack,))]
     def row(self,cid):
         return self.store.db.execute('SELECT * FROM challenge_forum WHERE challenge=?',(cid,)).fetchone()
     def mapped(self,thread_id):

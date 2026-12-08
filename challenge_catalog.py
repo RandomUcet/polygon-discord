@@ -45,29 +45,70 @@ ITEMS=(
   'Kontrola oprávnění ke konkrétnímu objektu a akci; bezpečné chyby; šest testů pokrývá vlastnictví, role a neautorizované požadavky.'),
 )
 
-def preview():
-    return '\n\n'.join(f"{n}. {r[5]} | {PATHS[r[1]][0]} | {LEVELS[r[3]]}\nZadání: {r[6]}\nProstředí: {SCOPE}\nHodnocení: {r[7]}\nPrerekvizita: {r[4] or 'žádná'}" for n,r in enumerate(ITEMS,1))
+# Each case has a concrete evidence set, expected deliverable and review criteria.
+CASE_PACK='case-studies-2026-01'
+CASE_ITEMS=(
+ ('risk-treatment','cyber_basics','other','advanced','restore-plan','Projekt: bezpečnost malé organizace',
+  'Fiktivní organizace má 24 zaměstnanců, 12 notebooků a NAS. VPN používá jen heslo, 4 notebooky nemají aktualizace 45 dní, záloha je na NAS a poslední ověřená obnova proběhla před 180 dny. Rozpočet: 30 000 Kč. Nabídky: MFA 8 000 Kč, správa aktualizací 12 000 Kč, oddělené zálohy 15 000 Kč, školení 5 000 Kč. Sestav prioritní plán v rozpočtu, uveď součet, zbytková rizika a měřitelné podmínky úspěchu. Max. 1800 znaků.',
+  'Rozpočet nepřekročen a správně sečten; prioritizace podložena daty; zbytková rizika explicitní; konkrétní kontrola MFA, aktualizací nebo obnovy. Alternativní zdůvodněné plány přijatelné.'),
+ ('continuity','cyber_basics','systems','advanced','risk-treatment','Projekt: plán kontinuity provozu',
+  'Fiktivní systém evidence musí fungovat v pracovní dny. Tolerance ztráty dat 2 h, tolerance výpadku 4 h. Záloha vzniká každé 4 h; poslední ověřená obnova databáze trvá 3 h, kontrola aplikace 90 min. Vyhodnoť RPO/RTO proti požadavkům. Navrhni úpravu intervalu záloh, obnovy a testů; sestav stručný postup při výpadku a podmínku návratu do provozu.',
+  'Odhaleny oba nesoulady: 4 h vs 2 h a 4,5 h vs 4 h. Návrh splňuje limity nebo doloží omezení; kontrola integrity, rozhodovací bod a ověřitelný test obnovy.'),
+ ('network-design','net_ops','net','advanced','permissions','Projekt: síť pro technologickou učebnu',
+  'Použij pouze dokumentační síť 198.51.100.0/24. Navrhni nepřekrývající se podsítě pro 50 studentů, 25 zařízení laboratoře, 12 správců a 6 serverů. Počítej s jednou adresou brány v každé síti. Uveď CIDR, bránu, použitelné rozsahy a rezervu. Navrhni pravidla oddělení sítí s výchozím zákazem, přístupem k výukové službě a administrací jen ze správcovské sítě. Bez živých síťových změn.',
+  'Platný VLSM, nejméně /26, /27, /28 a /28 pro skupiny v uvedeném pořadí při započtení brány; žádné překryvy; správná kapacita a rozumná segmentace, výchozí zákaz a ověřitelné kontroly.'),
+ ('outage','net_ops','systems','advanced','network-design','Případ: přerušená dostupnost služby',
+  'Fiktivní záznamy: 08:55 nasazení konfigurace; 09:00 monitor A hlásí HTTP 503; monitor B potvrzuje dostupnost DNS; 09:01 aplikace: database connection timeout; 09:02 databáze: CPU 12 %, disk 43 %, spojení od aplikace nezaznamenána; 09:03 firewall: zamítnuté spojení app → db:5432. Navrhni postup ověření, nejmenší bezpečnou nápravu, rollback a kontrolu po opravě. Nepracuj s reálnou sítí.',
+  'Korelace konfigurace, timeoutu a firewallu; oddělené hypotézy od zjištění; omezená náprava konkrétního povoleného toku, rollback a kontrola dostupnosti i neoprávněných toků.'),
+ ('correlation','dfir_lab','dfir','advanced','incident-report','Případ: korelace bezpečnostních událostí',
+  'Fiktivní logy: VPN 12:01 UTC login_success account=lab-a; aplikace 13:03 CET export_started account=lab-a; úložiště 12:04 UTC read 12 files; VPN 12:05 UTC logout; aplikace 13:06 CET export_failed. Všechny časy jsou z ledna a CET = UTC+1. Přepočítej časovou osu, popiš dvě možné interpretace, co nelze doložit, a jaké důkazy bys bezpečně zajistil. Odevzdej stručný incident report.',
+  'Správná časová osa 12:01, 12:03, 12:04, 12:05, 12:06 UTC; žádné neodůvodněné potvrzení úniku; alternativní hypotézy; konkrétní důkazní zdroje, integrita a omezení osobních údajů.'),
+ ('evidence-plan','dfir_lab','dfir','advanced','correlation','Projekt: předání digitálních důkazů',
+  'Tým obdržel tři fiktivní soubory: auth.log (2 MiB), access.csv (8 MiB), config.txt (4 KiB). První pracovník vytvořil kopie, ale nezapsal čas ani kontrolní součty. Druhý pracovník potřebuje provést analýzu. Navrhni evidenci předání, bezpečné oddělení originálů a pracovních kopií, postup ověření integrity a způsob zaznamenání dřívější mezery v evidenci. Vytvoř ukázkový anonymní záznam s jasně označenými zástupnými hodnotami.',
+  'Zachovány originály; ověření hashů a dokumentace aktuálního stavu; minulá mezera přiznána bez vymyšlených časů/hashů; evidován účel, předávající, příjemce a kontrola přístupu.'),
+ ('release-review','dev_sec','dev','advanced','review','Projekt: bezpečné vydání aplikace',
+  'Fiktivní release obsahuje změnu přístupových práv, databázovou migraci a novou závislost. CI: 42 unit testů PASS, 3 integrační testy FAIL, chybí test migrace ze staré databáze; bezpečnostní kontrola našla závislost se známou opravou. Navrhni rozhodnutí o vydání, podmínky GO/NO-GO, bezpečnou migraci, rollback a kontrolu po nasazení. Rozliš blokující nedostatky od odložitelných.',
+  'NO-GO zdůvodněno relevantními nedostatky; oprava a ověření závislosti; test autorizace, migrace a obnovy; konkrétní rollback a měřitelné podmínky vydání.'),
+ ('design-review','dev_sec','web','advanced','release-review','Projekt: návrh bezpečného týmového úložiště',
+  'Fiktivní aplikace má role student, mentor a správce. Student smí vidět vlastní odevzdání, mentor jen přidělená, správce spravuje přidělení; veřejný katalog nesmí obsahovat řešení. Navrhni matici oprávnění pro čtení, zápis, hodnocení a přidělení; popiš ochranu souborů, záznam změn bez obsahu řešení a 8 testů povolených i zakázaných akcí. Vše jako návrh, bez živých endpointů.',
+  'Explicitní matice a kontrola vlastnictví/přidělení pro každý objekt; nejmenší oprávnění, ochrana souborů a audit bez citlivého obsahu; minimálně osm konkrétních testů včetně nepovoleného přístupu mezi členy.'),
+)
+PACKS={PACK:ITEMS,CASE_PACK:CASE_ITEMS}
+
+def pack_items(pack):
+    if pack not in PACKS:raise ValueError('Neznámý vzdělávací balíček.')
+    return PACKS[pack]
+
+def preview(pack=PACK):
+    return '\n\n'.join(f"{n}. {r[5]} | {PATHS[r[1]][0]} | {LEVELS[r[3]]}\nZadání: {r[6]}\nProstředí: {SCOPE}\nHodnocení: {r[7]}\nPrerekvizita: {r[4] or 'žádná'}" for n,r in enumerate(pack_items(pack),1))
 
 def initialize(db):
     db.execute('CREATE TABLE IF NOT EXISTS challenge_catalog (pack TEXT NOT NULL, slug TEXT NOT NULL, challenge INTEGER NOT NULL UNIQUE REFERENCES challenges(id), PRIMARY KEY(pack,slug))')
     db.commit()
 
-def install(store,author,reviewer):
+def install(store,author,reviewer,pack=PACK):
     """Atomic owner-approved catalog; keep prior records, including retired ones."""
     author,reviewer=str(snowflake(author)),str(snowflake(reviewer))
     if author==reviewer:raise ValueError('Autor a schvalující musí být odlišní.')
+    items=pack_items(pack)
     db=store.db
     try:
         db.execute('BEGIN IMMEDIATE')
-        known={r[0]:r[1] for r in db.execute('SELECT slug,challenge FROM challenge_catalog WHERE pack=?',(PACK,))}
+        known={r[0]:r[1] for r in db.execute('SELECT slug,challenge FROM challenge_catalog WHERE pack=?',(pack,))}
         if known:
-            if set(known)!={r[0] for r in ITEMS}:raise ValueError('Neúplný katalog; nejprve ověř jeho stav.')
+            if set(known)!={r[0] for r in items}:raise ValueError('Neúplný katalog; nejprve ověř jeho stav.')
             db.commit();return 0
-        for slug,path,topic,level,pre,title,task,rubric in ITEMS:
-            if path not in PATHS or topic not in TOPICS or level not in LEVELS or slug in known or (pre and pre not in known):raise ValueError('Neplatná struktura katalogu.')
+        previous={}
+        if pack==CASE_PACK:
+            previous={r[0]:r[1] for r in db.execute('SELECT slug,challenge FROM challenge_catalog WHERE pack=?',(PACK,))}
+            if set(previous)!={r[0] for r in ITEMS}:raise ValueError('Nejprve schval základní balíček výzev.')
+        for slug,path,topic,level,pre,title,task,rubric in items:
+            if path not in PATHS or topic not in TOPICS or level not in LEVELS or slug in known or (pre and pre not in known and pre not in previous):raise ValueError('Neplatná struktura katalogu.')
+            prerequisite=known.get(pre,previous.get(pre))
+            if prerequisite is not None and store.get(prerequisite)['status']!='open':raise ValueError('Předchozí výzva není otevřená.')
             fields=(clean(title,100,3),clean(task,1800,20),clean(SCOPE,500,10),clean(rubric,1000,10))
-            cur=db.execute("INSERT INTO challenges(author,reviewer,title,task,scope,rubric,topic,level,status,note,created,prerequisite,path,revision) VALUES(?,?,?,?,?,?,?,?,'open',?,?,?, ?,1)",(author,reviewer,*fields,topic,level,'Vlastník schválil distribuovaný vzdělávací katalog '+PACK,int(time.time()),known.get(pre),path))
+            cur=db.execute("INSERT INTO challenges(author,reviewer,title,task,scope,rubric,topic,level,status,note,created,prerequisite,path,revision) VALUES(?,?,?,?,?,?,?,?,'open',?,?,?, ?,1)",(author,reviewer,*fields,topic,level,'Vlastník schválil distribuovaný vzdělávací katalog '+pack,int(time.time()),prerequisite,path))
             known[slug]=cur.lastrowid
-            db.execute('INSERT INTO challenge_catalog VALUES(?,?,?)',(PACK,slug,cur.lastrowid))
-        db.commit();return len(ITEMS)
+            db.execute('INSERT INTO challenge_catalog VALUES(?,?,?)',(pack,slug,cur.lastrowid))
+        db.commit();return len(items)
     except Exception:db.rollback();raise

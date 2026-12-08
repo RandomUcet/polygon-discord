@@ -3,6 +3,8 @@ import asyncio,sqlite3
 import discord
 from challenge_forum import ChallengeForum,BUTTON
 from core import snowflake
+from discord import app_commands
+from challenge_catalog import PACK,CASE_PACK
 
 def register(bot,group,guild,channels,store,card,respond,read,check_guild,open_detail):
     none=discord.AllowedMentions.none()
@@ -27,11 +29,12 @@ def register(bot,group,guild,channels,store,card,respond,read,check_guild,open_d
             return fresh.owner_id==actor.id==i.user.id and not actor.bot and not actor.pending and not actor.is_timed_out()
         except discord.HTTPException:return False
     @group.command(name='forum',description='Vlastník: zveřejnit schválené výzvy ve fóru bez duplicit')
-    async def publish(i:discord.Interaction,cislo:int|None=None,potvrdit:bool=False):
+    @app_commands.choices(balicek=[app_commands.Choice(name='Základní výzvy',value=PACK),app_commands.Choice(name='Případové studie',value=CASE_PACK)])
+    async def publish(i:discord.Interaction,cislo:int|None=None,potvrdit:bool=False,balicek:app_commands.Choice[str]|None=None):
         if not check_guild(i) or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
         await i.response.defer(ephemeral=True,thinking=True)
         if not await owner(i):return await respond(i,'Oprávnění vlastníka nelze ověřit.')
-        try:ids=service.ids(cislo);ch=service.target(i.guild)
+        try:ids=service.ids(cislo,balicek.value if balicek else PACK);ch=service.target(i.guild)
         except ValueError as exc:return await respond(i,str(exc))
         if not ids:return await respond(i,'Nejsou žádné otevřené startovní výzvy. Nejprve schval katalog.')
         if not potvrdit:

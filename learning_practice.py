@@ -24,6 +24,14 @@ QUESTIONS={
 }
 
 HINTS={
+ 'risk-treatment':'Nejprve rozhodni, které doložené riziko má největší dopad. Sečti ceny a nezapomeň na rizika odložených opatření.',
+ 'continuity':'RPO měří ztrátu změn, RTO čas návratu do provozu. Sečti obnovu i ověření aplikace.',
+ 'network-design':'Začni největší skupinou a započítej adresu brány. Zkontroluj nepřekrývající se hranice bloků.',
+ 'outage':'Odděl dostupnost názvu, aplikace a databáze. Propoj čas změny s konkrétním zamítnutým tokem.',
+ 'correlation':'Nejprve převáděj CET na UTC. Zahájený export není důkaz dokončeného exportu.',
+ 'evidence-plan':'Neznámé údaje označ jako neznámé. Zajisti současný stav a dokumentuj mezeru v evidenci.',
+ 'release-review':'Rozhoduj podle ověřitelných podmínek vydání, ne podle samotného počtu zelených testů.',
+ 'design-review':'Pro každý objekt a každou akci urči, kdo smí provést operaci a na základě jakého vztahu k objektu.',
  'asset-map':'Rozliš aktivum, hrozbu a opatření. Začni daty, která by bylo nejtěžší obnovit.',
  'phishing-triage':'Zaměř se na tlak na čas, způsob ověření odesílatele a žádost o druhý faktor.',
  'restore-plan':'Urči poslední použitelnou kopii před incidentem a spočítej čas mezi oběma událostmi.',

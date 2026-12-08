@@ -4,7 +4,7 @@ from core import snowflake
 from challenges import PATHS
 from learning_practice import QUESTIONS,progress as practice_progress
 from learning_drills import DRILLS,progress as drill_progress
-from challenge_catalog import PACK,ITEMS
+from challenge_catalog import PACK,ITEMS,CASE_PACK,CASE_ITEMS
 
 PATH_DRILLS={
  'cyber_basics':('rpo',),
@@ -36,6 +36,7 @@ def snapshot(store,member):
     passed={k for k in PATHS if practice.get(k,{}).get('best',-1)==len(QUESTIONS[k])}
     trained={k for k in DRILLS if drills.get(k,{}).get('completed',0)>0}
     catalog={r['slug']:r['challenge'] for r in store.db.execute('SELECT slug,challenge FROM challenge_catalog WHERE pack=?',(PACK,))}
+    cases={r['slug']:r['challenge'] for r in store.db.execute('SELECT slug,challenge FROM challenge_catalog WHERE pack=?',(CASE_PACK,))}
     milestones=[];paths=[]
     for p in store.path_progress(member):
         k=p['key'];slugs=[r[0] for r in ITEMS if r[1]==k]
@@ -43,8 +44,11 @@ def snapshot(store,member):
         expected=len(slugs)
         # A retired catalog task never revokes already accepted evidence.
         if expected and done==expected:milestones.append((k,'Dokončený základ · '+p['title']))
+        case_slugs=[r[0] for r in CASE_ITEMS if r[1]==k]
+        case_done=sum(cases.get(s) in solved for s in case_slugs)
+        if case_slugs and case_done==len(case_slugs):milestones.append(('case_'+k,'Dokončené případové studie · '+p['title']))
         paths.append({'key':k,'title':p['title'],'solved':p['solved'],'total':p['total'],
-                      'catalog_done':done,'catalog_total':expected,'next':p['next'],
+                      'catalog_done':done,'catalog_total':expected,'cases_done':case_done,'cases_total':len(case_slugs),'next':p['next'],
                       'quiz_best':practice.get(k,{}).get('best'),
                       'quiz_total':len(QUESTIONS[k]),
                       'drills_done':sum(d in trained for d in PATH_DRILLS[k]),
@@ -67,6 +71,7 @@ def report(data):
     for p in data['paths']:
         quiz='dosud neprocvičeno' if p['quiz_best'] is None else f"{p['quiz_best']}/{p['quiz_total']}"
         lines.extend(('',p['title'],f"Startovní výzvy: {p['catalog_done']}/{p['catalog_total']}",
+                      f"Případové studie: {p['cases_done']}/{p['cases_total']}",
                       'Nejlepší znalostní výsledek: '+quiz,
                       f"Typy tréninku zvládnuté alespoň jednou: {p['drills_done']}/{p['drills_total']}"))
     lines.extend(('','Milníky',*(name for _,name in data['milestones'])))
