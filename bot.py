@@ -82,7 +82,7 @@ class Polygon(discord.Client):
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel()); self.add_view(ChallengePanel.ForumView())
-        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel())
+        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel()); self.add_view(RulesPanel())
         # Never sync global commands or touch another guild.
         self.command_ids=command_index(await self.tree.sync(guild=GUILD_OBJ))
     async def on_ready(self):
@@ -168,6 +168,7 @@ async def sync_all_panels(g):
     for key in ENTRY_PANELS.views:
         status=await ENTRY_PANELS.existing(g,key)
         if status is not None:bot.panel_results[key]=status
+        else:bot.panel_results.setdefault(key,'not-configured')
     bot.panel_checked_at=discord.utils.utcnow()
     return dict(bot.panel_results)
 
@@ -175,6 +176,7 @@ async def initialize_entry_panels(g):
     async with bot.lock:
         await sync_all_panels(g)
         for key in ENTRY_PANELS.views:
+            if key=='rules':continue  # Community policy requires its own explicit approval.
             if bot.panel_results.get(key)=='already-current' and STATE.get('entry_'+key):
                 try:
                     status=await asyncio.wait_for(ENTRY_PANELS.refresh_known_legacy(g,key),timeout=30)
@@ -1112,10 +1114,50 @@ class OpenLabPanel(discord.ui.View):
 from culture_ui import SEED_TEXT as IDEAS_SEED
 from challenge_ui import SEED_TEXT as CHALLENGE_SEED
 KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity Polygon. Použij tlačítka níže.'
+def rules_embed():
+    e=embed('Pravidla komunity','Polygon je otevřený prostor pro vzdělávání, výzkum a spolupráci. Tato pravidla platí pro všechny členy i členy týmu.',ACCENT,'ENTRY / RULES')
+    e.add_field(name='01  |  Chování v komunitě',value=(
+        '**1. Respekt.** Bez obtěžování, diskriminace, výhrůžek nebo ponižování. Nesouhlas řeš věcně.\n\n'
+        '**2. Obsah a komunikace.** Dodržuj účel kanálů. Bez spamu, zneužívání zmínek, nevyžádané reklamy, podvodů a explicitního sexuálního obsahu.\n\n'
+        '**3. Soukromí.** Nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace bez oprávnění.'),inline=False)
+    e.add_field(name='02  |  Odpovědná práce s technologiemi',value=(
+        '**4. Oprávnění.** Testuj výhradně vlastní nebo výslovně povolené izolované prostředí a dodržuj dohodnutý rozsah. Bez neoprávněného přístupu k systémům.\n\n'
+        '**5. Odbornost.** Uváděj zdroje, respektuj licence, rozlišuj hypotézy od ověřených informací.\n\n'
+        '**6. Otevřenost.** Základní komunitní vzdělávání Polygonu je bezplatné; nevydávej neověřené nabídky za oficiální spolupráci.'),inline=False)
+    e.add_field(name='03  |  Moderování a odpovědnost',value=(
+        '**7. Pravidla platformy.** Dodržuj platné právní předpisy, [podmínky Discordu](https://discord.com/terms) a [pravidla komunity Discordu](https://discord.com/guidelines).\n\n'
+        '**8. Hlášení.** Problémy oznam moderátorům přes soukromý Community Desk. Neřeš citlivé případy veřejně.\n\n'
+        '**9. Přiměřenost.** Opatření se řídí závažností a okolnostmi, nikoli pevným počtem prohřešků. Rozhodnutí lze nechat přezkoumat.'),inline=False)
+    e.add_field(name='Potřebuješ pomoc?',value=f'<#{STATE.get("panel")}> · tlačítka níže',inline=False)
+    return validate_embed(e)
+
+class RulesPanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    def valid(self,i):
+        return check_guild(i) and i.channel_id==CHANNELS.get('rules') and i.message is not None and i.message.id==STATE.get('entry_rules') and i.message.author.id==bot.user.id
+    @discord.ui.button(label='Moderování a odvolání',style=discord.ButtonStyle.secondary,custom_id='polygon:rules:moderation:v1')
+    async def moderation(self,i,button):
+        if not self.valid(i):return await respond(i,'Neověřený panel.')
+        e=embed('Moderování v Polygonu','Cílem je bezpečná komunita a přiměřená reakce na porušení pravidel.',ACCENT,'COMMUNITY / MODERATION')
+        e.add_field(name='Jak se postupuje',value='Tým posuzuje okolnosti. Evidované varování nebo dočasný timeout má konkrétní důvod. Závažné porušení může vyžadovat další opatření správců.',inline=False)
+        e.add_field(name='Přezkoumání rozhodnutí',value='Vlastní evidované případy najdeš přes **/moderace moje**. V detailu případu můžeš podat odvolání. Přezkoumání provádí oprávněný hodnotitel; při uznání se eviduje náprava.',inline=False)
+        e.add_field(name='Kontakt',value=f'<#{STATE.get("panel")}> · soukromý ticket. Pokud nemáš přístup, kontaktuj vedení dostupným způsobem.',inline=False)
+        await i.response.send_message(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    @discord.ui.button(label='Nahlásit problém',style=discord.ButtonStyle.primary,custom_id='polygon:rules:report:v1')
+    async def report(self,i,button):
+        if not self.valid(i):return await respond(i,'Neověřený panel.')
+        await respond(i,f'Přejdi do <#{STATE.get("panel")}> a vyber bezpečnostní nebo komunitní hlášení. Nesdílej citlivé údaje veřejně.')
+
+async def publish_rules(g):
+    async with bot.lock:
+        status=await ENTRY_PANELS.publish(g,'rules')
+        bot.panel_results['rules']=status
+        return status
+
 ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
     {'desk':TicketPanel,'welcome':WelcomeView,'ideas':IdeasPanel,'events':EventsPanel,'challenges':ChallengePanel,
-     'knowledge':KnowledgePanel,'opportunities':OpportunitiesPanel,'labaccess':OpenLabPanel},
-    {'desk':desk_embed,
+     'knowledge':KnowledgePanel,'opportunities':OpportunitiesPanel,'labaccess':OpenLabPanel,'rules':RulesPanel},
+    {'desk':desk_embed,'rules':rules_embed,
      'welcome':lambda:embed('Vítej v Polygonu','Otevřená česko-slovenská technologická komunita, bezplatné vzdělávání, výzvy a otevřená laboratoř. Vyber si další krok níže.',ACCENT,'ENTRY / WELCOME'),
      'ideas':lambda:embed('Komunitní návrhy','Prohlédni si návrhy, hlasuj a navrhni zlepšení Polygonu.',0x313131,'ENTRY / IDEAS'),
      'events':lambda:embed('Kalendář akcí','Bezplatné workshopy, setkání, registrace a události na Discordu.',ACCENT,'ENTRY / EVENTS'),
@@ -1124,13 +1166,13 @@ ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
      'opportunities':lambda:embed('Příležitosti pro studenty a komunitu','Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy.',ACCENT,'ENTRY / OPPORTUNITIES'),
      'labaccess':lambda:embed('Open Lab · CYLAB & Polygon','Izolovaná výuková prostředí a funkční modely pro praktický nácvik. Nikdy netestuj cizí ani živé produkční systémy.',ACCENT,'ENTRY / LABACCESS')},
     {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED,'knowledge':KNOWLEDGE_SEED},
-    brands={'welcome':'symbol','labaccess':'symbol','challenges':'symbol'})
+    brands={'welcome':'symbol','labaccess':'symbol','challenges':'symbol','rules':'symbol'})
 CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,
     'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
     'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
     'learning':LEARNING,'knowledge':KNOWLEDGE,'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY,'channels':CHANNELS,
-    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,
+    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,'rules_preview':rules_embed,'rules_publish':publish_rules,
     'flags':lambda:{
         'Uvítání nových členů':WELCOME,
         'Sledování příchodů členů':AUDIT_MEMBERS,

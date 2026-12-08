@@ -114,6 +114,7 @@ def validate_embed(e):
 PANEL_NAMES={
     'desk':'Community Desk',
     'welcome':'Vstupní panel',
+    'rules':'Pravidla komunity',
     'ideas':'Komunitní návrhy',
     'events':'Kalendář akcí',
     'challenges':'Výzvy a studijní trasy',

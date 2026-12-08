@@ -737,6 +737,20 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                             return f'Zavedeno {count} výzev. Pro samostatné příspěvky ve fóru použij /vyzvy forum pro každý balíček.'
                         await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Potvrdit zavedení výzev',do_ch),attachments=[discord.File(io.BytesIO((preview(PACK)+'\n\n'+preview(CASE_PACK)).encode('utf-8')),filename='polygon-vyzvy.txt')],allowed_mentions=none)
                     cb.callback=cb_open;self.add_item(cb)
+                if deps.get('rules_preview') and deps.get('rules_publish'):
+                    rb=discord.ui.Button(label='Pravidla komunity',style=discord.ButtonStyle.secondary,row=2)
+                    async def rb_open(i):
+                        if i.user.id!=self.uid:return await respond(i,'Panel není dostupný.')
+                        lvl=await verify_operator(i,owner_only=True)
+                        if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
+                        self.stop()
+                        e=deps['rules_preview']()
+                        e.add_field(name='Schválení vlastníkem',value='Zkontroluj celé znění. Zveřejní nový spravovaný panel v kanálu pravidel; staré zprávy nesmaže. Případné rozpory se stávajícími pravidly nejprve vyřeš.',inline=False)
+                        async def do_rules(ev):
+                            result=await deps['rules_publish'](ev.guild)
+                            return panel_lines({'rules':result},keys=('rules',))
+                        await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Schválit a zveřejnit pravidla',do_rules),allowed_mentions=none)
+                    rb.callback=rb_open;self.add_item(rb)
                 if deps.get('channels'):
                     bm=discord.ui.Button(label='Vizuální identita (náhled)',style=discord.ButtonStyle.secondary,row=2)
                     async def bm_cb(i):
@@ -969,7 +983,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         await i.followup.send(embed=render_tab('setup',lvl,panel_lines(res)),view=ControlView(i.user.id,'setup',lvl),ephemeral=True,allowed_mentions=none)
 
     @group.command(name='panel-pripojit',description='Vlastník: ověřit identitu panelu po přerušené inicializaci')
-    @app_commands.choices(panel=[app_commands.Choice(name=k,value=k) for k in ('desk','welcome','ideas','events','challenges','knowledge','opportunities','labaccess')])
+    @app_commands.choices(panel=[app_commands.Choice(name=k,value=k) for k in ('desk','welcome','ideas','events','challenges','knowledge','opportunities','labaccess','rules')])
     async def attach_panel(i:discord.Interaction,panel:app_commands.Choice[str],identifikator:str):
         lvl=await verify_operator(i,owner_only=True)
         if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
