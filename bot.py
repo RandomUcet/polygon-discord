@@ -1,8 +1,8 @@
-import asyncio, logging, os, sys, math
+import asyncio, logging, os, sys, math, sqlite3
 from editorial import Editorial
 from editorial_delivery import receipt_footer,matches as matches_delivery
 from publication_access import PublicationAccess
-from design import embed, GOLD as ACCENT, command_index, panel_lines, panels_complete
+from design import embed, GOLD as ACCENT, command_index, panel_lines, panels_complete, validate_embed, command_links
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
 from audit_sources import Sources
@@ -38,7 +38,7 @@ from intelligence_ui import register as register_intelligence
 from recognition_ui import register as register_recognition
 from culture_ui import register as register_culture, sync_ideas_panel
 from desk import Desk, PHASES, PRIORITIES, ROUTING, SPECIALISTS, route_ids,CATEGORY_LIMIT,category_usage
-from desk_ui import register as register_desk, ticket_acl, detect_acl, service_staff
+from desk_ui import register as register_desk, ticket_acl, detect_acl, service_staff, verified_queue_actor, queue_rows, queue_page
 from moderation import Moderation
 from moderation_ui import register as register_moderation
 from knowledge import Knowledge
@@ -390,30 +390,35 @@ async def case_action(i,action):
     if not closable(i):return await respond(i,'Tato akce je pouze pro pověřený tým v ticketu.')
     await i.response.defer(ephemeral=True,thinking=True)
     async with bot.lock:
-        c=await bot.fetch_channel(i.channel_id)
-        if not isinstance(c,discord.TextChannel) or c.guild.id!=GUILD_ID:return await respond(i,'Neplatný ticket.')
-        data=parse_ticket(c.topic)
-        if not data or c.category_id!=STATE.get('cases'):return await respond(i,'Neplatný ticket.')
-        actor=await i.guild.fetch_member(i.user.id)
-        fresh={r.id:r for r in await i.guild.fetch_roles()}
-        raw=set(actor._roles)
-        try:extra=CASES.route(c.id,data[1],ROLES)
-        except ValueError:return await respond(i,'Případ čeká na ověření přístupu.')
-        if actor.id!=i.user.id or actor.bot or actor.pending or actor.is_timed_out() or not raw<=fresh.keys() or not (actor.id==i.guild.owner_id or raw & ({ROLES[n] for n in STAFF}|extra)) or CASES.phase(c.id)!='open':return await respond(i,'Případ nebo oprávnění již není dostupné.')
-        team=service_staff(staff_roles(i.guild),fresh.values(),extra)
-        requester=actor if actor.id==data[0] else await i.guild.fetch_member(data[0])
+        g=i.guild
         try:
-            if detect_acl(c.overwrites,ticket_acl(i.guild,requester,team,False),ticket_acl(i.guild,requester,team,True)):raise ValueError('ACL')
-        except ValueError:return await respond(i,'Oprávnění případu vyžadují kontrolu správce.')
-        override=actor.id==i.guild.owner_id or ROLES['Administrator'] in raw
-        try:
+            actor,fresh,base,raw=await verified_queue_actor(bot,g,i.user.id,GUILD_ID,ROLES)
+            c=await asyncio.wait_for(bot.fetch_channel(i.channel_id),timeout=10)
+            if not isinstance(c,discord.TextChannel) or c.id!=i.channel_id or c.guild.id!=GUILD_ID or c.category_id!=STATE.get('cases'):raise ValueError('Neplatný ticket.')
+            data=parse_ticket(c.topic)
+            if not data or CASES.phase(c.id)!='open' or CASES.archive_state(c.id)!={'location':'active','pending':None}:raise ValueError('Případ není dostupný.')
+            extra=CASES.route(c.id,data[1],ROLES)
+            if not (actor.id==g.owner_id or raw & (base|extra)) or actor.id==data[0] or not c.permissions_for(actor).view_channel:
+                raise ValueError('Tento případ musí řešit jiný oprávněný člen týmu.')
+            team=service_staff([],fresh.values(),base|extra)
+            requester=await asyncio.wait_for(g.fetch_member(data[0]),timeout=10)
+            requester_raw=getattr(requester,'_roles',None)
+            if requester.id!=data[0] or requester.bot or requester.pending or requester_raw is None or not set(requester_raw)<=fresh.keys():raise ValueError('Žadatele nelze ověřit.')
+            if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError('Ticket je uzavřený.')
             CASES.track(c.id,*data)
-            case=CASES.change(c.id,action,actor.id,override)
-        except ValueError as exc:return await respond(i,str(exc))
-        await refresh_case_panel(c,data[1])
-        await c.send(embed=embed('Aktualizace případu',f'**{STATUS[case["status"]]}**\nŘešitel: '+(f'<@{case["assignee"]}>' if case['assignee'] else 'nepřidělen'),SERVICES[data[1]].color,'CASE / STATUS'))
-        await audit(i.guild,f'Stav ticketu `{c.id}` | akce `{action}` | člen `{i.user.id}`')
-        await respond(i,'Stav ticketu byl aktualizován.')
+            case=CASES.change(c.id,action,actor.id,actor.id==g.owner_id or ROLES['Administrator'] in raw)
+        except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,KeyError,AttributeError) as exc:
+            return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ nebo oprávnění nelze ověřit.')
+        # The local workflow and history are already committed. A failed
+        # presentation must not misreport the state or repeat the transition.
+        presented=True
+        try:
+            await asyncio.wait_for(refresh_case_panel(c,data[1]),timeout=20)
+            await asyncio.wait_for(c.send(embed=embed('Aktualizace případu',f'**{STATUS[case["status"]]}**\nŘešitel: '+(f'<@{case["assignee"]}>' if case['assignee'] else 'nepřidělen'),SERVICES[data[1]].color,'CASE / STATUS'),allowed_mentions=NO_MENTIONS),timeout=15)
+            await asyncio.wait_for(audit(g,f'Stav ticketu `{c.id}` | akce `{action}` | člen `{i.user.id}`'),timeout=15)
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
+            presented=False;LOG.warning('Ticket workflow presentation unavailable: %s',c.id)
+        await respond(i,'Stav ticketu byl aktualizován.' if presented else 'Stav a historie byly uloženy. Zobrazení se nepodařilo plně obnovit; ověř aktuální stav před další akcí.')
 
 class TicketPanel(discord.ui.View):
     def __init__(self):
@@ -574,45 +579,32 @@ async def status_command(i:discord.Interaction):
     e.timestamp=discord.utils.utcnow();await i.followup.send(embed=e,ephemeral=True)
 
 @bot.tree.command(name='ticket-fronta',description='Přehled otevřených případů pro pověřené týmy',guild=GUILD_OBJ)
-async def queue(i:discord.Interaction):
+@app_commands.choices(stav=[app_commands.Choice(name='Všechny stavy',value='all'),*[app_commands.Choice(name=v,value=k) for k,v in STATUS.items()]])
+async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,4]=1,stav:app_commands.Choice[str]|None=None,moje:bool=False):
     if not bot.installed or not check_guild(i):return await respond(i,'Fronta není dostupná.')
     await i.response.defer(ephemeral=True,thinking=True)
     g=i.guild
     try:
-        actor=await g.fetch_member(i.user.id)
-        fresh={r.id:r for r in await g.fetch_roles()}
-        raw=set(actor._roles)
-        base=staff_roles(g);base_ids={r.id for r in base}
-        specialist_ids=set().union(*(route_ids(k,ROLES,True) for k in SPECIALISTS))
-        if actor.id!=i.user.id or actor.bot or actor.pending or actor.is_timed_out() or not raw<=fresh.keys() or not base_ids<=fresh.keys() or not (actor.id==g.owner_id or raw & (base_ids|specialist_ids)):
-            return await respond(i,'Fronta není dostupná.')
-        cat=await bot.fetch_channel(STATE.get('cases'))
-        if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Fronta není dostupná.')
+        actor,fresh,base,raw=await verified_queue_actor(bot,g,i.user.id,GUILD_ID,ROLES)
+        category_id=STATE.get('cases')
+        if not category_id:raise ValueError()
+        cat=await asyncio.wait_for(bot.fetch_channel(category_id),timeout=10)
+        if not isinstance(cat,discord.CategoryChannel) or cat.id!=category_id or cat.guild.id!=g.id:raise ValueError()
         verify_private(g,cat)
-        channels=await g.fetch_channels()
-    except (discord.HTTPException,ValueError,RuntimeError,AttributeError,KeyError):return await respond(i,'Frontu nelze ověřit.')
-    groups={k:[] for k in STATUS};skipped=0
-    for c in channels:
-        if not isinstance(c,discord.TextChannel) or c.category_id!=cat.id:continue
-        data=parse_ticket(c.topic)
-        if not data or CASES.phase(c.id)!='open':continue
-        try:
-            extra=CASES.route(c.id,data[1],ROLES)
-            if not (actor.id==g.owner_id or raw & (base_ids|extra)):continue
-            if CASES.archive_state(c.id)['pending'] or CASES.archive_state(c.id)['location']!='active':continue
-            team=service_staff(base,fresh.values(),extra)
-            requester=discord.Object(id=data[0],type=discord.Member)
-            if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError('ACL')
-            if not c.permissions_for(actor).view_channel:continue
-        except (ValueError,KeyError):
-            if actor.id==g.owner_id or raw & base_ids:skipped+=1
-            continue
-        case=CASES.get(c.id);groups[case['status']].append(f'{c.mention} · {SERVICES[data[1]].title}')
-    e=embed('Community Desk | Fronta případů','Soukromý přehled pouze případů dostupných tvému týmu. Neobsahuje podklady žádostí ani jejich text.',ACCENT,'OPERATIONS / QUEUE')
-    for key,rows in groups.items():
-        e.add_field(name=f'{STATUS[key]} · {len(rows)}',value='\n'.join(rows[:10])+(f'\n… a dalších {len(rows)-10}' if len(rows)>10 else '') if rows else 'Žádný případ',inline=False)
-    if skipped:e.add_field(name='Kontrola přístupu',value=f'{skipped} případů nebylo zobrazeno kvůli nečekanému ACL. Správce musí ověřit jejich nastavení.',inline=False)
-    await i.followup.send(embed=e,ephemeral=True,allowed_mentions=NO_MENTIONS)
+        channels=await asyncio.wait_for(g.fetch_channels(),timeout=10)
+        rows,skipped=queue_rows(g,actor,fresh,base,raw,channels,category_id,CASES,ROLES)
+        selected,total=queue_page(rows,strana,stav.value if stav and stav.value!='all' else None,actor.id if moje else None)
+    except (discord.HTTPException,ValueError,RuntimeError,AttributeError,KeyError,TypeError,sqlite3.Error,asyncio.TimeoutError):return await respond(i,'Frontu nelze ověřit.')
+    pages=max(1,(total+9)//10)
+    e=embed('Community Desk | Fronta případů',f'{total} případů pro zvolený filtr · strana {strana}/{pages} · '+('Moje přidělené případy' if moje else 'Dostupné případy týmu')+'. Řazení: priorita, potom nejstarší evidence.',ACCENT,'OPERATIONS / QUEUE')
+    for r in selected:
+        age=f" · <t:{r['created']}:R>" if r['created'] else ' · starší evidence'
+        assignment=' · tvoje' if r['assignee']==str(actor.id) else ' · přiděleno' if r['assignee'] else ' · nepřevzato'
+        e.add_field(name=f"{PRIORITIES[r['priority']]} · {SERVICES[r['kind']].title}",value=f"<#{r['id']}> · {STATUS[r['status']]}"+assignment+age,inline=False)
+    if not selected:e.add_field(name='Žádné položky',value='Na této straně nejsou případy.',inline=False)
+    if skipped:e.add_field(name='Kontrola přístupu',value=f'{skipped} případů bylo vynecháno kvůli neověřené evidenci nebo ACL. Správce musí ověřit jejich nastavení.',inline=False)
+    e.add_field(name='Další postup',value=command_links('Otevři svůj dostupný kanál případu. **/ticket-prevzit** · **/desk priorita** · **/desk predat**. Pro další stranu použij **/ticket-fronta** se stejnými filtry.',bot.command_ids),inline=False)
+    await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 
 # Editorial workflow: all bot publication paths pass independent review.

@@ -87,3 +87,5 @@ Gateway contract recheck against actual CYRIS/CYLAB main: fixed observed timesta
 Preview Gateway opt-in: only the three existing fixed adapter settings reach runtime after additional staging-guild confirmation; installer remains disconnected from integration config and other optional features stay disabled. No change to production guard.
 
 Desk workflow consistency: atomic transition/history, assigned priority, transactional transfer/triage checks, fresh owner and exact channel identity, bounded lifecycle REST. No new commands or changes to Discord retention policy.
+
+Desk staff workflow: complete prioritized paginated queue, status/own-assignment filters, current authority and exact case identity, own-requester workflow restriction, distinguish committed state from presentation failure. No new commands, no release packaging focus.

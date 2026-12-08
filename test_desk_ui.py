@@ -435,3 +435,40 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.g.fetch_roles.return_value=[self.g.default_role]
         i=self.interaction();await self.cmd('historie',i)
         self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+
+    async def test_queue_actor_fresh_owner_and_role_identity(self):
+        from desk_ui import verified_queue_actor
+        who,rs,base,raw=await verified_queue_actor(self.bot,self.g,10,123,self.mapped)
+        self.assertEqual(who.id,10);self.assertEqual(base,{111,112});self.assertEqual(raw,{111})
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=12)
+        with self.assertRaises(ValueError):await verified_queue_actor(self.bot,self.g,10,123,self.mapped)
+        self.bot.fetch_guild.return_value=self.g;self.moderator._roles=[]
+        with self.assertRaises(ValueError):await verified_queue_actor(self.bot,self.g,10,123,self.mapped)
+    async def test_queue_projection_order_scope_and_no_write(self):
+        from desk_ui import verified_queue_actor,queue_rows,queue_page
+        actor,rs,base,raw=await verified_queue_actor(self.bot,self.g,10,123,self.mapped)
+        # Match the raw REST ACL shape by exact IDs, not object identity.
+        self.store.triage(300,10,'urgent','Naléhavé')
+        snapshot=list(self.store.history(300))
+        rows,skipped=queue_rows(self.g,actor,rs,base,raw,[self.c],400,self.store,self.mapped)
+        self.assertEqual(skipped,0);self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['priority'],'urgent')
+        self.assertEqual(queue_page(rows,1,'active',10),(rows,1))
+        self.assertEqual(queue_page(rows,1,'waiting',10),([],0))
+        self.assertEqual(self.store.history(300),snapshot)
+        self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        self.assertEqual(queue_rows(self.g,actor,rs,base,raw,[self.c],400,self.store,self.mapped),([],1))
+    async def test_queue_rejects_untracked_identity_and_specialist_has_no_base_counts(self):
+        from desk_ui import verified_queue_actor,queue_rows
+        actor,rs,base,raw=await verified_queue_actor(self.bot,self.g,10,123,self.mapped)
+        self.c.id=301
+        self.assertEqual(queue_rows(self.g,actor,rs,base,raw,[self.c],400,self.store,self.mapped),([],1))
+        self.c.id=300;self.moderator._roles=[113]
+        specialist=discord.Object(id=113);rs[113]=specialist
+        self.assertEqual(queue_rows(self.g,self.moderator,rs,base,{113},[self.c],400,self.store,self.mapped),([],0))
+    def test_queue_page_complete_capacity(self):
+        from desk_ui import queue_page
+        rows=[{'status':'open','assignee':None,'id':i} for i in range(40)]
+        self.assertEqual([r['id'] for p in range(1,5) for r in queue_page(rows,p)[0]],list(range(40)))
+        self.assertEqual(queue_page(rows,4)[1],40)
+        with self.assertRaises(ValueError):queue_page(rows,5)

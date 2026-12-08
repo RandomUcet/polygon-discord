@@ -3,7 +3,9 @@ import asyncio,logging,sqlite3
 import discord
 from discord import app_commands
 from core import parse_ticket
-from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage
+from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage,SPECIALISTS,route_ids
+from experience import STATUS
+from design import validate_embed,command_links
 
 LOG=logging.getLogger('polygon.desk')
 ARCHIVE_NAME='━━・🔒 CASE ARCHIVE・━━'
@@ -37,6 +39,56 @@ def service_staff(base,fresh,extra):
     if not extra<=by_id.keys():raise ValueError('Chybí role pověřeného týmu.')
     if any(by_id[r].id==getattr(getattr(by_id[r],'guild',None),'id',None) for r in extra):raise ValueError('Neplatná role týmu.')
     return [*base,*(by_id[r] for r in sorted(extra-{x.id for x in base}))]
+
+async def verified_queue_actor(bot,g,uid,guild_id,roles):
+    """Use the REST identity and raw role IDs, not cached owner or role membership."""
+    fresh_guild=await asyncio.wait_for(bot.fetch_guild(g.id),timeout=10)
+    if fresh_guild.id!=guild_id or g.id!=guild_id or fresh_guild.owner_id!=g.owner_id:
+        raise ValueError('Aktuální vlastnictví nelze ověřit.')
+    fresh={r.id:r for r in await asyncio.wait_for(g.fetch_roles(),timeout=10)}
+    actor=await asyncio.wait_for(g.fetch_member(uid),timeout=10)
+    base={roles[k] for k in ('Administrator','Moderator')}
+    extra=set().union(*(route_ids(k,roles,True) for k in SPECIALISTS))
+    raw=getattr(actor,'_roles',None)
+    if actor.id!=uid or actor.bot or actor.pending or actor.is_timed_out() or raw is None or not ({g.id}|base|set(raw))<=fresh.keys():
+        raise ValueError('Aktuální členství nelze ověřit.')
+    if actor.id!=fresh_guild.owner_id and not set(raw)&(base|extra):
+        raise ValueError('Fronta není dostupná.')
+    return actor,fresh,base,set(raw)
+
+def queue_rows(g,actor,fresh,base,raw,channels,category_id,store,roles):
+    """Read-only projection of registered active cases; never returns ticket text."""
+    rows=[];skipped=0
+    base_staff=actor.id==g.owner_id or bool(raw&base)
+    for c in channels:
+        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=category_id:continue
+        data=parse_ticket(c.topic)
+        if not data or store.phase(c.id)!='open':continue
+        try:
+            extra=store.route(c.id,data[1],roles)
+            if not (base_staff or raw&extra):continue
+            if store.archive_state(c.id)!={'location':'active','pending':None}:raise ValueError()
+            meta=store.meta(c.id)
+            if meta and (meta['owner'],meta['kind'])!=(str(data[0]),data[1]):raise ValueError()
+            if not store.db.execute('SELECT 1 FROM cases WHERE id=?',(str(c.id),)).fetchone():raise ValueError()
+            team=service_staff([],fresh.values(),base|extra)
+            requester=discord.Object(id=data[0],type=discord.Member)
+            if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError()
+            if not c.permissions_for(actor).view_channel:continue
+            case=store.get(c.id)
+            if case['status'] not in STATUS:raise ValueError()
+            priority=meta['priority'] if meta else 'normal'
+            if priority not in PRIORITIES:raise ValueError()
+            rows.append({'id':c.id,'kind':data[1],'status':case['status'],'assignee':case['assignee'],'priority':priority,'created':meta['created'] if meta else None})
+        except (ValueError,KeyError,AttributeError,TypeError):
+            if base_staff:skipped+=1
+    priority_order={'urgent':0,'high':1,'normal':2}
+    return sorted(rows,key=lambda r:(priority_order[r['priority']],r['created'] is None,r['created'] or 0,r['id'])),skipped
+
+def queue_page(rows,page=1,status=None,assigned=None):
+    if type(page) is not int or not 1<=page<=4 or (status is not None and status not in STATUS):raise ValueError('Neplatná strana nebo filtr.')
+    selected=[r for r in rows if (status is None or r['status']==status) and (assigned is None or r['assignee']==str(assigned))]
+    return selected[(page-1)*10:page*10],len(selected)
 
 def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,refresh,moderation=None):
     group=app_commands.Group(name='desk',description='Správa a historie soukromých komunitních případů')
