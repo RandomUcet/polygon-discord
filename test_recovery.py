@@ -168,3 +168,40 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):inventory(self.snap,G+1)
         (self.snap/'runtime'/'state.json').write_text('{}')
         with self.assertRaises(ValueError):inventory(self.snap,G)
+    def test_inventory_matches_all_initialized_stores_with_zero_unclassified(self):
+        from recovery import inventory,DATABASES
+        from editorial import Editorial
+        from observatory import Observatory
+        from knowledge import Knowledge
+        from moderation import Moderation
+        from audit_stream import AuditStream
+        from audit_retention import Retention
+        from guard import Guard
+        from guard_containment import Containment
+        from culture import Culture
+        from digests import Digests
+        from recognition import Recognition
+        from voice import VoiceRooms
+        from events import Events
+        from event_notifications import Notices
+        from opportunities import Opportunities
+        from challenges import Challenges
+        d=Desk(self.data/'cases.sqlite3')
+        ed=Editorial(self.data/'editorial.sqlite3');Observatory(ed)
+        kn=Knowledge(self.data/'knowledge.sqlite3')
+        mod=Moderation(self.data/'moderation.sqlite3')
+        AuditStream(mod,d);Retention(mod);Guard(mod);Containment(mod)
+        cu=Culture(self.data/'culture.sqlite3');Digests(cu);Recognition(cu)
+        vo=VoiceRooms(self.data/'voice.sqlite3')
+        ev=Events(self.data/'events.sqlite3');Notices(ev);Opportunities(ev)
+        ch=Challenges(self.data/'challenges.sqlite3')
+        for s in (d,ed,kn,mod,cu,vo,ev,ch):s.db.close()
+        self.backup()
+        r=inventory(self.snap,G)
+        for name in DATABASES:
+            with self.subTest(db=name):
+                entry=r['databases'][name]
+                self.assertEqual(entry['status'],'present')
+                self.assertEqual(entry['unclassified_table_count'],0)
+                missing=[t for t,info in entry['tables'].items() if info['status']!='present']
+                self.assertEqual(missing,[])

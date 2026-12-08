@@ -1,6 +1,19 @@
 """Local configuration and state, independent of Discord transport."""
-import json, os, re, tempfile
+import json, os, re, sqlite3, tempfile
 from pathlib import Path
+
+def connect_sqlite(path,*,foreign_keys=True,secure_delete=False,wal=False,busy_timeout=5000):
+    """Consistent resilient SQLite connection defaults for local Polygon stores."""
+    p=Path(path);p.parent.mkdir(parents=True,exist_ok=True)
+    db=sqlite3.connect(p)
+    db.row_factory=sqlite3.Row
+    db.execute(f'PRAGMA busy_timeout={int(busy_timeout)}')
+    if foreign_keys:db.execute('PRAGMA foreign_keys=ON')
+    if secure_delete:db.execute('PRAGMA secure_delete=ON')
+    if wal:
+        try:db.execute('PRAGMA journal_mode=WAL')
+        except sqlite3.OperationalError:pass
+    return db
 GUILD = 1579192544305221632
 STAFF = ('Administrator', 'Moderator')
 PUBLISH = {

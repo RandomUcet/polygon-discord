@@ -191,12 +191,12 @@ def restore(root,guild,target):
 # Fixed table/age-column allowlist. Age is descriptive, not permission to erase.
 INVENTORY={
     'cases.sqlite3':{'cases':None,'desk_cases':'updated','desk_events':'created','desk_routing':None,'desk_archive':None,'desk_note_retention':'minimized'},
-    'editorial.sqlite3':{'articles':'created','article_revisions':'changed','article_reconciliation':'verified'},
+    'editorial.sqlite3':{'articles':'created','article_revisions':'changed','article_reconciliation':'verified','observatory_items':'fetched','observatory_digests':'created','observatory_health':'checked'},
     'knowledge.sqlite3':{'knowledge':'updated'},
     'moderation.sqlite3':{'sanctions':'updated','appeals':'created','moderation_events':'created','moderation_ticket_links':'changed','moderation_remedies':'created',
-        'audit_outbox':'finished','guard_incidents':'resolved','guard_containment':'changed','guard_rules':'changed','guard_domains':None,'guard_exemptions':None,'audit_cursor':None,'audit_metrics':None,'audit_retention_policy':'changed','digest_policy':'changed','digests':'finished'},
-    'culture.sqlite3':{'proposals':'updated','proposal_votes':None,'proposal_events':'created','highlights':'created','highlight_votes':'created'},
-    'voice.sqlite3':{'voice_rooms':'created'},
+        'audit_outbox':'finished','guard_incidents':'resolved','guard_containment':'changed','guard_rules':'changed','guard_domains':None,'guard_exemptions':None,'audit_cursor':None,'audit_metrics':None,'audit_retention_policy':'changed'},
+    'culture.sqlite3':{'proposals':'updated','proposal_votes':None,'proposal_events':'created','highlights':'created','highlight_votes':'created','digest_policy':'changed','digests':'finished'},
+    'voice.sqlite3':{'voice_rooms':'created','voice_pending':'created'},
     'events.sqlite3':{'events':'ends','event_regs':None,'event_notice_preferences':None,'event_notices':'finished','opportunities':'deadline'},
     'challenges.sqlite3':{'challenges':'created','attempts':'created','leaderboard_members':None},
 }

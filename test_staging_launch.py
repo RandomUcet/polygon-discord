@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parent
 
 class StagingLaunchTests(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
+        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name).resolve()
         self.inst=self.root/'installer';(self.inst/'state').mkdir(parents=True)
         self.data=self.root/'runtime'
         roles={k:TEST+i+1 for i,k in enumerate(sorted(ROLE_KEYS))}
