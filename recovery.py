@@ -188,6 +188,76 @@ def restore(root,guild,target):
     finally:
         if stage.exists():shutil.rmtree(stage)
 
+# Fixed table/age-column allowlist. Age is descriptive, not permission to erase.
+INVENTORY={
+    'cases.sqlite3':{'cases':None,'desk_cases':'updated','desk_events':'created','desk_routing':None,'desk_archive':None,'desk_note_retention':'minimized'},
+    'editorial.sqlite3':{'articles':'created','article_revisions':'changed','article_reconciliation':'verified'},
+    'knowledge.sqlite3':{'knowledge':'updated'},
+    'moderation.sqlite3':{'sanctions':'updated','appeals':'created','moderation_events':'created','moderation_ticket_links':'changed','moderation_remedies':'created',
+        'audit_outbox':'finished','guard_incidents':'resolved','guard_containment':'changed','guard_rules':'changed','guard_domains':None,'guard_exemptions':None,'audit_cursor':None,'audit_metrics':None,'audit_retention_policy':'changed','digest_policy':'changed','digests':'finished'},
+    'culture.sqlite3':{'proposals':'updated','proposal_votes':None,'proposal_events':'created','highlights':'created','highlight_votes':'created'},
+    'voice.sqlite3':{'voice_rooms':'created'},
+    'events.sqlite3':{'events':'ends','event_regs':None,'event_notice_preferences':None,'event_notices':'finished','opportunities':'deadline'},
+    'challenges.sqlite3':{'challenges':'created','attempts':'created','leaderboard_members':None},
+}
+
+def inventory(root,guild):
+    """Read verified snapshot only; no row values, IDs, paths or private content."""
+    root=Path(root);manifest=verify(root,guild)
+    try:
+        captured=datetime.fromisoformat(manifest['created'])
+        if captured.tzinfo is None or captured.utcoffset() is None:raise ValueError()
+        now=int(captured.timestamp())
+        if now<=0:raise ValueError()
+    except (ValueError,TypeError,OverflowError,OSError):
+        raise ValueError('Čas zálohy nelze ověřit.') from None
+    result={'format':1,'snapshot_created':manifest['created'],'read_only':True,
+        'deletion_authorized':False,'discord_copies_inspected':False,'databases':{}}
+    for name in DATABASES:
+        if name in manifest['missing_databases']:
+            result['databases'][name]={'status':'missing'};continue
+        db=sqlite3.connect((root/'runtime'/name).resolve().as_uri()+'?mode=ro&immutable=1',uri=True)
+        try:
+            db.execute('PRAGMA query_only=ON')
+            actual={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+            known=INVENTORY[name];rows={}
+            for table,column in known.items():
+                if table not in actual:
+                    rows[table]={'status':'missing'};continue
+                total=db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+                record={'status':'present','rows':total,'age_column':column}
+                cols={r[1] for r in db.execute(f'PRAGMA table_info("{table}")')}
+                if column is not None and column in cols:
+                    # Count only valid positive integer epochs no later than
+                    # the snapshot. Null/future/invalid values stay unknown.
+                    valid=f'typeof("{column}")=\'integer\' AND "{column}">0 AND "{column}"<=?'
+                    old=[]
+                    for days in (30,90,365):
+                        old.append(db.execute(f'SELECT COUNT(*) FROM "{table}" WHERE '+valid+f' AND "{column}"<=?',(now,now-days*86400)).fetchone()[0])
+                    n=db.execute(f'SELECT COUNT(*) FROM "{table}" WHERE '+valid,(now,)).fetchone()[0]
+                    record['age_counts']={'under_30_days':n-old[0],'30_to_89_days':old[0]-old[1],'90_to_364_days':old[1]-old[2],'365_days_or_more':old[2],'unknown_or_future':total-n}
+                elif column is not None:record['age_counts']=None
+                rows[table]=record
+            # Explicit protection counts, without returning any identity.
+            protections={}
+            for table,column,label in (
+                ('desk_note_retention','hold','local_note_holds'),
+                ('audit_outbox','retention_hold','audit_holds'),
+            ):
+                if table in actual and column in {r[1] for r in db.execute(f'PRAGMA table_info("{table}")')}:
+                    protections[label]=db.execute(f'SELECT COUNT(*) FROM "{table}" WHERE "{column}"=1').fetchone()[0]
+            result['databases'][name]={'status':'present','tables':rows,'unclassified_table_count':len(actual-set(known)),'protection_counts':protections}
+        finally:db.close()
+    if verify(root,guild)!=manifest:raise ValueError('Zdrojová záloha se mezitím změnila.')
+    return result
+
+def inventory_report(root,guild,out):
+    root=Path(root).resolve();out=new_target(out)
+    if out.resolve().is_relative_to(root):raise ValueError('Report musí být mimo zálohu.')
+    result=inventory(root,guild)
+    write_json(out,result)
+    return result
+
 def main():
     p=argparse.ArgumentParser(description='Offline zálohy Polygonu — bez tokenu a připojení k Discordu')
     p.add_argument('--guild',type=int,default=GUILD)
@@ -195,10 +265,14 @@ def main():
     b=sub.add_parser('backup');b.add_argument('--data',required=True);b.add_argument('--installer',required=True);b.add_argument('--out',required=True)
     v=sub.add_parser('verify');v.add_argument('snapshot')
     r=sub.add_parser('restore');r.add_argument('snapshot');r.add_argument('--out',required=True)
+    q=sub.add_parser('inventory');q.add_argument('snapshot');q.add_argument('--out',required=True)
     a=p.parse_args()
     try:
         if a.action=='backup':m=backup(a.data,a.installer,a.guild,a.out)
         elif a.action=='verify':m=verify(a.snapshot,a.guild)
+        elif a.action=='inventory':
+            inventory_report(a.snapshot,a.guild,a.out)
+            print('OK: souhrnná inventura zálohy; žádné mazání ani připojení k Discordu.');return
         else:m=restore(a.snapshot,a.guild,a.out)
     except (ValueError,RuntimeError,OSError,sqlite3.Error,KeyError,TypeError) as exc:p.exit(1,'RECOVERY FAILED: '+str(exc)+'\n')
     print(f"OK: server {m['guild']} · {len(m['files'])} souborů · {len(m['missing_databases'])} dosud nevytvořených databází")

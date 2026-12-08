@@ -119,3 +119,52 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(any(x.name.endswith(('-wal','-shm','-journal')) for x in self.snap.rglob('*')))
             self.assertEqual(verify(self.snap,G)['missing_databases'],sorted(['editorial.sqlite3','knowledge.sqlite3','moderation.sqlite3','culture.sqlite3','voice.sqlite3','events.sqlite3','challenges.sqlite3']))
         finally:db.close()
+
+    def test_inventory_legacy_missing_and_no_private_values(self):
+        from recovery import inventory,inventory_report
+        m=self.backup()
+        r=inventory(self.snap,G)
+        self.assertFalse(r['deletion_authorized'])
+        self.assertTrue(r['read_only'])
+        self.assertEqual(r['databases']['cases.sqlite3']['tables']['cases']['rows'],1)
+        self.assertEqual(r['databases']['cases.sqlite3']['tables']['desk_cases']['status'],'missing')
+        self.assertEqual(r['databases']['moderation.sqlite3']['status'],'missing')
+        self.assertNotIn(str(G+500),str(r))
+        self.assertNotIn(str(G+600),str(r))
+        p=self.root/'inventory.json';self.assertEqual(inventory_report(self.snap,G,p),r)
+        self.assertEqual(json.loads(p.read_text()),r)
+        self.assertEqual(verify(self.snap,G),m)
+        with self.assertRaises(ValueError):inventory_report(self.snap,G,p)
+        with self.assertRaises(ValueError):inventory_report(self.snap,G,self.snap/'inventory.json')
+    def test_inventory_age_buckets_and_held_records(self):
+        import time
+        from recovery import inventory
+        from moderation import Moderation
+        from audit_stream import AuditStream
+        d=Desk(self.data/'cases.sqlite3');d.track(G+400,G+700,'support')
+        mod=Moderation(self.data/'moderation.sqlite3');a=AuditStream(mod,d);a.start()
+        now=int(time.time())
+        for days in (1,45,120,400):
+            case=mod.create(G+days,1,'warning',0,'SECRET_NOTE')
+            with mod.db:mod.db.execute('UPDATE sanctions SET updated=? WHERE id=?',(now-days*86400,case['id']))
+        case=mod.create(G+999,1,'warning',0,'SECRET_NOTE')
+        with mod.db:mod.db.execute('UPDATE sanctions SET updated=? WHERE id=?',(now+86400,case['id']))
+        d.note_hold(G+400,1,True)
+        a.record('tickets','closed',object_id=G+400)
+        with mod.db:mod.db.execute('UPDATE audit_outbox SET retention_hold=1')
+        with mod.db:mod.db.execute('CREATE TABLE private_unknown (secret TEXT)')
+        mod.db.close();d.db.close()
+        m=self.backup();r=inventory(self.snap,G)
+        report=r['databases']['moderation.sqlite3']
+        self.assertEqual(report['tables']['sanctions']['age_counts'],{'under_30_days':1,'30_to_89_days':1,'90_to_364_days':1,'365_days_or_more':1,'unknown_or_future':1})
+        self.assertEqual(report['protection_counts']['audit_holds'],1)
+        self.assertEqual(r['databases']['cases.sqlite3']['protection_counts']['local_note_holds'],1)
+        self.assertEqual(report['unclassified_table_count'],1)
+        self.assertNotIn('private_unknown',str(r));self.assertNotIn('SECRET_NOTE',str(r))
+        self.assertEqual(verify(self.snap,G),m)
+    def test_inventory_rejects_wrong_guild_or_corrupted_snapshot(self):
+        from recovery import inventory
+        self.backup()
+        with self.assertRaises(ValueError):inventory(self.snap,G+1)
+        (self.snap/'runtime'/'state.json').write_text('{}')
+        with self.assertRaises(ValueError):inventory(self.snap,G)

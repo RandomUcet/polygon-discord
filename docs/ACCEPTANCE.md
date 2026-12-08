@@ -12,7 +12,7 @@ O = owner; A = mapped Administrator role **without** Discord Administrator; M = 
 |---|---|---|
 | PL-01 | O/B | Run verified snapshot preflight; record findings. Start candidate only on staging, check startup and guild-scoped command sync. No global command mutation or production activity. |
 | PL-02 | O/B | Restart twice with same staging maps and data. Existing object/message IDs remain stable, no duplicate panels or workers. |
-| PL-03 | O/B | Back up staged data, verify and rehearse upgrade on separate copy; compare representative ticket, sanction, event, article and challenge records; restore original snapshot and compare hashes. |
+| PL-03 | O/B | Back up staged data, verify and rehearse upgrade on separate copy; compare representative ticket, sanction, event, article and challenge records; run offline aggregate inventory and verify privacy/age/hold counts; restore original snapshot and compare hashes. |
 | PL-04 | O/B | Review projected permissions, then stage scoped privileges without standing Administrator. Repeat all positive and negative operations; permission audit is not proof by itself. |
 | UX-01 | U/V | Welcome, directory, /zacni, /polygon, /napoveda; verify Czech copy, navigation, actual command mentions and private response on desktop and mobile. |
 | UX-02 | U | /role and /profil: add/remove allowed profile role; verify no rights change beyond profile. Attempt privileged role, cross-user component and stale selection; denied. |

@@ -13,3 +13,5 @@ Desk specialist consent withdrawal removes recorded team access without deleting
 
 ## Desk local note minimization
 Proposed 90-day age since closure, not an approved global retention schedule. Current owner explicitly previews then confirms `/desk minimalizovat` inside a stable archived non-safety ticket. `/desk retence-ochrana` controls a local hold. Any moderation link history (including inactive links), held audit copy, pending lifecycle/routing/archive action or unavailable audit evidence blocks. Removes local free-text notes and resolution atomically with a history event; all IDs, actions, timestamps, rating, original Discord messages, channel and backups remain. No automatic task and no channel deletion; no promise of physical erasure. Owner policy approval and live staging remain required.
+
+Owner policy preparation: offline aggregate snapshot inventory via recovery.py (see RECOVERY.md). Counts by known table and age reference, missing/unclassified schema and explicit holds; no deletion authorization, no personal row values, no claim of external coverage. Use this evidence to determine retention and backup obligations before production.
