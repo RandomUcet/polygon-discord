@@ -51,3 +51,5 @@ Desk specialist consent withdrawal: requester/current owner confirmation, exact 
 Staging launch guard: explicit non-production guild confirmation, separate installer and data paths, guild binding before SQLite initialization, refusal of unbound nonempty data or offline copies, distinct staging Compose project/volume. No live startup performed. Does not detect other hosts using the same token; owner must stop them.
 
 Moderation security increment: raw fresh role IDs and ownership checks, verified member identity, bounded REST and uncertain cancelled timeout. No new commands or sanctions; existing live matrix remains required.
+
+Moderation accepted appeal lifecycle: dedicated queue, explicit independent remediation, durable warning invalidation or read-only verified inactive timeout, member-visible note and audit event. No automatic Discord timeout removal; legacy accepted appeals are included. Live QA remains required.

@@ -58,7 +58,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             field('Moderátorská rozhodnutí','**/moderace moje** — vlastní případy.\n**/moderace odvolani** — požádej o nové posouzení.')
             field('Dostupnost','**/stav** — stav tohoto bota, nikoli pohotovost moderátorů.')
         elif key=='team':
-            if 'moderation' in team:field('Moderace a podpora','**/moderace fronta** · **/moderace zasah**\n**/guard fronta** · **/guard pravidla**\n**/ticket-fronta** · **/desk prehled**')
+            if 'moderation' in team:field('Moderace a podpora','**/moderace fronta** · **/moderace zasah** · **/moderace naprava**\n**/guard fronta** · **/guard pravidla**\n**/ticket-fronta** · **/desk prehled**')
             if 'knowledge' in team:field('Znalostní redakce','**/znalosti fronta**')
             if 'challenges' in team:field('Vzdělávací tým','**/vyzvy fronta** · **/vyzvy pripravit**')
             if 'events' in team:field('Pořádání akcí','**/akce pripravit** · **/akce fronta**')

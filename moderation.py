@@ -6,6 +6,7 @@ from dataclasses import dataclass
 ACTIONS={'warning':'Evidované varování','timeout':'Dočasné omezení komunikace'}
 STATUS={'executing':'Čeká na ověření zásahu','applied':'Provedeno','uncertain':'Nutná ruční kontrola','not_applied':'Neprovedeno'}
 APPEALS={'pending':'Čeká na nezávislé posouzení','upheld':'Rozhodnutí potvrzeno','accepted':'Odvolání uznáno'}
+REMEDIES={'warning_invalidated':'Varování zneplatněno','timeout_inactive':'Ověřeno: člen již nemá aktivní timeout'}
 
 def text(value,limit=500):
     value=value.strip()
@@ -54,6 +55,11 @@ class Moderation:
           case_id INTEGER PRIMARY KEY REFERENCES sanctions(id), author TEXT NOT NULL,
           reason TEXT NOT NULL, status TEXT NOT NULL, reviewer TEXT, decision TEXT,
           created INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS moderation_remedies(
+          case_id INTEGER PRIMARY KEY REFERENCES sanctions(id), actor TEXT NOT NULL,
+          outcome TEXT NOT NULL CHECK(outcome IN ('warning_invalidated','timeout_inactive')),
+          note TEXT NOT NULL, created INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS moderation_events(
           id INTEGER PRIMARY KEY AUTOINCREMENT, case_id INTEGER NOT NULL REFERENCES sanctions(id),
@@ -122,12 +128,33 @@ class Moderation:
             cur=self.db.execute("UPDATE appeals SET status=?,reviewer=?,decision=? WHERE case_id=? AND status='pending'",('accepted' if accepted else 'upheld',str(reviewer),note,cid))
             if cur.rowcount!=1:raise ValueError('Odvolání již není ve frontě.')
             self.event(cid,reviewer,'appeal_accepted' if accepted else 'appeal_upheld')
+    def remedy(self,cid):
+        row=self.db.execute('SELECT * FROM moderation_remedies WHERE case_id=?',(cid,)).fetchone()
+        return dict(row) if row else None
+    def remedy_candidate(self,cid,actor):
+        r=self.get(cid);a=self.get_appeal(cid)
+        if r['status']!='applied' or not a or a['status']!='accepted' or self.remedy(cid):
+            raise ValueError('Náprava je dostupná jen pro uznané a dosud nevyřízené odvolání.')
+        if str(actor) in (r['actor'],r['target']):
+            raise ValueError('Nápravu musí uzavřít nezávislý moderátor.')
+        return r
+    def complete_remedy(self,cid,actor,outcome,note):
+        note=text(note,500)
+        with self.db:
+            r=self.remedy_candidate(cid,actor)
+            expected='warning_invalidated' if r['kind']=='warning' else 'timeout_inactive'
+            if outcome!=expected:raise ValueError('Výsledek neodpovídá typu opatření.')
+            self.db.execute('INSERT INTO moderation_remedies(case_id,actor,outcome,note,created) VALUES(?,?,?,?,?)',
+                (cid,str(actor),outcome,note,int(time.time())))
+            self.event(cid,actor,'remedy_'+outcome)
+        return self.remedy(cid)
     def listing(self,target=None,queue=None,page=1):
         if not 1<=page<=100:raise ValueError('Neplatná strana.')
         sql='SELECT s.* FROM sanctions s';params=[]
         if target is not None:sql+=" WHERE s.target=? AND s.status='applied'";params.append(str(target))
         elif queue=='appeals':sql+=" JOIN appeals a ON s.id=a.case_id WHERE a.status='pending'"
         elif queue=='uncertain':sql+=" WHERE s.status='uncertain'"
+        elif queue=='remedies':sql+=" JOIN appeals a ON s.id=a.case_id LEFT JOIN moderation_remedies r ON s.id=r.case_id WHERE s.status='applied' AND a.status='accepted' AND r.case_id IS NULL"
         elif queue=='all':pass
         else:raise ValueError('Neplatný přehled.')
         return [dict(r) for r in self.db.execute(sql+' ORDER BY s.id DESC LIMIT 10 OFFSET ?',params+[(page-1)*10])]

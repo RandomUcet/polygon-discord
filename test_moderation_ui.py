@@ -189,3 +189,39 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         self.guild.fetch_roles.side_effect=asyncio.TimeoutError()
         await v.children[0].callback(i)
         self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])
+
+    def accepted(self,kind='warning'):
+        r=self.store.create(20,10,kind,0 if kind=='warning' else 5,'Test')
+        if kind=='timeout':self.store.finish(r['id'],True)
+        self.store.appeal(r['id'],20,'Nesouhlas')
+        self.store.decide(r['id'],30,True,'Uznáno')
+        return r['id']
+    async def test_warning_remedy_visible_and_no_discord_mutation(self):
+        cid=self.accepted()
+        i=self.interaction(self.reviewer);await self.cmd('naprava',i,cid,'Oprava evidence')
+        self.assertIsNone(self.store.remedy(cid))
+        await i.followup.send.call_args.kwargs['view'].children[0].callback(i)
+        self.assertEqual(self.store.remedy(cid)['outcome'],'warning_invalidated')
+        self.target.timeout.assert_not_awaited()
+        j=self.interaction(self.target);await self.cmd('detail',j,cid)
+        self.assertIn('Varování zneplatněno',str(j.response.send_message.call_args.kwargs['embed'].to_dict()))
+    async def test_timeout_remedy_denies_active_timeout_then_records_inactive(self):
+        import datetime
+        cid=self.accepted('timeout')
+        self.target.timed_out_until=discord.utils.utcnow()+datetime.timedelta(minutes=1)
+        i=self.interaction(self.reviewer);await self.cmd('naprava',i,cid,'Ověřeno')
+        await i.followup.send.call_args.kwargs['view'].children[0].callback(i)
+        self.assertIsNone(self.store.remedy(cid))
+        self.target.timed_out_until=None
+        j=self.interaction(self.reviewer);await self.cmd('naprava',j,cid,'Ověřeno')
+        await j.followup.send.call_args.kwargs['view'].children[0].callback(j)
+        self.assertEqual(self.store.remedy(cid)['outcome'],'timeout_inactive')
+        self.target.timeout.assert_not_awaited()
+    async def test_original_moderator_and_role_loss_cannot_close_remedy(self):
+        cid=self.accepted()
+        i=self.interaction(self.actor);await self.cmd('naprava',i,cid,'Oprava')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        j=self.interaction(self.reviewer);await self.cmd('naprava',j,cid,'Oprava')
+        v=j.followup.send.call_args.kwargs['view'];self.reviewer._roles=[]
+        await v.children[0].callback(j)
+        self.assertIsNone(self.store.remedy(cid))

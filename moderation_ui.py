@@ -2,7 +2,7 @@
 import asyncio,datetime,logging
 import discord
 from discord import app_commands
-from moderation import ACTIONS,STATUS,APPEALS,Actor,validate,text
+from moderation import ACTIONS,STATUS,APPEALS,REMEDIES,Actor,validate,text
 
 LOG=logging.getLogger('polygon.moderation')
 def register(bot,guild,roles,store,embed,respond,check_guild):
@@ -60,7 +60,8 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
     def case_card(r,private=False):
         e=embed(f"Moderátorský případ #{r['id']}",'Záznam rozhodnutí Polygonu. Nejde o veřejné označení člena.',0xE18484,'OPERATIONS / MODERATION')
         e.add_field(name='Opatření',value=ACTIONS[r['kind']]+(f" · {r['minutes']} min" if r['minutes'] else ''))
-        e.add_field(name='Stav',value=STATUS[r['status']])
+        remedy=store.remedy(r['id'])
+        e.add_field(name='Stav',value=REMEDIES[remedy['outcome']] if remedy else STATUS[r['status']])
         e.add_field(name='Důvod sdílený s členem',value=safe(r['reason']),inline=False)
         e.add_field(name='Datum evidence',value=f"<t:{r['created']}:F>",inline=False)
         if private:e.add_field(name='Interní identifikátory',value=f"Člen {r['target']} · moderátor {r['actor']}",inline=False)
@@ -69,6 +70,9 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             e.add_field(name='Odvolání',value=APPEALS[a['status']],inline=False)
             e.add_field(name='Odůvodnění odvolání',value=safe(a['reason']),inline=False)
             if a['decision']:e.add_field(name='Rozhodnutí',value=safe(a['decision']),inline=False)
+        if a and a['status']=='accepted':
+            remedy=store.remedy(r['id'])
+            e.add_field(name='Náprava',value=(REMEDIES[remedy['outcome']]+'\n'+safe(remedy['note'],500)) if remedy else 'Čeká na samostatné dokončení nápravy. Uznání odvolání samo nemění timeout.',inline=False)
         return e
     class Confirm(discord.ui.View):
         def __init__(self,uid,operation):
@@ -126,7 +130,11 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
     async def list_cases(i,rows,title,page,private=False):
         e=embed(title,f'Strana {page} · /moderace detail zobrazí konkrétní záznam.',0xE18484,'OPERATIONS / MODERATION')
         for r in rows:
-            e.add_field(name=f"#{r['id']} · {ACTIONS[r['kind']]}",value=STATUS[r['status']]+(f" · člen {r['target']}" if private else ''),inline=False)
+            remedy=store.remedy(r['id'])
+            state=REMEDIES[remedy['outcome']] if remedy else STATUS[r['status']]
+            a=store.get_appeal(r['id'])
+            if not remedy and a and a['status']=='accepted':state='Uznané odvolání · čeká na nápravu'
+            e.add_field(name=f"#{r['id']} · {ACTIONS[r['kind']]}",value=state+(f" · člen {r['target']}" if private else ''),inline=False)
         if not rows:e.add_field(name='Žádné položky',value='Na této straně není žádný záznam.',inline=False)
         await send_private(i,embed=e)
     @group.command(name='moje',description='Soukromý přehled vlastních evidovaných opatření')
@@ -134,7 +142,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         if not member(i):return await respond(i,'Přehled není dostupný.')
         await list_cases(i,store.listing(target=i.user.id,page=strana),'Moje moderátorské případy',strana)
     @group.command(name='fronta',description='Neveřejný přehled případů a odvolání pro moderátory')
-    @app_commands.choices(typ=[app_commands.Choice(name=n,value=k) for k,n in [('all','Všechny případy'),('appeals','Odvolání'),('uncertain','Neověřené zásahy')]])
+    @app_commands.choices(typ=[app_commands.Choice(name=n,value=k) for k,n in [('all','Všechny případy'),('appeals','Odvolání'),('uncertain','Neověřené zásahy'),('remedies','Uznaná odvolání – náprava')]])
     async def queue(i:discord.Interaction,typ:app_commands.Choice[str],strana:app_commands.Range[int,1,100]=1):
         if not await verified(i):return await respond(i,'Přehled není dostupný.')
         await list_cases(i,store.listing(queue=typ.value,page=strana),'Moderátorské centrum',strana,True)
@@ -173,10 +181,35 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         except ValueError as exc:return await respond(i,str(exc))
         async def operation(j):
             await fresh_staff(j);store.decide(cislo,j.user.id,uznat,note)
-            return 'Rozhodnutí uloženo. Uznané odvolání vyžaduje samostatnou nápravu v Discordu; bot timeout automaticky neruší.' if uznat else 'Rozhodnutí uloženo; člen jej uvidí v detailu případu.'
+            return 'Rozhodnutí uloženo. Dokonči nápravu přes /moderace naprava; případný timeout se automaticky neruší.' if uznat else 'Rozhodnutí uloženo; člen jej uvidí v detailu případu.'
         e=case_card(r,True)
         e.add_field(name='Připravované rozhodnutí',value=('Uznat' if uznat else 'Potvrdit opatření')+'\n'+safe(note),inline=False)
         await send_private(i,'Potvrzením uložíš odůvodnění viditelné členovi. Nezměníš tím automaticky Discord sankci.',embed=e,view=Confirm(i.user.id,operation))
+    @group.command(name='naprava',description='Nezávisle uzavřít nápravu uznaného odvolání po ověření')
+    async def remedy(i:discord.Interaction,cislo:int,duvod:str):
+        if not await verified(i):return await respond(i,'Tato operace není dostupná.')
+        try:
+            note=text(duvod);r=store.remedy_candidate(cislo,i.user.id)
+        except ValueError as exc:return await respond(i,str(exc))
+        async def operation(j):
+            await fresh_staff(j)
+            row=store.remedy_candidate(cislo,j.user.id)
+            if row['kind']=='timeout':
+                # Read only; never clear a potentially unrelated Discord timeout.
+                uid=int(row['target'])
+                checked=await asyncio.wait_for(j.guild.fetch_member(uid),timeout=10)
+                if checked.id!=uid or checked.bot or checked.pending:
+                    raise ValueError('Identitu člena nelze ověřit.')
+                until=checked.timed_out_until
+                if checked.is_timed_out() or (until is not None and until>discord.utils.utcnow()):
+                    raise ValueError('Člen má stále aktivní timeout. Ověř audit a případnou nápravu proveď ručně; bot jej nezruší.')
+                outcome='timeout_inactive'
+            else:outcome='warning_invalidated'
+            store.complete_remedy(cislo,j.user.id,outcome,note)
+            return 'Náprava uložena do evidence. Discord nebyl změněn; člen uvidí výsledek ve svém případu.'
+        e=case_card(r,True)
+        e.add_field(name='Odůvodnění nápravy pro člena',value=safe(note,500),inline=False)
+        await send_private(i,'Potvrzením zneplatníš evidované varování nebo doložíš, že člen již nemá aktivní timeout. Příkaz timeout nemění ani neprokazuje, kdo jej odstranil.',embed=e,view=Confirm(i.user.id,operation))
     @group.command(name='overit',description='Správce ručně uzavře nejistý zásah po kontrole Discord auditu')
     async def reconcile(i:discord.Interaction,cislo:int,provedeno:bool,duvod:str):
         if not await verified(i,True):return await respond(i,'Tato operace je dostupná správci.')

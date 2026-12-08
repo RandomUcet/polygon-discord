@@ -69,3 +69,30 @@ class ModerationTests(unittest.TestCase):
         self.m.reconcile(cid,99,True,'Audit zkontrolován')
         self.assertEqual([x['event'] for x in self.m.history(cid)],['manual_verified','timeout_uncertain','timeout_requested'])
         with self.assertRaises(ValueError):self.m.reconcile(cid,99,False,'znovu')
+
+    def accepted(self,kind='warning'):
+        r=self.m.create(2,1,kind,0 if kind=='warning' else 5,'Pravidlo')
+        if kind=='timeout':self.m.finish(r['id'],True)
+        self.m.appeal(r['id'],2,'Nesouhlas');self.m.decide(r['id'],4,True,'Oprava')
+        return r['id']
+    def test_remedy_queue_and_durable_warning_invalidation(self):
+        cid=self.accepted()
+        self.assertEqual([r['id'] for r in self.m.listing(queue='remedies')],[cid])
+        for actor in (1,2):
+            with self.assertRaises(ValueError):self.m.complete_remedy(cid,actor,'warning_invalidated','Náprava')
+        self.m.complete_remedy(cid,4,'warning_invalidated','Náprava')
+        self.assertEqual(self.m.listing(queue='remedies'),[])
+        self.m.db.close();self.m=Moderation(self.path)
+        self.assertEqual(self.m.remedy(cid)['outcome'],'warning_invalidated')
+        self.assertEqual(self.m.get(cid)['status'],'applied')
+        self.assertEqual(self.m.history(cid)[0]['event'],'remedy_warning_invalidated')
+        with self.assertRaises(ValueError):self.m.complete_remedy(cid,4,'warning_invalidated','Znovu')
+    def test_remedy_requires_accepted_and_matching_kind(self):
+        cid=self.m.create(2,1,'warning',0,'Test')['id']
+        with self.assertRaises(ValueError):self.m.complete_remedy(cid,4,'warning_invalidated','Oprava')
+        self.m.appeal(cid,2,'Nesouhlas');self.m.decide(cid,4,False,'Zamítnuto')
+        with self.assertRaises(ValueError):self.m.complete_remedy(cid,4,'warning_invalidated','Oprava')
+        cid=self.accepted('timeout')
+        with self.assertRaises(ValueError):self.m.complete_remedy(cid,4,'warning_invalidated','Oprava')
+        self.m.complete_remedy(cid,4,'timeout_inactive','Ověřeno')
+        self.assertEqual(self.m.remedy(cid)['outcome'],'timeout_inactive')
