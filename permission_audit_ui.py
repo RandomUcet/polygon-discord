@@ -12,7 +12,7 @@ def acl(ch):
     for target,ow in ch.overwrites.items():
         typ=target.type if isinstance(target,discord.Object) else type(target)
         if isinstance(target,discord.Role) or typ is discord.Role:kind='role'
-        elif isinstance(target,discord.Member) or typ is discord.Member:kind='member'
+        elif isinstance(target,(discord.Member,discord.User)) or typ in (discord.Member,discord.User):kind='member'
         else:raise ValueError('Neznámý typ ACL.')
         a,d=ow.pair();rows.append(Overwrite(kind,target.id,a.value,d.value))
     return rows
