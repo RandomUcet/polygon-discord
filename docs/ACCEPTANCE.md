@@ -69,3 +69,5 @@ Workload UI: verify owner grouped counts against synthetic pending moves, appeal
 Moderation queue UX: compare scoped workload with filtered queues, select detail, refresh, browse older IDs, return, reject another user's component and stale appeal after another moderator decides it. Promoted subject sees only member-visible detail; cannot reconcile own case. No Discord mutation from navigation.
 
 Guard interactive UX: check own-subject exclusion versus global capacity, aggregate raid visibility, filtered select/refresh/older IDs, stale selection and other member denial, and reject new link to an accepted appeal. No Discord mutations from navigation.
+
+Gateway contract evidence: run standalone check with no configured endpoint (exit 1, no network), approved endpoints (redacted result), known CYLAB 503 without timestamp (explicit degraded), stale positive source timestamps, and owner drift denial. No private student data or credentials in report; live endpoints still require operator-approved routes.

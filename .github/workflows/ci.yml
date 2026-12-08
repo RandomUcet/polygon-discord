@@ -37,6 +37,7 @@ jobs:
           python -m zipfile -e "$RUNNER_TEMP/polygon-preview.zip" "$RUNNER_TEMP/polygon-preview"
           cd "$RUNNER_TEMP/polygon-preview/Polygon-3.0-preview"
           python preview.py --help
+          python gateway.py --help
           python installer/install.py --help
           python scripts/smoke_runtime.py
       - name: Store development archive for review only

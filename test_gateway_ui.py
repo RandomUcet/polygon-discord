@@ -10,8 +10,9 @@ class GatewayUITests(unittest.IsolatedAsyncioTestCase):
         self.client=discord.Client(intents=discord.Intents.none());self.tree=app_commands.CommandTree(self.client)
         self.guild=discord.Object(id=123)
         group=app_commands.Group(name='system',description='test');self.tree.add_command(group,guild=self.guild)
-        self.bot=SimpleNamespace(tree=self.tree,installed=True)
+        self.bot=SimpleNamespace(tree=self.tree,installed=True,fetch_guild=AsyncMock())
         self.g=SimpleNamespace(id=123,owner_id=99,fetch_member=AsyncMock())
+        self.bot.fetch_guild.return_value=self.g
         self.service=SimpleNamespace(report=lambda:{'cyris':Result('ok',100,(('Běžící verze','2.6.0'),),100),'readiness':Result('unavailable',200,(),100),'intranet':Result('disabled',0),'release':Result('verified',200,(('Verze vydání','v2.7.0'),),200)})
         async def respond(i,text):
             if i.response.is_done():await i.followup.send(text,ephemeral=True)
@@ -51,3 +52,16 @@ class GatewayUITests(unittest.IsolatedAsyncioTestCase):
         e=str(kw['embed'].to_dict())
         self.assertIn('Jádro dostupné',e);self.assertIn('mail: nedostupné',e)
         self.assertNotIn('Kontrola OK',e)
+
+    async def test_owner_drift_denies_report(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=123,owner_id=88)
+        await self.cmd(i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+    async def test_cylab_legacy_failure_and_ctf_boundary(self):
+        self.service.report=lambda:{'intranet':Result('degraded_untimestamped',100,(('Databáze','disconnected'),),100)}
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        await self.cmd(i)
+        e=str(i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertIn('bez časového razítka',e);self.assertIn('CYLAB / CTF',e)
+        self.assertNotIn('Čas zdroje',e)

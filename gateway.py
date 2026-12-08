@@ -1,5 +1,5 @@
 """Read-only, operator-configured infrastructure checks. No request URLs from Discord."""
-import asyncio,json,re,time
+import argparse,asyncio,json,os,re,time
 from dataclasses import dataclass
 from datetime import datetime,timezone
 from urllib.parse import urlsplit
@@ -24,6 +24,7 @@ class Result:
     checked:int
     detail:tuple=()
     last_verified:int|None=None
+    source_timestamp:int|None=None
 
 def origin(value):
     if not value:return None
@@ -54,7 +55,7 @@ async def fetch(url):
     # URL is from a trusted process environment or fixed public release endpoint.
     # No credentials, proxies, redirects, cookies or unbounded response.
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12,connect=5,sock_read=5),trust_env=False,
-          auto_decompress=False,cookie_jar=aiohttp.DummyCookieJar(),headers={'Accept':'application/json','Accept-Encoding':'identity','User-Agent':'Polygon-Gateway/3.0'}) as session:
+          auto_decompress=False,cookie_jar=aiohttp.DummyCookieJar(),headers={'Accept':'application/json','Accept-Encoding':'identity','Cache-Control':'no-cache','User-Agent':'Polygon-Gateway/3.0'}) as session:
         async with session.get(url,allow_redirects=False) as response:
             if response.status not in (200,503):raise ValueError('Unexpected HTTP status')
             if response.headers.get('Content-Encoding','identity').lower()!='identity' or response.content_type!='application/json':
@@ -83,6 +84,10 @@ def interpret(key,http,payload,now):
         published=stamp(payload.get('published_at'))
         if published>now+60:raise ValueError('Future release')
         return 'verified',(('Verze vydání',version(payload.get('tag_name'))),('Publikováno',published))
+    # The current CYLAB 503 contract deliberately lacks a timestamp.
+    # Record the observed failure separately, not as fresh source telemetry.
+    if key=='intranet' and http==503 and payload.get('service')=='cylab-portal' and payload.get('status')=='degraded' and payload.get('database')=='disconnected' and 'timestamp' not in payload:
+        return 'degraded_untimestamped',(('Databáze','disconnected'),)
     source_time=stamp(payload.get('timestamp'))
     if source_time>now+60 or now-source_time>SOURCE_FRESH:raise ValueError('Stale or future response')
     status=payload.get('status')
@@ -118,10 +123,11 @@ class Gateway:
         if not endpoint.url:return
         old=self.results.get(key)
         try:
-            status,payload=await self.transport(endpoint.url)
+            status,payload=await asyncio.wait_for(self.transport(endpoint.url),timeout=15)
             now=int(self.clock())
             state,detail=interpret(key,status,payload,now)
-            self.results[key]=Result(state,now,detail,now)
+            source=stamp(payload['timestamp']) if key!='release' and 'timestamp' in payload else None
+            self.results[key]=Result(state,now,detail,now,source)
         except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,OverflowError,OSError,RecursionError):
             self.results[key]=Result('unavailable',int(self.clock()),(),old.last_verified if old else None)
     async def collect(self):
@@ -136,6 +142,32 @@ class Gateway:
             if endpoint.invalid:result[key]=Result('configuration',0)
             elif not endpoint.url:result[key]=Result('disabled',0)
             elif not r:result[key]=Result('pending',0)
-            elif now-r.checked>FRESH or now<r.checked:result[key]=Result('stale',r.checked,(),r.last_verified)
+            elif now-r.checked>FRESH or now<r.checked or (r.source_timestamp is not None and (now-r.source_timestamp>FRESH or r.source_timestamp>now+60)):result[key]=Result('stale',r.checked,(),r.last_verified,r.source_timestamp)
             else:result[key]=r
         return result
+
+
+async def diagnostic(env,transport=fetch,clock=time.time):
+    """One bounded read-only check, no Discord client, storage or secret output."""
+    service=Gateway(config(env),transport,clock)
+    await service.collect()
+    report=service.report()
+    rows={}
+    for key,r in report.items():
+        rows[key]={'state':r.state,'checked_at':r.checked or None,
+                   'source_timestamp':r.source_timestamp,'detail':dict(r.detail)}
+    enabled=[r for r in report.values() if r.state!='disabled']
+    # Unconfigured is not success; distinguish invalid/failed/degraded probes.
+    success=bool(enabled) and all(r.state in ('ok','verified') for r in enabled)
+    return {'format':1,'read_only':True,'discord_connected':False,
+            'all_configured_checks_ok':success,'checks':rows,
+            'unavailable_adapters':['cloudstack','czechcybertron_events','cylab_ctf']},0 if success else 1
+
+def main():
+    parser=argparse.ArgumentParser(description='Read-only Polygon Gateway diagnostics; trusted environment configuration only.')
+    parser.parse_args()
+    report,code=asyncio.run(diagnostic(os.environ))
+    print(json.dumps(report,ensure_ascii=False,indent=2))
+    return code
+
+if __name__=='__main__':raise SystemExit(main())

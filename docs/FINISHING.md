@@ -81,3 +81,5 @@ Control Centre workload increment: expanded owner backlog, separate scoped moder
 Moderation workbench follow-through: interactive scoped case queues, exclusive ID cursor, private detail and back navigation with fresh role checks and stale-selection rejection; own-case reconciliation denied. Live validation remains outstanding.
 
 Guard workbench follow-through: interactive scoped incident selection, refresh, cursor and back navigation, fresh role checks and current filtered row, accepted-appeal linking restriction. No new automatic action or historical rewrite.
+
+Gateway contract recheck against actual CYRIS/CYLAB main: fixed observed timestamp-less CYLAB 503 handling, explicit source timestamps/age, standalone redacted one-batch diagnostic and fresh owner authorization. CTF API requires session RBAC; CloudStack/event contracts remain unverified, not simulated or scraped. Live endpoint validation remains required.

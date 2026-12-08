@@ -1,7 +1,7 @@
 import unittest,asyncio
 from datetime import datetime,timezone
 from unittest.mock import AsyncMock,MagicMock,patch
-from gateway import config,origin,interpret,Gateway,Endpoint,Result,fetch,GITHUB,FRESH
+from gateway import config,origin,interpret,Gateway,Endpoint,Result,fetch,GITHUB,FRESH,diagnostic
 NOW=1800000000
 STAMP=datetime.fromtimestamp(NOW,timezone.utc).isoformat()
 def health():
@@ -131,3 +131,40 @@ class GatewayAsyncTests(unittest.IsolatedAsyncioTestCase):
         context,_=self.mock_session(chunks=[b'{"status":',b'"ok"}'])
         with patch('gateway.aiohttp.ClientSession',return_value=context):
             self.assertEqual(await fetch('https://host/health'),(200,{'status':'ok'}))
+
+    async def test_real_cylab_503_without_timestamp(self):
+        p={'status':'degraded','service':'cylab-portal','database':'disconnected','error':'PRIVATE_PASSWORD'}
+        self.assertEqual(interpret('intranet',503,p,NOW),('degraded_untimestamped',(('Databáze','disconnected'),)))
+        g=Gateway({'intranet':Endpoint('https://host/api/health')},AsyncMock(return_value=(503,p)),lambda:NOW)
+        await g.collect();r=g.report()['intranet']
+        self.assertEqual(r.state,'degraded_untimestamped');self.assertIsNone(r.source_timestamp)
+        self.assertNotIn('PRIVATE_PASSWORD',str(r))
+        for bad in (dict(p,timestamp=None),dict(p,service='other'),dict(p,status='ok')):
+            with self.assertRaises(ValueError):interpret('intranet',503,bad,NOW)
+        ok=intranet();del ok['timestamp']
+        with self.assertRaises(ValueError):interpret('intranet',200,ok,NOW)
+    async def test_source_age_does_not_get_extended_by_collection_time(self):
+        now=[NOW];p=health();p['timestamp']=datetime.fromtimestamp(NOW-299,timezone.utc).isoformat()
+        g=Gateway({'cyris':Endpoint('https://host/health')},AsyncMock(return_value=(200,p)),lambda:now[0])
+        await g.collect()
+        self.assertEqual(g.report()['cyris'].source_timestamp,NOW-299)
+        now[0]+=FRESH-298
+        self.assertEqual(g.report()['cyris'].state,'stale')
+    async def test_offline_diagnostic_disabled_not_success_and_no_network(self):
+        transport=AsyncMock()
+        report,code=await diagnostic({},transport,lambda:NOW)
+        transport.assert_not_awaited();self.assertEqual(code,1)
+        self.assertFalse(report['all_configured_checks_ok']);self.assertFalse(report['discord_connected'])
+        self.assertTrue(all(x['state']=='disabled' for x in report['checks'].values()))
+    async def test_diagnostic_real_contracts_and_redaction(self):
+        async def transport(url):
+            if url.endswith('/health/ready'):return 200,ready()
+            if url.endswith('/api/health'):return 200,intranet()
+            return 200,health()
+        env={'POLYGON_CYRIS_ORIGIN':'https://private-host.example','POLYGON_INTRANET_ORIGIN':'https://private-cylab.example','DISCORD_TOKEN':'PRIVATE_TOKEN'}
+        report,code=await diagnostic(env,transport,lambda:NOW)
+        self.assertEqual(code,0);self.assertTrue(report['all_configured_checks_ok'])
+        self.assertNotIn('private-host',str(report));self.assertNotIn('PRIVATE_TOKEN',str(report));self.assertNotIn('secret',str(report))
+        self.assertEqual(report['checks']['cyris']['source_timestamp'],NOW)
+        report,code=await diagnostic(dict(env,POLYGON_GITHUB_RELEASE='invalid'),transport,lambda:NOW)
+        self.assertEqual(code,1);self.assertEqual(report['checks']['release']['state'],'configuration')
