@@ -9,6 +9,21 @@ LOG=logging.getLogger('polygon.permissions')
 TYPES={'text':discord.TextChannel,'voice':discord.VoiceChannel,'category':discord.CategoryChannel}
 def acl(ch):
     rows=[]
+    # Discord REST carries the target kind even when the member/role is not
+    # cached. discord.py's public overwrites mapping can lose that information.
+    # Prefer the original typed records; never infer type from an ID or name.
+    raw=getattr(ch,'_overwrites',None)
+    if isinstance(raw,(list,tuple)):
+        seen=set()
+        for ow in raw:
+            kind={0:'role',1:'member'}.get(ow.type)
+            if kind is None or any(type(v) is not int or v<0 for v in (ow.id,ow.allow,ow.deny)):
+                raise ValueError('Neplatný původní záznam ACL.')
+            key=(kind,ow.id)
+            if key in seen or ow.allow&ow.deny:raise ValueError('Nejednoznačné ACL.')
+            seen.add(key)
+            rows.append(Overwrite(kind,ow.id,ow.allow,ow.deny))
+        return rows
     for target,ow in ch.overwrites.items():
         typ=target.type if isinstance(target,discord.Object) else type(target)
         if isinstance(target,discord.Role) or typ is discord.Role:kind='role'

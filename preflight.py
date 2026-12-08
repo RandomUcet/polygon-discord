@@ -145,5 +145,10 @@ def main():
         print('Report je soukromý; před sdílením zkontroluj identifikátory.')
     except (ValueError,TypeError,KeyError,AttributeError,OSError,sqlite3.Error,discord.DiscordException,asyncio.TimeoutError) as exc:
         # Never output HTTP response bodies or arbitrary exception messages (credentials).
-        p.exit(1,'PREFLIGHT FAILED: '+type(exc).__name__+'; žádné změny Discordu nebyly požadovány.\n')
+        import traceback
+        frames=traceback.extract_tb(exc.__traceback__)
+        location=' > '.join(f'{Path(frame.filename).name}:{frame.lineno}:{frame.name}' for frame in frames[-5:])
+        safe_messages={'Neznámý typ ACL.','Neplatný původní záznam ACL.','Nejednoznačné ACL.','ACL odkazuje na neznámou roli.','Neúplný snímek rolí.','Nelze ověřit úplná ID rolí bota.','Role člena není ve snímku.','Token missing.'}
+        detail=f' ({exc})' if isinstance(exc,ValueError) and str(exc) in safe_messages else ''
+        p.exit(1,'PREFLIGHT FAILED: '+type(exc).__name__+detail+'; žádné změny Discordu nebyly požadovány.\n'+location+'\n')
 if __name__=='__main__':main()

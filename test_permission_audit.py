@@ -123,6 +123,14 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(o.kind,o.id) for o in acl(c)],[('member',100)])
         c.overwrites={discord.Object(id=100):discord.PermissionOverwrite(view_channel=True)}
         with self.assertRaises(ValueError):acl(c)
+    async def test_acl_raw_rest_overwrites_preserve_uncached_target_kind(self):
+        c=SimpleNamespace(
+            _overwrites=[SimpleNamespace(type=0,id=1,allow=0,deny=bits(view_channel=True)),
+                         SimpleNamespace(type=1,id=100,allow=bits(view_channel=True),deny=0)],
+            overwrites={discord.Object(id=100):discord.PermissionOverwrite(view_channel=True)})
+        self.assertEqual([(o.kind,o.id) for o in acl(c)],[('role',1),('member',100)])
+        c._overwrites[1].type=2
+        with self.assertRaises(ValueError):acl(c)
     async def test_only_owner_can_audit(self):
         i=self.interaction(10)
         await self.group.get_command('opravneni').callback(i)
