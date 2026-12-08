@@ -1,8 +1,9 @@
 """Owner policy configuration and moderator incident review."""
-import asyncio
+import asyncio,sqlite3
 import discord
 from discord import app_commands
 from guard import RULES,INCIDENT_STATES
+from design import command_links,validate_embed
 
 class GuardService:
     def __init__(self,bot,guild,audit,store,roles,member_events,content_events=False):
@@ -128,27 +129,8 @@ class GuardService:
                 for pos in range(0,len(ids),30):e.add_field(name=kind,value='\n'.join(ids[pos:pos+30]),inline=False)
             if not rows:e.add_field(name='Výjimky',value='Žádné.')
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
-        @group.command(name='fronta',description='Neveřejná fronta a historie incidentů s filtry')
-        @app_commands.choices(stav=[app_commands.Choice(name='Všechny stavy',value='all'),*[app_commands.Choice(name=v,value=k) for k,v in INCIDENT_STATES.items()]],pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items()])
-        async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,200]=1,stav:app_commands.Choice[str]|None=None,pravidlo:app_commands.Choice[str]|None=None,pred:int|None=None):
-            if not await verify(i):return
-            state=stav.value if stav else 'open';rule=pravidlo.value if pravidlo else None
-            try:rows=self.store.list(strana,state,rule,pred)
-            except ValueError as exc:return await respond(i,str(exc))
-            totals=self.store.summary()
-            e=embed('Polygon | Incident Centre',f"{INCIDENT_STATES.get(state,'Všechny stavy')} · {RULES[rule][0] if rule else 'Všechna pravidla'} · strana {strana}. Signál není důkazem porušení pravidel.",0xE18484,'OPERATIONS / GUARD')
-            e.add_field(name='Celková fronta',value=f"{totals['counts']['open']} / {totals['open_limit']} · nezapsáno při plné frontě: {totals['dropped']}",inline=False)
-            for r in rows:
-                e.add_field(name=f"#{r['id']} · {RULES[r['rule']][0]}",value=f"{INCIDENT_STATES[r['state']]} · {r['observed']} / {r['threshold']} · <t:{r['created']}:R>",inline=False)
-            if not rows:e.add_field(name='Fronta',value='Žádné položky pro tento filtr.')
-            elif len(rows)==10:e.add_field(name='Pokračování',value=f"Pro starší záznamy použij stejné filtry, strana:1 a pred:{rows[-1]['id']}.",inline=False)
-            await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
-        @group.command(name='detail',description='Neveřejný detail signálu bez kopie obsahu zprávy')
-        async def detail(i:discord.Interaction,cislo:int):
-            if not await verify(i):return
-            try:r=self.store.get(cislo)
-            except ValueError as exc:return await respond(i,str(exc))
-            e=embed(f"Polygon | Incident #{cislo}",RULES[r['rule']][0],0xE18484,'OPERATIONS / GUARD')
+        def incident_card(r):
+            e=embed(f"Polygon | Incident #{r['id']}",RULES[r['rule']][0],0xE18484,'OPERATIONS / GUARD')
             e.add_field(name='Měření',value=f"{r['observed']} / {r['threshold']} · {r['window']} s")
             e.add_field(name='Stav',value=INCIDENT_STATES[r['state']])
             e.add_field(name='Zachyceno',value=f"<t:{r['created']}:F>")
@@ -158,7 +140,72 @@ class GuardService:
             if r['message']:e.add_field(name='Zpráva ID',value=r['message'])
             if r.get('minimized'):e.add_field(name='Minimalizace',value=f"<t:{r['minimized']}:D> · místní identifikátory odstraněny")
             if r['case_id']:e.add_field(name='Moderátorský případ',value=f"#{r['case_id']}")
-            e.add_field(name='Další postup',value='Ověř kontext v Discordu. Případný zásah proveď přes /moderace zasah a potom jej propoj přes /guard uzavrit.')
+            text='Ověř kontext v Discordu. **/guard uzavrit** uloží nezávislé posouzení. Případný zásah se připravuje zvlášť přes **/moderace zasah**.' if r['state']=='open' else 'Incident je již posouzený. Přehled nemění historické rozhodnutí.'
+            e.add_field(name='Další postup',value=command_links(text,getattr(self.bot,'command_ids',{})),inline=False)
+            return validate_embed(e)
+        async def show_queue(i,page,state,rule,before,checked=False):
+            if not checked and not await verify(i):return
+            try:
+                rows=self.store.list(page,state,rule,before,viewer=i.user.id)
+                totals=self.store.summary()
+            except (ValueError,sqlite3.Error):return await respond(i,'Evidenci nebo filtr nelze ověřit.')
+            e=embed('Polygon | Incident Centre',f"{INCIDENT_STATES.get(state,'Všechny stavy')} · {RULES[rule][0] if rule else 'Všechna pravidla'} · strana {page}. Signál není důkazem porušení pravidel. Vlastní incidenty nejsou v pracovní frontě.",0xE18484,'OPERATIONS / GUARD')
+            e.add_field(name='Celková fronta serveru',value=f"{totals['counts']['open']} / {totals['open_limit']} · nezapsáno při plné frontě: {totals['dropped']}",inline=False)
+            for r in rows:
+                e.add_field(name=f"#{r['id']} · {RULES[r['rule']][0]}",value=f"{INCIDENT_STATES[r['state']]} · {r['observed']} / {r['threshold']} · <t:{r['created']}:R>",inline=False)
+            if not rows:e.add_field(name='Fronta',value='Žádné položky pro tento filtr.')
+            await i.followup.send(embed=validate_embed(e),view=IncidentQueue(i.user.id,page,state,rule,before,rows),ephemeral=True,allowed_mentions=none)
+        class IncidentQueue(discord.ui.View):
+            def __init__(view,uid,page,state,rule,before,rows):
+                super().__init__(timeout=300);view.used=False
+                async def authorized(i):
+                    if view.used or i.user.id!=uid:
+                        await respond(i,'Tento přehled není dostupný.');return False
+                    return await verify(i)
+                if rows:
+                    ids={r['id'] for r in rows}
+                    pick=discord.ui.Select(placeholder='Otevřít incident',options=[discord.SelectOption(label=f"#{r['id']} · {RULES[r['rule']][0]}",value=str(r['id'])) for r in rows])
+                    async def selected(i):
+                        if not await authorized(i):return
+                        try:
+                            cid=int(pick.values[0])
+                            if cid not in ids:raise ValueError()
+                            matches=self.store.list(1,state,rule,None,viewer=uid,incident_id=cid)
+                            if not matches:return await respond(i,'Incident již není v této frontě. Obnov přehled.')
+                            card=incident_card(matches[0])
+                        except (ValueError,sqlite3.Error,IndexError):return await respond(i,'Incident nelze ověřit.')
+                        view.used=True;view.stop()
+                        back=discord.ui.View(timeout=300)
+                        button=discord.ui.Button(label='Zpět do přehledu',style=discord.ButtonStyle.secondary)
+                        async def return_queue(j):
+                            if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
+                            back.stop();await show_queue(j,page,state,rule,before)
+                        button.callback=return_queue;back.add_item(button)
+                        await i.followup.send(embed=card,view=back,ephemeral=True,allowed_mentions=none)
+                    pick.callback=selected;view.add_item(pick)
+                refresh=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.secondary,row=1)
+                async def reload(i):
+                    if not await authorized(i):return
+                    view.used=True;view.stop();await show_queue(i,page,state,rule,before,checked=True)
+                refresh.callback=reload;view.add_item(refresh)
+                if len(rows)==10:
+                    older=discord.ui.Button(label='Starší incidenty',style=discord.ButtonStyle.secondary,row=1)
+                    async def next_page(i):
+                        if not await authorized(i):return
+                        view.used=True;view.stop();await show_queue(i,1,state,rule,rows[-1]['id'],checked=True)
+                    older.callback=next_page;view.add_item(older)
+        @group.command(name='fronta',description='Neveřejná fronta a historie incidentů s filtry')
+        @app_commands.choices(stav=[app_commands.Choice(name='Všechny stavy',value='all'),*[app_commands.Choice(name=v,value=k) for k,v in INCIDENT_STATES.items()]],pravidlo=[app_commands.Choice(name=v[0],value=k) for k,v in RULES.items()])
+        async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,200]=1,stav:app_commands.Choice[str]|None=None,pravidlo:app_commands.Choice[str]|None=None,pred:int|None=None):
+            await show_queue(i,strana,stav.value if stav else 'open',pravidlo.value if pravidlo else None,pred)
+        @group.command(name='detail',description='Neveřejný detail signálu bez kopie obsahu zprávy')
+        async def detail(i:discord.Interaction,cislo:int):
+            if not await verify(i):return
+            try:
+                rows=self.store.list(1,'all',viewer=i.user.id,incident_id=cislo)
+                if not rows:return await respond(i,'Incident není dostupný.')
+                e=incident_card(rows[0])
+            except (ValueError,sqlite3.Error):return await respond(i,'Incident nelze ověřit.')
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
         @group.command(name='minimalizovat',description='Vlastník: odstranit místní identifikátory starého nepotvrzeného incidentu')
         async def minimize(i:discord.Interaction,cislo:int,potvrdit:bool=False):

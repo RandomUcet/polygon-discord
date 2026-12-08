@@ -142,6 +142,33 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         i=self.interaction();self.g.fetch_member.return_value=i.user
         self.store.list.return_value=[{'id':21,'rule':'links','state':'dismissed','observed':1,'threshold':1,'created':100}]
         await self.group.get_command('fronta').callback(i,1,app_commands.Choice(name='Nepotvrzeno',value='dismissed'),app_commands.Choice(name='Odkazy',value='links'),30)
-        self.store.list.assert_called_once_with(1,'dismissed','links',30)
+        self.store.list.assert_called_once_with(1,'dismissed','links',30,viewer=99)
         self.assertTrue(i.followup.send.call_args.kwargs['ephemeral'])
         self.assertIn('Nepotvrzeno',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
+
+    def incident(self):
+        return {'id':21,'rule':'mentions','state':'open','observed':3,'threshold':3,'window':1,'created':100,'subject':'10','channel':'200','message':'300','case_id':None}
+    async def test_select_incident_and_stale_scope(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        self.store.list.return_value=[self.incident()]
+        await self.group.get_command('fronta').callback(i)
+        v=i.followup.send.call_args.kwargs['view'];v.children[0]._values=['21']
+        j=self.interaction()
+        self.store.list.return_value=[]
+        await v.children[0].callback(j)
+        self.assertNotIn('embed',j.followup.send.call_args.kwargs)
+        self.store.list.return_value=[self.incident()]
+        k=self.interaction();await v.children[0].callback(k)
+        self.assertIn('#21',k.followup.send.call_args.kwargs['embed'].title)
+        self.assertTrue(k.followup.send.call_args.kwargs['ephemeral'])
+    async def test_other_member_cannot_use_incident_queue(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user;self.store.list.return_value=[self.incident()]
+        await self.group.get_command('fronta').callback(i)
+        v=i.followup.send.call_args.kwargs['view'];v.children[0]._values=['21']
+        j=self.interaction(10,[5]);await v.children[0].callback(j)
+        self.store.list.assert_called_once()
+    async def test_direct_detail_uses_scoped_query(self):
+        i=self.interaction();self.g.fetch_member.return_value=i.user;self.store.list.return_value=[]
+        await self.group.get_command('detail').callback(i,21)
+        self.store.list.assert_called_once_with(1,'all',viewer=99,incident_id=21)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)

@@ -184,14 +184,17 @@ class Guard:
             if row['state'] in counts:counts[row['state']]=row['n']
         dropped=self.db.execute("SELECT value FROM audit_metrics WHERE key='guard_dropped'").fetchone()
         return {'counts':counts,'open_limit':OPEN_LIMIT,'dropped':dropped[0] if dropped else 0}
-    def list(self,page=1,state='open',rule=None,before=None):
+    def list(self,page=1,state='open',rule=None,before=None,viewer=None,incident_id=None):
         # Page range covers the complete bounded open queue. Older history can
         # be reached via the exact ID cursor, without an unbounded page offset.
         if type(page) is not int or not 1<=page<=200 or state not in (*INCIDENT_STATES,'all') or (rule is not None and rule not in RULES):
             raise ValueError('Neplatný filtr nebo strana.')
         if before is not None and (type(before) is not int or before<=0):
             raise ValueError('Neplatné číslo předchozího incidentu.')
+        if incident_id is not None and (type(incident_id) is not int or incident_id<=0):raise ValueError('Neplatné číslo incidentu.')
         clauses=[];params=[]
+        if viewer is not None:clauses.append('(subject IS NULL OR subject<>?)');params.append(str(snowflake(viewer)))
+        if incident_id is not None:clauses.append('id=?');params.append(incident_id)
         if state!='all':clauses.append('state=?');params.append(state)
         if rule is not None:clauses.append('rule=?');params.append(rule)
         if before is not None:clauses.append('id<?');params.append(before)
@@ -230,6 +233,7 @@ class Guard:
             if decision=='linked':
                 c=self.db.execute('SELECT * FROM sanctions WHERE id=?',(case_id,)).fetchone()
                 if not c or r['subject'] is None or c['target']!=r['subject'] or c['status']!='applied':raise ValueError('Případ musí být provedený zásah vůči stejnému členovi.')
+                if self.db.execute("SELECT 1 FROM appeals WHERE case_id=? AND status='accepted'",(case_id,)).fetchone():raise ValueError('Nelze nově připojit zásah s uznaným odvoláním.')
             elif case_id is not None:raise ValueError('Číslo případu použij pouze při propojení.')
             self.db.execute('UPDATE guard_incidents SET state=?,reviewer=?,case_id=?,resolved=? WHERE id=?',(decision,str(reviewer),case_id,int(self.clock()),cid))
             if self.audit.ready():self.audit._record('incidents','guard_'+decision,r['subject'],cid,reviewer)

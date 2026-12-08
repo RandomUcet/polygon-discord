@@ -67,3 +67,5 @@ First-look UX increment: old welcome panel upgrades in place with Navigator butt
 Workload UI: verify owner grouped counts against synthetic pending moves, appeals, remedies, Guard and audit rows; moderator gets only scoped moderation counts, no own target or own-decision appeals, no Desk/other team totals. Revoke moderator role and change ownership; deny access. Unavailable schema must not appear as zero. Check desktop/mobile and synced command links.
 
 Moderation queue UX: compare scoped workload with filtered queues, select detail, refresh, browse older IDs, return, reject another user's component and stale appeal after another moderator decides it. Promoted subject sees only member-visible detail; cannot reconcile own case. No Discord mutation from navigation.
+
+Guard interactive UX: check own-subject exclusion versus global capacity, aggregate raid visibility, filtered select/refresh/older IDs, stale selection and other member denial, and reject new link to an accepted appeal. No Discord mutations from navigation.

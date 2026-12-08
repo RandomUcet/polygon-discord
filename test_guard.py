@@ -214,3 +214,16 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.g.summary()['dropped'],1)
         for kwargs in ({'page':201},{'state':'unknown'},{'rule':'unknown'},{'before':0}):
             with self.assertRaises(ValueError):self.g.list(**kwargs)
+
+    def test_scoped_list_excludes_own_and_keeps_aggregate_raid(self):
+        cid=self.hit()
+        self.configure('raid',3,60)
+        self.g.join(A,[]);self.g.join(B,[]);raid=self.g.join(C,[])
+        self.assertEqual([r['id'] for r in self.g.list(viewer=A)],[raid])
+        self.assertEqual(self.g.list(viewer=A,incident_id=cid),[])
+        self.assertEqual([r['id'] for r in self.g.list(viewer=B,incident_id=cid)],[cid])
+    def test_new_link_denied_after_accepted_appeal(self):
+        cid=self.hit();case=self.m.create(A,B,'warning',0,'Test')['id']
+        self.m.appeal(case,A,'Nesouhlas');self.m.decide(case,C,True,'Oprava')
+        with self.assertRaises(ValueError):self.g.resolve(cid,B,'linked',case)
+        self.assertEqual(self.g.get(cid)['state'],'open')

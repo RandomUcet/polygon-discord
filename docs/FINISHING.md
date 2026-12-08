@@ -79,3 +79,5 @@ First-look readiness UX: explicit per-panel startup results and observation time
 Control Centre workload increment: expanded owner backlog, separate scoped moderator count-only workbench, fresh ownership and moderator raw-role checks; old digest schema stable. Live role and mobile/desktop acceptance remains open.
 
 Moderation workbench follow-through: interactive scoped case queues, exclusive ID cursor, private detail and back navigation with fresh role checks and stale-selection rejection; own-case reconciliation denied. Live validation remains outstanding.
+
+Guard workbench follow-through: interactive scoped incident selection, refresh, cursor and back navigation, fresh role checks and current filtered row, accepted-appeal linking restriction. No new automatic action or historical rewrite.
