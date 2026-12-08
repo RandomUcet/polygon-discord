@@ -83,3 +83,37 @@ class ContainmentTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_increase_or_excessive_delay(self):
         for before,after in [(10,5),(10,10),(0,121)]:
             with self.assertRaises(ValueError):self.store.begin(self.incident,CH,OWNER,before,after)
+
+    async def test_owner_can_close_external_drift_without_edit(self):
+        cid=self.begin();await self.s.mutate(self.g,cid,OWNER)
+        self.ch.slowmode_delay=50;self.ch.edit.reset_mock()
+        self.assertEqual(await self.s.accept_external(self.g,cid,OWNER),'external_change')
+        self.assertEqual(self.store.get(cid)['external_delay'],50)
+        self.assertEqual(self.store.pending(),[])
+        self.ch.edit.assert_not_awaited()
+        self.assertEqual(self.store.get(cid)['before_delay'],2)
+        with self.assertRaises(ValueError):await self.s.mutate(self.g,cid,OWNER,True)
+        self.assertIsNotNone(self.begin())
+    async def test_external_close_rejects_applied_value_and_owner_drift(self):
+        cid=self.begin();await self.s.mutate(self.g,cid,OWNER)
+        self.ch.edit.reset_mock()
+        with self.assertRaises(ValueError):await self.s.accept_external(self.g,cid,OWNER)
+        self.ch.slowmode_delay=50
+        self.bot.fetch_guild.return_value=SimpleNamespace(id=G,owner_id=OWNER+1)
+        with self.assertRaises(ValueError):await self.s.accept_external(self.g,cid,OWNER)
+        self.assertEqual(self.store.get(cid)['state'],'active')
+        self.ch.edit.assert_not_awaited()
+    async def test_uncertain_external_close_only_for_distinct_value(self):
+        cid=self.begin();other=Containment(self.guard)
+        for observed in (2,30,-1,21601):
+            with self.assertRaises(ValueError):other.accept_external(cid,observed,OWNER)
+        self.assertEqual(other.accept_external(cid,45,OWNER),'external_change')
+        self.assertEqual(other.get(cid)['external_delay'],45)
+        self.assertEqual(Containment(self.guard).get(cid)['state'],'external_change')
+        self.ch.edit.assert_not_awaited()
+    async def test_active_original_value_can_be_acknowledged_without_claiming_restore(self):
+        cid=self.begin();await self.s.mutate(self.g,cid,OWNER)
+        self.ch.slowmode_delay=2;self.ch.edit.reset_mock()
+        self.assertEqual(await self.s.accept_external(self.g,cid,OWNER),'external_change')
+        self.assertEqual(self.store.get(cid)['external_delay'],2)
+        self.ch.edit.assert_not_awaited()

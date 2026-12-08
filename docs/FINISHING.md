@@ -43,3 +43,5 @@ Guard containment: owner-confirmed per-channel slowmode after a confirmed recent
 Gateway contract review: confirmed current CYRIS and CYLAB intranet health contracts against their main-branch source. Optional mail degradation is explicit, invalid release opt-in fails closed and missing CloudStack/CzechCybertron adapters are visible in the private dashboard. No new external access or live verification; actual adapters remain open.
 
 Guard local retention increment: exact-ID owner preview and explicit minimization of old dismissed incidents, preserving linked/confirmed/open/held/containment records, atomic audit or rollback. No automatic action, no change to Discord copies or backups. Full domain retention and owner approval remain outstanding.
+
+Guard drift recovery: current owner can explicitly acknowledge independently modified slowmode, preserving before/applied/observed values and closing the tracking slot without editing Discord. Does not extend containment to ACL lockdown; live verification required.

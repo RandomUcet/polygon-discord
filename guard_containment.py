@@ -14,6 +14,8 @@ class Containment:
           after_delay INTEGER NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
           changed INTEGER NOT NULL)""")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS guard_containment_active ON guard_containment(channel) WHERE state IN ('applying','active','restoring','uncertain_apply','uncertain_restore')")
+        if 'external_delay' not in {r['name'] for r in self.db.execute('PRAGMA table_info(guard_containment)')}:
+            self.db.execute('ALTER TABLE guard_containment ADD COLUMN external_delay INTEGER')
         with self.db:
             self.db.execute("UPDATE guard_containment SET state='uncertain_'||CASE state WHEN 'applying' THEN 'apply' ELSE 'restore' END WHERE state IN ('applying','restoring')")
     def get(self,cid):
@@ -43,6 +45,21 @@ class Containment:
             if r['state']!=expected:raise ValueError('Opatření se změnilo.')
             self.db.execute('UPDATE guard_containment SET state=?,changed=? WHERE id=?',(new,int(self.guard.clock()),cid))
             if self.guard.audit.ready():self.guard.audit._record('incidents','containment_'+new,r['channel'],cid,actor)
+    def accept_external(self,cid,observed,actor):
+        """Close a drifted measure without ever editing the Discord channel."""
+        actor=snowflake(actor)
+        if type(observed) is not int or not 0<=observed<=21600:
+            raise ValueError('Neplatná ověřená hodnota.')
+        with self.db:
+            r=self.get(cid)
+            if r['state'] not in ('active','uncertain_apply','uncertain_restore') or observed==r['after_delay']:
+                raise ValueError('Opatření nelze takto uzavřít; použij běžné ověření nebo obnovu.')
+            if r['state']!='active' and observed==r['before_delay']:
+                raise ValueError('Původní hodnota odpovídá běžnému ověření.')
+            self.db.execute("UPDATE guard_containment SET state='external_change',external_delay=?,changed=? WHERE id=? AND state=?",
+                (observed,int(self.guard.clock()),cid,r['state']))
+            if self.guard.audit.ready():self.guard.audit._record('incidents','containment_external_change',r['channel'],cid,actor)
+        return 'external_change'
     def reconcile(self,cid,observed,actor):
         r=self.get(cid);state=r['state']
         if state not in ('uncertain_apply','uncertain_restore'):raise ValueError('Opatření nečeká na ověření.')
@@ -67,6 +84,11 @@ class ContainmentService:
         m=await asyncio.wait_for(g.fetch_member(uid),timeout=10)
         if fresh.id!=g.id or uid!=g.owner_id or uid!=fresh.owner_id or m.id!=uid or m.bot or m.pending or m.is_timed_out():
             raise ValueError('Oprávnění vlastníka nelze ověřit.')
+    async def accept_external(self,g,cid,uid):
+        r=self.store.get(cid)
+        await self.owner(g,uid)
+        c=await self.channel(g,int(r['channel']))
+        return self.store.accept_external(cid,c.slowmode_delay,uid)
     async def mutate(self,g,cid,uid,restore=False):
         r=self.store.get(cid)
         old,new,expected,working,done,uncertain=(r['after_delay'],r['before_delay'],'active','restoring','restored','uncertain_restore') if restore else (r['before_delay'],r['after_delay'],'applying','applying','active','uncertain_apply')
@@ -120,15 +142,19 @@ class ContainmentService:
                 except ValueError as exc:return await respond(i,str(exc))
             await respond(i,f'Opatření #{cislo}: {result}. Neověřený stav vyžaduje /guard omezeni-overit.')
         @group.command(name='omezeni-overit',description='Vlastník: ověřit nejasnou změnu tempa bez změny Discordu')
-        async def reconcile(i:discord.Interaction,cislo:int,potvrdit:bool=False):
+        async def reconcile(i:discord.Interaction,cislo:int,potvrdit:bool=False,ponechat:bool=False):
             if not await auth(i):return
             async with self.lock:
                 try:
                     r=self.store.get(cislo);c=await self.channel(i.guild,int(r['channel']))
-                    if not potvrdit:return await respond(i,f"Evidováno {r['before_delay']} → {r['after_delay']} s, skutečnost {c.slowmode_delay} s. Potvrď potvrdit:true po kontrole.")
-                    await self.owner(i.guild,i.user.id)
-                    result=self.store.reconcile(cislo,c.slowmode_delay,i.user.id)
+                    if not potvrdit:return await respond(i,f"Evidováno {r['before_delay']} → {r['after_delay']} s, skutečnost {c.slowmode_delay} s. Potvrď potvrdit:true po kontrole. Pokud chceš výslovně ponechat odlišné ruční nastavení a ukončit správu opatření, zvol ponechat:true.")
+                    if ponechat:result=await self.accept_external(i.guild,cislo,i.user.id)
+                    else:
+                        await self.owner(i.guild,i.user.id)
+                        c=await self.channel(i.guild,int(r['channel']))
+                        result=self.store.reconcile(cislo,c.slowmode_delay,i.user.id)
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Stav nelze ověřit. Discord nebyl změněn.')
+            if result=='external_change':return await respond(i,f'Opatření #{cislo}: správa ukončena, současné nastavení ponecháno. Discord nebyl změněn.')
             await respond(i,f'Opatření #{cislo}: {result}. Discord nebyl změněn.')
         @group.command(name='omezeni',description='Vlastník: přehled aktivních nebo neověřených omezení')
         async def listing(i:discord.Interaction):
