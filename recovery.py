@@ -196,7 +196,7 @@ INVENTORY={
     'moderation.sqlite3':{'sanctions':'updated','appeals':'created','moderation_events':'created','moderation_ticket_links':'changed','moderation_remedies':'created',
         'audit_outbox':'finished','guard_incidents':'resolved','guard_containment':'changed','guard_rules':'changed','guard_domains':None,'guard_exemptions':None,'audit_cursor':None,'audit_metrics':None,'audit_retention_policy':'changed'},
     'culture.sqlite3':{'proposals':'updated','proposal_votes':None,'proposal_events':'created','highlights':'created','highlight_votes':'created','digest_policy':'changed','digests':'finished'},
-    'voice.sqlite3':{'voice_rooms':'created','voice_pending':'created'},
+    'voice.sqlite3':{'voice_rooms':'created','voice_pending':'created','voice_access':None},
     'events.sqlite3':{'events':'ends','event_regs':None,'event_notice_preferences':None,'event_notices':'finished','opportunities':'deadline'},
     'challenges.sqlite3':{'challenges':'created','attempts':'created','leaderboard_members':None},
 }

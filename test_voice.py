@@ -70,3 +70,18 @@ class VoiceTests(unittest.TestCase):
         self.v.begin_change(key,'limit',8,12)
         with self.assertRaises(ValueError):self.v.reconcile_change(key,True)
         self.v.forget(key);self.assertIsNone(self.v.pending(key))
+    def test_private_mode_member_access_and_claim_abandoned(self):
+        r=self.room(1,100);key=r['key']
+        self.v.begin_change(key,'mode','public','private')
+        self.assertTrue(self.v.reconcile_change(key,'private'))
+        self.assertEqual(self.v.get(key)['mode'],'private')
+        acc=self.v.set_access(key,2,'allow')
+        self.assertEqual(acc,{'allow':['2'],'deny':[]})
+        acc=self.v.set_access(key,3,'deny')
+        self.assertEqual(acc,{'allow':['2'],'deny':['3']})
+        with self.assertRaises(ValueError):self.v.set_access(key,1,'deny')
+        claimed=self.v.claim_abandoned(key,2)
+        self.assertEqual(claimed['owner'],'2')
+        self.assertEqual(self.v.access_list(key),{'allow':[],'deny':['3']})
+        self.v.forget(key)
+        self.assertEqual(self.v.access_list(key),{'allow':[],'deny':[]})

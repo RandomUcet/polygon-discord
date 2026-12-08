@@ -465,6 +465,18 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             except ValueError as exc:return await respond(i,str(exc))
             except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Případ nelze ověřit.')
         await respond(i,'Místní poznámky odstraněny. Zprávy, kanál, oprávnění a zálohy se nezměnily.')
+    @group.command(name='moje',description='Soukromý přehled vlastních ticketů a jejich aktuálního stavu')
+    async def mine(i:discord.Interaction):
+        if not local(i):return await respond(i,'Služba není dostupná.')
+        await ack(i)
+        rows=store.by_owner(i.user.id,15)
+        e=embed('Community Desk | Moje případy','Přehled tvých evidovaných ticketů. Kliknutím na kanál přejdeš přímo do případu.',0x83B9AA,'COMMUNITY / DESK')
+        for r in rows:
+            loc=' · archiv' if r['location']=='archive' else ''
+            st=STATUS.get(r['status'],r['status']) if r['phase']=='open' else PHASES.get(r['phase'],r['phase'])
+            e.add_field(name=f"{ROUTING.get(r['kind'],r['kind'])} · {PRIORITIES.get(r['priority'],r['priority'])}",value=f"<#{r['id']}> · {st}{loc} · aktualizováno <t:{r['updated']}:R>",inline=False)
+        if not rows:e.add_field(name='Žádné případy',value=command_links('Zatím nemáš evidovaný ticket. Novou žádost podáš přes **/ticket**.',getattr(bot,'command_ids',{})),inline=False)
+        await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
     @group.command(name='prehled',description='Provozní přehled evidence Community Desk')
     async def metrics(i:discord.Interaction):
         if not local(i):return await respond(i,'Přehled není dostupný.')
@@ -473,9 +485,13 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):return await respond(i,'Přehled není dostupný.')
         if not staff(actor,i.guild):return await respond(i,'Přehled není dostupný.')
         counts,n,avg=store.metrics()
+        wl=store.workload()
         e=embed('Community Desk | Provoz','Souhrn evidovaných případů. Starší dosud neevidované tickety nejsou zahrnuty. Nejde o garantovanou dostupnost služby.',0x83B9AA,'OPERATIONS / DESK')
         for k,v in PHASES.items():e.add_field(name=v,value=str(counts.get(k,0)))
         e.add_field(name='Zpětná vazba',value=f'{avg:.1f}/5 · {n} hodnocení' if n else 'Zatím bez hodnocení',inline=False)
+        wl_lines=[f"Nepřidělené otevřené: **{wl['unassigned']}**"]
+        for uid,cnt in wl['by_staff'][:6]:wl_lines.append(f'<@{uid}>: {cnt}')
+        e.add_field(name='Vytížení týmu',value='\n'.join(wl_lines),inline=False)
         # Capacity counts every category child, including the metadata log.
         # Only the owner sees actual capacity and inventory discrepancies.
         if actor.id==i.guild.owner_id and await owner(i):
@@ -498,7 +514,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     expected=state.get('cases_archive' if placement['location']=='archive' else 'cases')
                     if not isinstance(ch,discord.TextChannel) or ch.guild.id!=i.guild.id or not expected or ch.category_id!=expected or parse_ticket(ch.topic)!=(int(row['owner']),row['kind']):missing_cases+=1
                 e.add_field(name='Evidence k prověření',value=f'{pending_cases} rozpracovaných operací · {missing_cases} nesrovnalostí identity nebo umístění. Nejde o úplný audit ACL.',inline=False)
+                if wl['pending_ops']:
+                    e.add_field(name='Rozpracované případy',value='\n'.join(f"<#{op['id']}> · {op['reason']}" for op in wl['pending_ops'][:8]),inline=False)
             except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError):e.add_field(name='Kapacita',value='Aktuální obsazenost nelze ověřit.',inline=False)
-        await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
+        await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
     bot.tree.add_command(group,guild=guild)
     return group

@@ -266,6 +266,30 @@ class Desk(Cases):
         return result
     def history(self,cid):
         return [dict(r) for r in self.db.execute('SELECT * FROM desk_events WHERE id=? ORDER BY seq DESC LIMIT 15',(str(cid),))]
+    def by_owner(self,uid,limit=20):
+        """User-facing discovery of all tracked cases belonging to a member."""
+        rows=self.db.execute("""
+            SELECT d.id,d.kind,d.phase,d.priority,d.created,d.updated,d.closed,
+                   c.status,c.assignee,COALESCE(a.location,'active') AS location
+            FROM desk_cases d
+            JOIN cases c ON c.id=d.id
+            LEFT JOIN desk_archive a ON a.id=d.id
+            WHERE d.owner=?
+            ORDER BY CASE d.phase WHEN 'open' THEN 0 ELSE 1 END, d.updated DESC
+            LIMIT ?""",(str(uid),limit)).fetchall()
+        return [dict(r) for r in rows]
+    def workload(self):
+        """Open-case assignment breakdown and actionable pending operations."""
+        unassigned=self.db.execute("SELECT COUNT(*) FROM desk_cases d JOIN cases c ON c.id=d.id WHERE d.phase='open' AND (c.assignee IS NULL OR c.assignee='')").fetchone()[0]
+        by_staff=[(r['assignee'],r['n']) for r in self.db.execute("SELECT c.assignee,COUNT(*) n FROM desk_cases d JOIN cases c ON c.id=d.id WHERE d.phase='open' AND c.assignee IS NOT NULL AND c.assignee<>'' GROUP BY c.assignee ORDER BY n DESC, c.assignee ASC LIMIT 10")]
+        pending=[]
+        for r in self.db.execute("SELECT id,phase FROM desk_cases WHERE phase NOT IN ('open','closed') ORDER BY id LIMIT 10"):
+            pending.append({'id':r['id'],'reason':PHASES.get(r['phase'],r['phase'])})
+        for r in self.db.execute("SELECT id,pending FROM desk_archive WHERE pending IS NOT NULL ORDER BY id LIMIT 10"):
+            pending.append({'id':r['id'],'reason':'Přesun do archivu' if r['pending']=='archive' else 'Návrat z archivu'})
+        for r in self.db.execute("SELECT id FROM desk_routing WHERE revoking=1 ORDER BY id LIMIT 10"):
+            pending.append({'id':r['id'],'reason':'Odvolání souhlasu týmu'})
+        return {'unassigned':unassigned,'by_staff':by_staff,'pending_ops':pending}
     def metrics(self):
         rows=self.db.execute('SELECT phase,COUNT(*) n FROM desk_cases GROUP BY phase').fetchall()
         ratings=self.db.execute("SELECT COUNT(*) n,AVG(rating) avg FROM desk_cases WHERE phase='closed' AND rating IS NOT NULL").fetchone()

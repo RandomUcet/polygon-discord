@@ -29,12 +29,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {p.name for p in mod.get_command('fronta').parameters}=={'typ','strana','pred'}
         assert {p.name for p in mod.get_command('moje').parameters}=={'strana','pred'}
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)
-        assert {c.name for c in desk.commands}=={'uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled','archiv-aktivovat','archivovat','vratit','presun-overit','odvolat-souhlas','moderace','retence-ochrana','minimalizovat'}
+        assert {c.name for c in desk.commands}=={'moje','uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled','archiv-aktivovat','archivovat','vratit','presun-overit','odvolat-souhlas','moderace','retence-ochrana','minimalizovat'}
         assert {p.name for p in desk.get_command('odvolat-souhlas').parameters}=={'potvrdit'}
         ideas=bot.bot.tree.get_command('napady',guild=bot.GUILD_OBJ)
         assert {c.name for c in ideas.commands}=={'pridat','prehled','moje','fronta','detail','posoudit','rozhodnout','stahnout','skryt'}
         voice=bot.bot.tree.get_command('voice',guild=bot.GUILD_OBJ)
-        assert {c.name for c in voice.commands}=={'panel','nazev','limit','predat','aktivovat','diagnostika','uvolnit-rezervaci','overit-zmenu'}
+        assert {c.name for c in voice.commands}=={'panel','nazev','limit','rezim','pristup','predat','prevzit','aktivovat','diagnostika','uvolnit-rezervaci','pripojit-kanal','overit-zmenu'}
         assert bot.bot.intents.voice_states
         assert not bot.bot.intents.members and not bot.bot.intents.message_content
         assert bot.bot._connection.member_cache_flags.voice and not bot.bot._connection.member_cache_flags.joined

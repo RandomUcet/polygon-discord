@@ -157,3 +157,22 @@ class VoiceUITests(unittest.IsolatedAsyncioTestCase):
         self.track();self.room.voice_states={10:object()};self.room.id=999
         await self.cmd('limit',self.interaction(),12)
         self.room.edit.assert_not_awaited()
+    async def test_private_mode_and_member_access_and_claim_abandoned(self):
+        r=self.track();self.room.voice_states={10:object(),20:object()}
+        await self.cmd('rezim',self.interaction(),app_commands.Choice(name='Soukromá',value='private'))
+        self.assertEqual(self.store.get(r['key'])['mode'],'private')
+        self.assertEqual(self.svc.room_mode(self.g,self.room,self.store.get(r['key'])),'private')
+        self.other.guild_permissions=discord.Permissions.none()
+        await self.cmd('pristup',self.interaction(),self.other,app_commands.Choice(name='Povolit vstup',value='allow'))
+        self.assertEqual(self.store.access_list(r['key']),{'allow':['20'],'deny':[]})
+        # Owner leaves room; present member claims abandoned room.
+        self.room.voice_states={20:object()}
+        await self.cmd('prevzit',self.interaction(self.other))
+        self.assertEqual(self.store.get(r['key'])['owner'],'20')
+    async def test_owner_can_adopt_unattached_matching_channel(self):
+        r=self.store.reserve(10);self.room.name=r['name']
+        owner=self.make_member(99);self.members[99]=owner
+        await self.cmd('pripojit-kanal',self.interaction(owner),r['key'],self.room,False)
+        self.assertIsNone(self.store.get(r['key'])['channel'])
+        await self.cmd('pripojit-kanal',self.interaction(owner),r['key'],self.room,True)
+        self.assertEqual(self.store.get(r['key'])['channel'],'202')
