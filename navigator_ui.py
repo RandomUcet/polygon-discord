@@ -294,6 +294,10 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
             if notice:e.add_field(name='Výsledek akce',value=notice[:1000],inline=False)
             learning=deps.get('learning');knowledge=deps.get('knowledge');opps=deps.get('opportunities')
             e.add_field(name='Polygon Learning',value=f"Aktuálně zveřejněno: **{learning.count_published() if learning else 0}** zdrojů (startovní sada obsahuje 34 ověřených kurzů).",inline=False)
+            if deps.get('publishers'):
+                from publication_hooks import IDENTITIES
+                pub=deps['publishers']
+                e.add_field(name='Vydavatelé',value='\n'.join(f'{name} — {pub.status(key)}' for key,name in IDENTITIES.items()),inline=False)
             if deps.get('challenges'):
                 count=deps['challenges'].db.execute("SELECT COUNT(*) FROM challenges WHERE status='open'").fetchone()[0]
                 e.add_field(name='Praktické výzvy',value=f'{count} otevřených výzev · startovní sada 20 zadání',inline=False)
@@ -737,6 +741,27 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                             return f'Zavedeno {count} výzev. Pro samostatné příspěvky ve fóru použij /vyzvy forum pro každý balíček.'
                         await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Potvrdit zavedení výzev',do_ch),attachments=[discord.File(io.BytesIO((preview(PACK)+'\n\n'+preview(CASE_PACK)).encode('utf-8')),filename='polygon-vyzvy.txt')],allowed_mentions=none)
                     cb.callback=cb_open;self.add_item(cb)
+                if deps.get('publishers'):
+                    wb=discord.ui.Button(label='Vlastní vydavatelé',style=discord.ButtonStyle.secondary,row=2)
+                    async def wb_open(i):
+                        if i.user.id!=self.uid:return await respond(i,'Panel není dostupný.')
+                        lvl=await verify_operator(i,owner_only=True)
+                        if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
+                        self.stop()
+                        from publication_hooks import IDENTITIES
+                        p=deps['publishers']
+                        e=embed('Publikační identity','Samostatné webhooky pro šest redakčních služeb. Vytvoří je pouze ve stávajících cílových kanálech. Nepřevezme cizí webhooky.',SIGNAL_ORANGE,'CONTROL CENTRE / PUBLICATION')
+                        e.description+='\n\n'+'\n'.join(f'{name} · {p.status(key)}' for key,name in IDENTITIES.items())
+                        async def do_hooks(ev):
+                            rows=[]
+                            for key,name in IDENTITIES.items():
+                                if await verify_operator(ev,owner_only=True)!='owner':break
+                                try:res=await p.provision(ev.guild,key)
+                                except (ValueError,discord.HTTPException,asyncio.TimeoutError,OSError) as exc:res='Neověřeno ('+type(exc).__name__+')'
+                                rows.append(name+' — '+res)
+                            return '\n'.join(rows)
+                        await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Aktivovat vydavatele',do_hooks),allowed_mentions=none)
+                    wb.callback=wb_open;self.add_item(wb)
                 if deps.get('rules_preview') and deps.get('rules_publish'):
                     rb=discord.ui.Button(label='Pravidla komunity',style=discord.ButtonStyle.secondary,row=2)
                     async def rb_open(i):
@@ -995,4 +1020,12 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         except (ValueError,discord.HTTPException,asyncio.TimeoutError) as exc:return await respond(i,'Panel nelze ověřit: '+type(exc).__name__)
         await respond(i,'Identita panelu byla ověřena a připojena.')
 
+    @group.command(name='vydavatel-pripojit',description='Vlastník: ověřit webhook po přerušené inicializaci')
+    @app_commands.choices(sluzba=[app_commands.Choice(name=k,value=k) for k in ('news','brief','security','journal','events','labaccess')])
+    async def attach_publisher(i:discord.Interaction,sluzba:app_commands.Choice[str],identifikator:str):
+        if await verify_operator(i,owner_only=True)!='owner':return await respond(i,'Pouze vlastník serveru.')
+        if not deps.get('publishers'):return await respond(i,'Vydavatelé nejsou dostupní.')
+        try:await deps['publishers'].attach(i.guild,sluzba.value,identifikator)
+        except (ValueError,discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Webhook nelze bezpečně ověřit.')
+        await respond(i,'Identita vydavatele ověřena.')
     return open_centre

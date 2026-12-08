@@ -1,6 +1,7 @@
 import asyncio, logging, os, sys, math, sqlite3
 from editorial import Editorial
 from editorial_delivery import receipt_footer,matches as matches_delivery
+from publication_hooks import PublicationHooks,IDENTITIES
 from publication_access import PublicationAccess
 from design import embed, GOLD as ACCENT, command_index, panel_lines, panels_complete, validate_embed, command_links
 from audit_stream import AuditStream
@@ -151,6 +152,7 @@ class Polygon(discord.Client):
         except discord.HTTPException: LOG.warning('Uvítání se nepodařilo odeslat.')
 
 bot=Polygon()
+PUBLISHERS=PublicationHooks(bot,STATE,CHANNELS)
 
 async def sync_all_panels(g):
     bot.panel_results.clear();bot.panel_checked_at=None
@@ -529,12 +531,20 @@ async def publication_target(i,key):
     try:return await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(i.guild,key,[i.user.id])
     except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
 
-def article_embed(key,title,text,source):
+def legacy_article_embed(key,title,text,source):
     label,color,_=PUBLISH[key]
     e=embed(title,text,color,EDITORIAL[key][0].upper())
     e.set_author(name='POLYGON / '+EDITORIAL[key][0]);e.timestamp=discord.utils.utcnow()
     if source:e.add_field(name='Zdroj / další informace',value=source,inline=False)
     return e
+
+def article_embed(key,title,text,source):
+    _,color,_=PUBLISH[key]
+    # The body is authored editorial copy, not a generic fact-card template.
+    e=discord.Embed(title=title,description=text,color=color,timestamp=discord.utils.utcnow())
+    e.set_author(name=IDENTITIES[key])
+    if source:e.add_field(name='Původní zdroj' if key in ('brief','security') else 'Další informace',value=source,inline=False)
+    return validate_embed(e)
 
 async def preview_article(i,key,title,text,source):
     if not (1<=len(title.strip())<=200 and 1<=len(text.strip())<=3500):return await respond(i,'Nadpis 1–200 znaků, text 1–3500 znaků.')
@@ -930,7 +940,12 @@ async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str='',potv
         mid=snowflake(zprava)
         c=await access.target(i.guild,r['service'],[i.user.id],snapshot)
         m=await asyncio.wait_for(c.fetch_message(mid),timeout=15)
-        if not matches_delivery(m,r,article_embed(r['service'],r['title'],r['body'],r['source']),bot.user.id,GUILD_ID,c.id,mid):
+        current=article_embed(r['service'],r['title'],r['body'],r['source'])
+        legacy=legacy_article_embed(r['service'],r['title'],r['body'],r['source'])
+        wid=STATE.get(PUBLISHERS.key(r['service']))
+        native=matches_delivery(m,r,current,bot.user.id,GUILD_ID,c.id,mid) or matches_delivery(m,r,legacy,bot.user.id,GUILD_ID,c.id,mid)
+        branded=bool(wid and matches_delivery(m,r,current,bot.user.id,GUILD_ID,c.id,mid,webhook_id=wid))
+        if not (native or branded):
             raise ValueError('Zpráva neodpovídá evidovanému článku a revizi.')
         if not potvrdit:return await respond(i,'Přesná zpráva ověřena. Opakuj s potvrdit:true pro zaevidování doručení. Bot nic neodešle.')
         if i.guild.owner_id!=i.user.id:raise ValueError('Oprávnění již není dostupné.')
@@ -954,7 +969,8 @@ async def publish_due_articles():
             c=await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(g,r['service'],[int(r['author']),int(r['reviewer'])])
             e=article_embed(r['service'],r['title'],r['body'],r['source'])
             e.set_footer(text=receipt_footer(r))
-            m=await c.send(embed=e,allowed_mentions=NO_MENTIONS)
+            hook=await PUBLISHERS.resolve(g,r['service'],c)
+            m=await asyncio.wait_for(PUBLISHERS.send(c,hook,embed=e,allowed_mentions=NO_MENTIONS),timeout=20)
             ARTICLES.finish(r['id'],c.id,m.id)
         except asyncio.CancelledError:
             ARTICLES.fail(r['id'],'Odeslání přerušeno. Před novým pokusem ověř cílový kanál.')
@@ -985,7 +1001,7 @@ OPPORTUNITIES=Opportunities(EVENTS)
 OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
 
 OBSERVATORY_STORE=Observatory(ARTICLES)
-OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_guild,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS)
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_guild,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
 OBSERVATORY.register()
 
 @tasks.loop(minutes=30)
@@ -1175,7 +1191,7 @@ CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
     'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
     'learning':LEARNING,'knowledge':KNOWLEDGE,'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY,'channels':CHANNELS,
-    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,'rules_preview':rules_embed,'rules_publish':publish_rules,
+    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,'publishers':PUBLISHERS,'rules_preview':rules_embed,'rules_publish':publish_rules,
     'flags':lambda:{
         'Uvítání nových členů':WELCOME,
         'Sledování příchodů členů':AUDIT_MEMBERS,

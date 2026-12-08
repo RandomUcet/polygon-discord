@@ -6,37 +6,26 @@ from observatory import (
     SOURCES,RADAR_CATEGORIES,SEVERITY_LABELS,TECH_LABELS,
     bounded_fetch,parse_feed_rich,
 )
-from design import GRAPHITE,card,safe_text,validate_embed
+from design import GRAPHITE,DARK_ORANGE,card,safe_text,validate_embed
+from publication_hooks import PublicationHooks
 
 LOG=logging.getLogger('polygon.observatory')
 
 def format_auto_embed(r):
-    """Build a crisp, brand-consistent card for an auto-published source reference."""
     label,service,_=SOURCES[r['feed']]
-    is_sec=(service=='security')
     title=safe_text(r['title'],200)
-    summary=safe_text(r.get('summary') or '',500)
-    if is_sec:
-        cat=RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní přehled')
+    summary=safe_text(r.get('summary') or '',600)
+    lines=[f"**{label}** · <t:{r['published']}:D>"]
+    if service=='security':
+        cat=RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní informace')
         sev=SEVERITY_LABELS.get(r.get('severity','unknown'),'Neuvedeno zdrojem')
+        lines.append('**'+cat+'**'+(' · '+sev if r.get('severity') not in (None,'unknown') else ''))
         techs=[TECH_LABELS[t] for t in (r.get('technologies') or '').split(',') if t in TECH_LABELS]
-        fields=[
-            ('Typ',cat,True),
-            ('Zdroj',label,True),
-            ('Datum',f"<t:{r['published']}:D>",True),
-        ]
-        if r.get('severity') and r['severity']!='unknown':
-            fields.append(('Závažnost',sev,True))
-        if techs:
-            fields.append(('Dotčené oblasti',', '.join(techs),True))
-        desc=summary or 'Ověřené bezpečnostní upozornění z původního zdroje. Podrobnosti a doporučená opatření najdeš v originálním dokumentu.'
-        return card(title,desc,tone='security',section='SECURITY RADAR',fields=fields,author='POLYGON / Security Radar')
-    fields=[
-        ('Zdroj',label,True),
-        ('Publikováno',f"<t:{r['published']}:D>",True),
-    ]
-    desc=summary or 'Technologická aktualita z ověřeného zdroje.'
-    return card(title,desc,tone='neutral',section='OBSERVATORY / BRIEF',fields=fields,author='POLYGON / Observatory')
+        if techs:lines.append('Dotčené oblasti: '+', '.join(techs))
+    if summary:lines.extend(('',summary))
+    lines.extend(('',f'[Původní publikace]({r["url"]})'))
+    e=discord.Embed(title=title,url=r['url'],description='\n'.join(lines),color=DARK_ORANGE if service=='security' else GRAPHITE)
+    return validate_embed(e)
 
 def link_view(url,label='Číst u zdroje'):
     v=discord.ui.View(timeout=None)
@@ -44,10 +33,10 @@ def link_view(url,label='Číst u zdroje'):
     return v
 
 class ObservatoryService:
-    def __init__(self,bot,guild,store,embed,respond,check_guild,target,enabled,channels=None):
+    def __init__(self,bot,guild,store,embed,respond,check_guild,target,enabled,channels=None,publishers=None):
         self.bot,self.guild,self.store=bot,guild,store
         self.embed,self.respond,self.check_guild,self.target=embed,respond,check_guild,target
-        self.enabled=enabled;self.channels=channels or {};self.lock=asyncio.Lock()
+        self.enabled=enabled;self.channels=channels or {};self.lock=asyncio.Lock();self.publishers=publishers
         self.none=discord.AllowedMentions.none()
         self.store.recover_sending()
 
@@ -86,10 +75,13 @@ class ObservatoryService:
             role_id=cfg.get('notify_'+service+'_role')
             content=f'<@&{role_id}>' if role_id else None
             allowed=discord.AllowedMentions(roles=[discord.Object(id=int(role_id))]) if role_id else self.none
+            try:hook=await self.publishers.resolve(g,service,ch) if self.publishers else None
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError):
+                LOG.warning('Publication identity unavailable: %s',service);continue
             for r in self.store.due_auto_publish(service):
                 if not self.store.claim_auto(r['id']):continue
                 try:
-                    m=await asyncio.wait_for(ch.send(content=content,embed=format_auto_embed(r),view=link_view(r['url']),allowed_mentions=allowed),timeout=20)
+                    m=await asyncio.wait_for(PublicationHooks.send(ch,hook,content=content,embed=format_auto_embed(r),allowed_mentions=allowed),timeout=20)
                     self.store.finish_auto(r['id'],m.id)
                     sent+=1
                 except Exception as exc:
@@ -108,13 +100,20 @@ class ObservatoryService:
         if not isinstance(ch,discord.TextChannel) or ch.guild.id!=g.id:return
         me=getattr(g,'me',None)
         if me is not None and not ch.permissions_for(me).send_messages:return
-        lines=[f"• **{safe_text(r['title'],120)}** ({SOURCES[r['feed']][0]}) — [zdroj]({r['url']})" for r in items]
-        e=card(f'Denní technologický přehled · {today}','Výběr z ověřených technologických zdrojů za posledních 24 hodin.',tone='neutral',section='OBSERVATORY / DAILY',fields=[('Aktuality','\n'.join(lines),False)])
-        try:
-            await asyncio.wait_for(ch.send(embed=e,allowed_mentions=self.none),timeout=20)
-            self.store.update_config(last_daily_digest=today)
-        except Exception as exc:
-            LOG.warning('Daily digest failed: %s',type(exc).__name__)
+        try:hook=await self.publishers.resolve(g,'brief',ch) if self.publishers else None
+        except (ValueError,discord.HTTPException,asyncio.TimeoutError):
+            LOG.warning('Daily digest publication identity unavailable');return
+        lines=[]
+        for idx,r in enumerate(items,1):
+            line=f"`{idx:02}`  **[{safe_text(r['title'],120)}]({r['url']})**\n{SOURCES[r['feed']][0]} · <t:{r['published']}:d>"
+            if len('\n\n'.join(lines+[line]))>3800:break
+            lines.append(line)
+        if not lines:return
+        e=validate_embed(discord.Embed(title='Denní přehled · '+today,description='\n\n'.join(lines),color=GRAPHITE))
+        # Reserve the date before the network call; do not duplicate an uncertain digest.
+        self.store.update_config(last_daily_digest=today)
+        try:await asyncio.wait_for(PublicationHooks.send(ch,hook,embed=e,allowed_mentions=self.none),timeout=20)
+        except Exception as exc:LOG.warning('Daily digest delivery uncertain: %s',type(exc).__name__)
 
     def register(self):
         svc=self

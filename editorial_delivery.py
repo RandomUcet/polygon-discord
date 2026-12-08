@@ -4,9 +4,9 @@ from experience import EDITORIAL
 def receipt_footer(article):
     return f'POLYGON / {EDITORIAL[article["service"]][0]} / článek #{article["id"]} / revize {article["revision"]}'
 
-def matches(message,article,expected,bot_id,guild_id,channel_id,message_id):
+def matches(message,article,expected,bot_id,guild_id,channel_id,message_id,webhook_id=None):
     if (message.id!=message_id or message.channel.id!=channel_id or not message.guild or message.guild.id!=guild_id
-        or message.author.id!=bot_id or message.webhook_id is not None or message.content or message.attachments
+        or message.author.id!=(webhook_id if webhook_id is not None else bot_id) or message.webhook_id!=webhook_id or message.content or message.attachments
         or message.components or len(message.embeds)!=1 or message.created_at.timestamp()<article['created']):
         return False
     actual=message.embeds[0]
