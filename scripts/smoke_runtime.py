@@ -43,9 +43,9 @@ with tempfile.TemporaryDirectory() as tmp:
         obs=bot.bot.tree.get_command('observatory',guild=bot.GUILD_OBJ)
         assert {c.name for c in obs.commands}=={'fronta','detail','odlozit','stav','tyden','digest'}
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
-        assert {c.name for c in challenges.commands}=={'pripravit','upravit','schvalit','prehled','trasy','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost','lab'}
+        assert {c.name for c in challenges.commands}=={'pripravit','upravit','schvalit','prehled','trasy','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost','lab','startovni-balicek'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'centrum','panely-obnovit','kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
+        assert {c.name for c in system.commands}=={'centrum','panely-obnovit','inicializovat-panely','panel-pripojit','kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)
