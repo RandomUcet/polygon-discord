@@ -61,3 +61,5 @@ Staging startup guard: see [STAGING.md](STAGING.md). Record the positive launch 
 Guard increment: exercise cached public message edit adding a listed URL, repeated edit/reconnect deduplication and ignored private/uncached edits; verify automatic warning denied for changed ownership, wrong source identity and unavailable/full audit queue. No link sanction.
 
 Guard history: verify open/default and filtered closed records, page 200 in a synthetic full queue, older-ID cursor, saturation count and private role access. No historical content fetched.
+
+First-look UX increment: old welcome panel upgrades in place with Navigator button; personal guide hides inaccessible mapped channels, role picker supports back/cancel/repeat without bypassing explicit confirmation, other member cannot operate its private view. Verify on desktop/mobile.

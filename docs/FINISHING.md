@@ -71,3 +71,5 @@ Guard hardened command ownership/identity, automatic warning audit atomicity and
 Incident Centre: full open capacity pagination, filtered history and exclusive older-ID cursor, translated statuses and queue saturation counters. No claim of live review or complete signal delivery.
 
 First-look Preview: separate exact-commit staging artifact containing matching fresh-server installer, provisional assets and local wizard. Explicit guild confirmation, known production guard, clean optional environment, verified installation marker and separated runtime state. No live deployment, no change to release gates.
+
+Onboarding polish: persistent Navigator entry from existing welcome message, permission-filtered guide links, real command mentions, role-picker back/cancel/result navigation and accurate profile privacy copy. Existing message IDs and custom controls preserved; live visual QA remains open.

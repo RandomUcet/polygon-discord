@@ -6,13 +6,14 @@ from pathlib import Path
 import discord
 from discord import app_commands
 from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_change
+from design import command_links,validate_embed
 
 LOG=logging.getLogger('polygon.community')
 COLOR=0x83B9AA
-WELCOME_IDS=frozenset({'polygon:community:start:v1','polygon:community:roles:v1'})
+WELCOME_IDS=frozenset({'polygon:community:start:v1','polygon:community:roles:v1','polygon:community:navigator:v1'})
 WELCOME_FOOTERS=frozenset({'POLYGON / FOUNDATION / WELCOME','POLYGON / START'})
 
-def register(bot,guild,roles,channels,embed,respond,check_guild):
+def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=None):
     none=discord.AllowedMentions.none()
     available=mapped_roles(roles)
     mutation_lock=asyncio.Lock()
@@ -22,9 +23,15 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
 
     def current_ids(member):return {r.id for r in member.roles}
 
-    def guide():
+    def guide(i):
         def links(*keys):
-            return ' · '.join(f'<#{channels[k]}>' for k in keys if k in channels) or 'Použij /polygon.'
+            visible=[]
+            for key in keys:
+                if key not in channels:continue
+                c=i.guild.get_channel(channels[key])
+                if isinstance(c,(discord.TextChannel,discord.ForumChannel)) and c.id==channels[key] and c.guild.id==guild.id and c.permissions_for(i.user).view_channel:
+                    visible.append(c.mention)
+            return ' · '.join(visible) or 'Další dostupné části najdeš přes /polygon.'
         e=embed('Začni v Polygonu','Jsme otevřená česko-slovenská technologická komunita. Znalosti, praktické zkušenosti a spolupráce bez poplatků. Nemusíš být expert.',COLOR,'COMMUNITY / START')
         for title,body in [
             ('01 / Zorientuj se',links('rules','directory')+'\nPravidla chrání členy a naše laboratorní prostředí.'),
@@ -33,23 +40,21 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
             ('04 / Získej znalosti',links('help','archive')+'\n**/znalosti hledat** najde schválené zdroje, **/znalosti pridat** nabídne vlastní materiál.'),
             ('05 / Tvoř a experimentuj',links('projects','challenges','labaccess')+'\nTestuj pouze vlastní nebo výslovně povolené izolované cíle. Přístup do laboratoře podléhá schválení.'),
             ('06 / Potřebuješ pomoc?','**/ticket** otevře soukromou žádost. **/napoveda** vysvětluje další služby. Bezpečnostní problémy neřeš veřejně.'),
-        ]:e.add_field(name=title,value=body,inline=False)
-        return e
+        ]:e.add_field(name=title,value=command_links(body,getattr(bot,'command_ids',{})),inline=False)
+        return validate_embed(e)
 
     def profile(member):
         owned=current_ids(member)
-        e=embed('Můj profil','Soukromý náhled dobrovolných rolí na tomto serveru. Nic dalšího o tobě neukládáme. Změny se projeví v Discord profilu.',COLOR,'COMMUNITY / PROFILE')
+        e=embed('Můj profil','Soukromý náhled tvých dobrovolných rolí na tomto serveru. Tento přehled nevytváří další profilovou databázi. Samotné role jsou viditelné podle nastavení Discordu.',COLOR,'COMMUNITY / PROFILE')
         count=0
         for title,keys in GROUPS.values():
             names=[label(k) for k in keys if available.get(k) in owned]
             count+=len(names)
             e.add_field(name=title,value=' · '.join(names) or 'Zatím nevybráno',inline=False)
         e.add_field(name='Správa profilu',value=f'{count} dobrovolných rolí. Tlačítkem níže je můžeš upravit. Organizační role a ocenění přiděluje tým.',inline=False)
-        return e
+        return validate_embed(e)
 
-    async def open_roles(i):
-        if not eligible(i):return await respond(i,'Výběr rolí je dostupný členům po potvrzení pravidel, mimo režim omezení.')
-        if not available:return await respond(i,'Výběr rolí zatím není nakonfigurovaný. Použij Kanály a role nebo kontaktuj správce.')
+    def roles_card():
         e=embed('Přizpůsob si Polygon','Vyber oblast, potom konkrétní roli. Před změnou uvidíš její význam a samostatné potvrzení. Role nezvyšují oprávnění a nejsou podmínkou členství.',COLOR,'COMMUNITY / ROLES')
         for title,body in [
             ('Kdo jsem','Dobrovolné označení studia, profese nebo zájmu. Nejde o ověření identity.'),
@@ -57,7 +62,19 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
             ('Odebíraná oznámení','Vyber si témata, o kterých chceš dostávat upozornění, až je redakce používá.'),
             ('Bezpečnost','Bot nepřiděluje týmové, systémové, historické ani interní přístupové role.'),
         ]:e.add_field(name=title,value=body,inline=False)
-        await i.response.send_message(embed=e,view=CategoryView(i.user.id),ephemeral=True,allowed_mentions=none)
+        return validate_embed(e)
+    async def open_roles(i):
+        if not eligible(i):return await respond(i,'Výběr rolí je dostupný členům po potvrzení pravidel, mimo režim omezení.')
+        if not available:return await respond(i,'Výběr rolí zatím není nakonfigurovaný. Použij Kanály a role nebo kontaktuj správce.')
+        await i.response.send_message(embed=roles_card(),view=CategoryView(i.user.id),ephemeral=True,allowed_mentions=none)
+    def back_button(uid):
+        button=discord.ui.Button(label='Zpět k oblastem',style=discord.ButtonStyle.secondary,row=1)
+        async def back(i):
+            if i.user.id!=uid or not eligible(i):return await respond(i,'Tento výběr není dostupný.')
+            if button.view:button.view.stop()
+            await i.response.edit_message(content=None,embed=roles_card(),view=CategoryView(uid),allowed_mentions=none)
+        button.callback=back
+        return button
 
     def facts(role,g):
         return RoleFacts(role.id,role.position,role.permissions.value,role.managed,role.id==g.id)
@@ -109,12 +126,14 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
             except discord.HTTPException:
                 LOG.warning('Role mutation could not be verified')
                 msg='Změnu se nepodařilo ověřit. Zkontroluj profil; neopakuj akci naslepo.'
-            await i.followup.send(msg+' Aktuální výběr zobrazíš přes /profil.',ephemeral=True,allowed_mentions=none)
+            v=discord.ui.View(timeout=180);v.add_item(back_button(self.uid))
+            await i.followup.send(msg+' Můžeš pokračovat dalším výběrem nebo otevřít /profil.',view=v,ephemeral=True,allowed_mentions=none)
         @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
         async def cancel(self,i,button):
             if self.used or i.user.id!=self.uid:return await respond(i,'Toto potvrzení není dostupné.')
             self.used=True;self.stop()
-            await i.response.edit_message(content='Změna zrušena.',embed=None,view=None)
+            if not eligible(i):return await respond(i,'Tento výběr není dostupný.')
+            await i.response.edit_message(content='Změna zrušena.',embed=roles_card(),view=CategoryView(self.uid),allowed_mentions=none)
 
     class RoleSelect(discord.ui.Select):
         def __init__(self,uid,category,owned):
@@ -126,7 +145,8 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
             key=self.values[0];desired=available[key] not in current_ids(i.user)
             e=embed('Potvrzení změny',('Přidat' if desired else 'Odebrat')+' roli **'+label(key)+'**?',COLOR,'COMMUNITY / ROLES')
             e.add_field(name='Dopad',value='Změní se pouze tato dobrovolná role. Ostatní role a oprávnění zůstanou beze změny. Bot ještě ověří bezpečnost role přímo v Discordu.',inline=False)
-            await i.response.edit_message(embed=e,view=RoleConfirm(self.uid,key,desired))
+            if self.view:self.view.stop()
+            await i.response.edit_message(content=None,embed=validate_embed(e),view=RoleConfirm(self.uid,key,desired))
 
     class CategorySelect(discord.ui.Select):
         def __init__(self,uid):
@@ -136,8 +156,9 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
             category=self.values[0]
             if i.user.id!=self.uid or not eligible(i) or category not in GROUPS or not any(k in available for k in GROUPS[category][1]):return await respond(i,'Tento výběr není dostupný.')
             e=embed(GROUPS[category][0],'Vyber jednu roli. Další změnu provedeš opět přes /role; můžeš mít více odborných i notifikačních rolí současně.',COLOR,'COMMUNITY / ROLES')
-            v=discord.ui.View(timeout=180);v.add_item(RoleSelect(self.uid,category,current_ids(i.user)))
-            await i.response.edit_message(embed=e,view=v)
+            v=discord.ui.View(timeout=180);v.add_item(RoleSelect(self.uid,category,current_ids(i.user)));v.add_item(back_button(self.uid))
+            if self.view:self.view.stop()
+            await i.response.edit_message(content=None,embed=validate_embed(e),view=v)
 
     class CategoryView(discord.ui.View):
         def __init__(self,uid):
@@ -148,22 +169,27 @@ def register(bot,guild,roles,channels,embed,respond,check_guild):
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Jak začít',style=discord.ButtonStyle.primary,custom_id='polygon:community:start:v1')
         async def start(self,i,button):
-            if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
-            await i.response.send_message(embed=guide(),ephemeral=True,allowed_mentions=none)
+            if not check_guild(i) or i.user.bot:return await respond(i,'Pouze na Polygonu.')
+            await i.response.send_message(embed=guide(i),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
         @discord.ui.button(label='Vybrat role',style=discord.ButtonStyle.secondary,custom_id='polygon:community:roles:v1')
         async def role(self,i,button):await open_roles(i)
+        @discord.ui.button(label='Otevřít Polygon',style=discord.ButtonStyle.secondary,custom_id='polygon:community:navigator:v1')
+        async def navigator(self,i,button):
+            if not check_guild(i) or i.user.bot or i.user.pending:return await respond(i,'Rozcestník je dostupný po dokončení vstupu.')
+            if open_navigator is None:return await respond(i,'Otevři /polygon.')
+            await open_navigator(i)
 
     @bot.tree.command(name='zacni',description='Osobní průvodce prvními kroky na Polygonu',guild=guild)
     async def start_command(i:discord.Interaction):
         if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
-        await i.response.send_message(embed=guide(),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
+        await i.response.send_message(embed=guide(i),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
 
     @bot.tree.command(name='role',description='Vybrat nebo odebrat dobrovolnou profilovou roli',guild=guild)
     async def role_command(i:discord.Interaction):await open_roles(i)
 
     @bot.tree.command(name='profil',description='Soukromý přehled tvých dobrovolných rolí',guild=guild)
     async def profile_command(i:discord.Interaction):
-        if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
+        if not eligible(i):return await respond(i,'Profil je dostupný po dokončení vstupu, mimo režim omezení.')
         await i.response.send_message(embed=profile(i.user),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
 
     return WelcomeView

@@ -61,3 +61,9 @@ class WelcomePanelTests(unittest.IsolatedAsyncioTestCase):
         self.message.components=[SimpleNamespace(children=[SimpleNamespace(custom_id=next(iter(WELCOME_IDS)))]),SimpleNamespace(type=17)]
         self.assertEqual(await self.sync(),'custom-components-preserved')
         self.message.edit.assert_not_awaited()
+
+    async def test_old_controls_upgrade_in_place(self):
+        old={'polygon:community:start:v1','polygon:community:roles:v1'}
+        self.message.components=[SimpleNamespace(children=[SimpleNamespace(custom_id=x) for x in old])]
+        self.assertEqual(await self.sync(),'updated')
+        self.assertEqual(set(self.message.edit.call_args.kwargs),{'view','allowed_mentions'})

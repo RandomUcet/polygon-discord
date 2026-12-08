@@ -1,7 +1,7 @@
 """Real discord.py UI callbacks against a simulated Discord guild (no network)."""
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock,MagicMock
 import discord
 from discord import app_commands
 from community_ui import register
@@ -27,10 +27,16 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
             fetch_member=AsyncMock(side_effect=lambda uid:self.me if uid==900 else self.member),
             fetch_roles=AsyncMock(return_value=[self.default,self.target,self.other,self.top]),
             fetch_channels=AsyncMock(return_value=[]))
+        self.channels={}
+        for cid in (200,201):
+            c=MagicMock(spec=discord.TextChannel);c.id=cid;c.guild=self.guild;c.mention=f'<#{cid}>'
+            c.permissions_for.return_value=discord.Permissions(view_channel=True);self.channels[cid]=c
+        self.guild.get_channel=lambda cid:self.channels.get(cid)
+        self.nav=AsyncMock()
         async def respond(i,text):await i.response.send_message(text,ephemeral=True)
         self.view=register(self.bot,self.gobj,self.role_map,{'rules':200,'general':201},
             lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,
-            lambda i:i.guild.id==self.guild_id)
+            lambda i:i.guild.id==self.guild_id,self.nav)
 
     async def asyncTearDown(self):
         await self.client.close()
@@ -175,3 +181,38 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         await v.children[0].callback(i)
         i.response.edit_message.assert_not_awaited()
         self.guild.fetch_roles.assert_not_awaited()
+
+    async def test_guide_hides_inaccessible_channels_and_uses_real_command_id(self):
+        self.channels[200].permissions_for.return_value=discord.Permissions.none()
+        self.bot.command_ids={'role':100000000000000001}
+        i=self.interaction();await self.command('zacni',i)
+        card=str(i.response.send_message.call_args.kwargs['embed'].to_dict())
+        self.assertNotIn('<#200>',card);self.assertIn('<#201>',card)
+        self.assertIn('</role:100000000000000001>',card)
+    async def test_welcome_navigator_private_entry_and_pending_denial(self):
+        button=next(b for b in self.view().children if b.custom_id=='polygon:community:navigator:v1')
+        i=self.interaction();await button.callback(i);self.nav.assert_awaited_once_with(i)
+        j=self.interaction(user=self.make_member(10,[],pending=True));await button.callback(j)
+        self.nav.assert_awaited_once()
+    async def test_role_picker_back_and_cancel(self):
+        i=self.interaction()
+        await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['engineering']
+        await v.children[0].callback(i)
+        v=i.response.edit_message.call_args.kwargs['view']
+        await v.children[1].callback(i)
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+        v=await self.confirm_view(i);await v.children[1].callback(i)
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+        self.member.add_roles.assert_not_awaited()
+    async def test_role_success_returns_to_selection(self):
+        i=self.interaction();v=await self.confirm_view(i)
+        await v.children[0].callback(i)
+        follow=i.followup.send.call_args.kwargs['view']
+        await follow.children[0].callback(i)
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+    async def test_other_member_back_denied(self):
+        i=self.interaction();await self.command('role',i)
+        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['engineering'];await v.children[0].callback(i)
+        v=i.response.edit_message.call_args.kwargs['view'];j=self.interaction(user=self.make_member(11,[]))
+        await v.children[1].callback(j);j.response.edit_message.assert_not_awaited()
