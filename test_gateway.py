@@ -19,6 +19,12 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(c['readiness'].url,'https://cyris.example:8443/health/ready')
         self.assertEqual(c['intranet'].url,'https://intranet.example/api/health')
         self.assertEqual(c['release'].url,GITHUB)
+    def test_invalid_release_flag_is_not_silently_disabled(self):
+        for value in ('true','yes','2',''):
+            with self.subTest(value=value):
+                endpoint=config({'POLYGON_GITHUB_RELEASE':value})['release']
+                self.assertTrue(endpoint.invalid);self.assertIsNone(endpoint.url)
+        self.assertFalse(config({'POLYGON_GITHUB_RELEASE':'0'})['release'].invalid)
     def test_no_arbitrary_url(self):
         for v in ('http://host','https://user:pw@host','https://host/path','https://host?secret=x','https://host#fragment','https://host:99999','https://host\\bad','https://ho%73t','https://host\n'):
             with self.subTest(v=v):
@@ -37,7 +43,9 @@ class GatewayTests(unittest.TestCase):
         with self.assertRaises(ValueError):interpret('readiness',200,p,NOW)
     def test_optional_mail_not_core_failure(self):
         p=ready();p['dependencies']['mail']['status']='down'
-        self.assertEqual(interpret('readiness',200,p,NOW)[0],'ok')
+        self.assertEqual(interpret('readiness',200,p,NOW)[0],'optional_degraded')
+        p['dependencies']['redis']['status']='down';p['status']='down'
+        self.assertEqual(interpret('readiness',503,p,NOW)[0],'down')
     def test_missing_dependency_rejected(self):
         p=ready();del p['dependencies']['storage']
         with self.assertRaises(ValueError):interpret('readiness',200,p,NOW)
@@ -66,6 +74,11 @@ class GatewayAsyncTests(unittest.IsolatedAsyncioTestCase):
         await g.collect();transport.assert_not_awaited()
         self.assertEqual(g.report()['cyris'].state,'configuration')
         self.assertEqual(g.report()['intranet'].state,'disabled')
+    async def test_invalid_release_flag_never_requests_network(self):
+        transport=AsyncMock()
+        g=Gateway(config({'POLYGON_GITHUB_RELEASE':'yes'}),transport,lambda:NOW)
+        await g.collect();transport.assert_not_awaited()
+        self.assertEqual(g.report()['release'].state,'configuration')
     async def test_cache_staleness_and_failure_not_false_ok(self):
         now=[NOW];transport=AsyncMock(return_value=(200,health()))
         g=Gateway({'cyris':Endpoint('https://cyris.example/health')},transport,lambda:now[0])

@@ -1,7 +1,7 @@
 """Owner-only cached infrastructure report; no interactive network destinations."""
 import discord
 from gateway import LABELS
-STATES={'configuration':'Neplatná konfigurace','disabled':'Nepřipojeno','pending':'Čeká na první kontrolu','stale':'Neaktuální výsledek','unavailable':'Odpověď nelze ověřit','ok':'Kontrola OK','down':'Závislost nedostupná','degraded':'Omezený provoz','verified':'Vydání ověřeno'}
+STATES={'configuration':'Neplatná konfigurace','disabled':'Nepřipojeno','pending':'Čeká na první kontrolu','stale':'Neaktuální výsledek','unavailable':'Odpověď nelze ověřit','ok':'Kontrola OK','down':'Závislost nedostupná','degraded':'Omezený provoz','optional_degraded':'Jádro dostupné · volitelná služba nedostupná','verified':'Vydání ověřeno'}
 TRANSLATE={'up':'dostupné','down':'nedostupné','connected':'připojena','disconnected':'odpojena'}
 
 def register(bot,guild,service,embed,respond,check_guild):
@@ -22,6 +22,7 @@ def register(bot,guild,service,embed,respond,check_guild):
             if r.last_verified and r.last_verified!=r.checked:lines.append(f'Poslední ověřená odpověď <t:{r.last_verified}:R>')
             for k,v in r.detail:lines.append(f'{k}: '+(f'<t:{v}:D>' if isinstance(v,int) else TRANSLATE.get(v,v)))
             e.add_field(name=LABELS[key],value='\n'.join(lines),inline=False)
+        e.add_field(name='Další integrace',value='CYLAB / CloudStack — bez ověřeného adaptéru.\nCzechCybertron / akce — bez ověřeného adaptéru.\nStav těchto služeb nelze určit.',inline=False)
         e.add_field(name='Rozsah',value='Zdraví API není důkazem funkčnosti celé laboratoře. Verze vydání na GitHubu nemusí být nasazenou verzí. Nepřipojené služby nejsou výpadek.',inline=False)
         await i.followup.send(embed=e,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
     return group

@@ -39,3 +39,15 @@ class GatewayUITests(unittest.IsolatedAsyncioTestCase):
         e=str(kw['embed'].to_dict())
         for s in ('2.6.0','v2.7.0','Nepřipojeno','Odpověď nelze ověřit','Poslední ověřená odpověď'):self.assertIn(s,e)
         self.assertNotIn('https://',e)
+        self.assertIn('CYLAB / CloudStack',e)
+        self.assertIn('CzechCybertron / akce',e)
+        self.assertIn('bez ověřeného adaptéru',e)
+    async def test_optional_dependency_degradation_displayed_privately(self):
+        self.service.report=lambda:{'readiness':Result('optional_degraded',100,(('mail','down'),),100)}
+        i=self.interaction();self.g.fetch_member.return_value=i.user
+        await self.cmd(i)
+        kw=i.followup.send.call_args.kwargs
+        self.assertTrue(kw['ephemeral'])
+        e=str(kw['embed'].to_dict())
+        self.assertIn('Jádro dostupné',e);self.assertIn('mail: nedostupné',e)
+        self.assertNotIn('Kontrola OK',e)

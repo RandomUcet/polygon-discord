@@ -46,7 +46,8 @@ def config(env):
             for name,path in paths.items():result[name]=Endpoint(root+path if root else None)
         except ValueError:
             for name in paths:result[name]=Endpoint(None,True)
-    result['release']=Endpoint(GITHUB if env.get('POLYGON_GITHUB_RELEASE','0')=='1' else None)
+    release_flag=env.get('POLYGON_GITHUB_RELEASE','0')
+    result['release']=Endpoint(GITHUB if release_flag=='1' else None,release_flag not in ('0','1'))
     return result
 
 async def fetch(url):
@@ -99,7 +100,10 @@ def interpret(key,http,payload,now):
             rows.append((name,value['status']))
         healthy=all(v=='up' for k,v in rows if k in DEPENDENCIES)
         if (http,status)!=( (200,'ok') if healthy else (503,'down')):raise ValueError('Inconsistent readiness')
-        return ('ok' if healthy else 'down'),tuple(rows)
+        # The CYRIS API defines readiness from core dependencies only. An
+        # optional mail failure is not a readiness outage, but must be visible.
+        optional_down=any(k=='mail' and v=='down' for k,v in rows)
+        return ('down' if not healthy else 'optional_degraded' if optional_down else 'ok'),tuple(rows)
     if key=='intranet':
         if payload.get('service')!='cylab-portal':raise ValueError('Unexpected service')
         if (http,status,payload.get('database'))==(200,'ok','connected'):return 'ok',(('Databáze','connected'),)

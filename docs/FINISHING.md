@@ -39,3 +39,5 @@ Editorial revisions: own rejected/withdrawn article can be revised under same ID
 Editorial delivery: owner may positively reconcile a blocked article using the exact message ID, same guild/channel/bot, revision-specific footer and matching embed content. No history scan, deletion or resend. Legacy revision 1 supports its previous article marker. Negative or ambiguous results stay blocked. Live verification remains required.
 
 Guard containment: owner-confirmed per-channel slowmode after a confirmed recent raid incident, original value stored before edit, no ACL changes, bounded active scope, restart reconciliation and explicit restore. Not a complete lockdown or automatic restoration. See GUARD.md; real permissions, bypass and API behavior need staging.
+
+Gateway contract review: confirmed current CYRIS and CYLAB intranet health contracts against their main-branch source. Optional mail degradation is explicit, invalid release opt-in fails closed and missing CloudStack/CzechCybertron adapters are visible in the private dashboard. No new external access or live verification; actual adapters remain open.
