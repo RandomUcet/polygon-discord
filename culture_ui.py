@@ -22,7 +22,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def safe(s,limit=1000):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
     def card(r,private=False):
-        e=embed(f"#{r['id']} · "+safe(r['title'],200) if r['title'] else f"#{r['id']} · Stažený návrh",safe(r['body'],2400) or 'Obsah návrhu byl stažen.',0x83B9AA,'COMMUNITY / IDEAS')
+        e=embed(f"#{r['id']} · "+safe(r['title'],200) if r['title'] else f"#{r['id']} · Stažený návrh",safe(r['body'],2400) or 'Obsah návrhu byl stažen.',0x313131,'COMMUNITY / IDEAS')
         e.add_field(name='Oblast',value=TOPICS[r['topic']])
         e.add_field(name='Stav',value=STATES[r['status']])
         if r['credit'] and r['status'] in PUBLIC:e.add_field(name='Autor',value=f"<@{r['author']}>",inline=False)
@@ -86,7 +86,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()])
     async def submit(i:discord.Interaction,oblast:app_commands.Choice[str],uvest_autora:bool=False):
         if not participate(i):return await respond(i,'Návrhy nejsou dostupné.')
-        e=embed('Tvůj nápad má prostor','Navrhni změnu, vysvětli problém a očekávaný přínos. Návrh nejprve posoudí tým; potom jej mohou členové podpořit nebo odmítnout.',0x83B9AA,'COMMUNITY / IDEAS')
+        e=embed('Tvůj nápad má prostor','Navrhni změnu, vysvětli problém a očekávaný přínos. Návrh nejprve posoudí tým; potom jej mohou členové podpořit nebo odmítnout.',0x313131,'COMMUNITY / IDEAS')
         e.add_field(name='Co bude zveřejněno',value='Název, popis a oblast po schválení. '+('Tvůj Discord účet bude uveden.' if uvest_autora else 'Autor nebude veřejně uveden; tým má přístup k internímu záznamu.'),inline=False)
         e.add_field(name='Soukromí',value='Citlivá hlášení patří do /ticket. Nevkládej soukromé zprávy, osobní údaje ani tajné klíče. Hlasy nejsou veřejně přiřazené členům; provozovatel databáze je může dohledat.',inline=False)
         e.add_field(name='Jak se rozhoduje',value='Hlasování je poradní. Tým zveřejní odůvodnění dalšího postupu; přijetí návrhu není příslib termínu realizace.',inline=False)
@@ -279,7 +279,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         def operation(j):
             if not reviewer(j):raise ValueError('Oprávnění už není dostupné.')
             store.hide(cislo,j.user.id,note);return 'Návrh byl skryt z komunitního přehledu. Autor a pověřený tým mají nadále přístup k evidenci.'
-        e=embed('Skrytí návrhu', 'Návrh zmizí z komunitního přehledu a hlasování bude zastaveno. Podklady zůstanou v neveřejné evidenci; nejde o smazání.',0xE18484,'COMMUNITY / REVIEW')
+        e=embed('Skrytí návrhu', 'Návrh zmizí z komunitního přehledu a hlasování bude zastaveno. Podklady zůstanou v neveřejné evidenci; nejde o smazání.',0xAB400D,'COMMUNITY / REVIEW')
         e.add_field(name='Návrh',value=f"#{r['id']} · "+safe(r['title'],200),inline=False)
         e.add_field(name='Důvod sdílený s autorem',value=safe(note),inline=False)
         await i.response.send_message(embed=e,view=Decision(i.user.id,operation),ephemeral=True,allowed_mentions=none)
@@ -290,7 +290,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         @discord.ui.button(label='Jak přidat nápad',style=discord.ButtonStyle.secondary,custom_id='polygon:ideas:guide:v1')
         async def guide(self,i,button):
             if not read(i):return await respond(i,'Nápady nejsou dostupné.')
-            e=embed('Tvůj nápad má prostor','Vyber oblast níže a rovnou otevři formulář návrhu. Po kontrole týmem se návrh otevře komunitnímu hlasování.',0x83B9AA,'COMMUNITY / IDEAS')
+            e=embed('Tvůj nápad má prostor','Vyber oblast níže a rovnou otevři formulář návrhu. Po kontrole týmem se návrh otevře komunitnímu hlasování.',0x313131,'COMMUNITY / IDEAS')
             e.add_field(name='Soukromí a autorství',value='Výchozí návrh neuvádí autora veřejně (chceš-li veřejný kredit, použij **/napady pridat** s `uvest_autora:true`). Citlivá hlášení patří do **/ticket**.',inline=False)
             e.add_field(name='Jak se rozhoduje',value='Hlasování je poradní. Tým zveřejní odůvodnění dalšího postupu.',inline=False)
             kw={'embed':validate_embed(e),'ephemeral':True,'allowed_mentions':none}
@@ -300,7 +300,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 async def picked(j):
                     if j.user.id!=uid or not participate(j):return await respond(j,'Formulář není dostupný.')
                     topic=tsel.values[0]
-                    ce=embed('Potvrzení návrhu',f'Oblast: **{TOPICS[topic]}**\nNázev, popis a oblast budou po schválení veřejné. Autor nebude veřejně uveden; tým má přístup k internímu záznamu.',0x83B9AA,'COMMUNITY / IDEAS')
+                    ce=embed('Potvrzení návrhu',f'Oblast: **{TOPICS[topic]}**\nNázev, popis a oblast budou po schválení veřejné. Autor nebude veřejně uveden; tým má přístup k internímu záznamu.',0x313131,'COMMUNITY / IDEAS')
                     v.stop()
                     await j.response.edit_message(embed=validate_embed(ce),view=Consent(uid,topic,False),allowed_mentions=none)
                 tsel.callback=picked;v.add_item(tsel)

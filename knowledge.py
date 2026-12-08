@@ -52,8 +52,13 @@ class Knowledge:
           WHERE status IN ('pending','published');
         """)
         existing={r['name'] for r in self.db.execute('PRAGMA table_info(knowledge)')}
-        for name,definition in [('revision','INTEGER NOT NULL DEFAULT 1'),('consented','INTEGER'),('rights_reviewed','INTEGER')]:
+        for name,definition in [('revision','INTEGER NOT NULL DEFAULT 1'),('consented','INTEGER'),('rights_reviewed','INTEGER'),('body',"TEXT NOT NULL DEFAULT ''")]:
             if name not in existing:self.db.execute(f'ALTER TABLE knowledge ADD COLUMN {name} {definition}')
+        self.db.execute("""CREATE TABLE IF NOT EXISTS knowledge_catalog(
+          pack TEXT NOT NULL, slug TEXT NOT NULL,
+          knowledge_id INTEGER NOT NULL UNIQUE REFERENCES knowledge(id) ON DELETE CASCADE,
+          PRIMARY KEY(pack,slug)
+        )""")
         self.db.commit()
     def get(self,aid):
         row=self.db.execute('SELECT * FROM knowledge WHERE id=?',(aid,)).fetchone()

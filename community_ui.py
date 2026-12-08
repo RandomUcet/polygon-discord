@@ -8,7 +8,7 @@ from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_cha
 from design import command_links,validate_embed
 
 LOG=logging.getLogger('polygon.community')
-COLOR=0x83B9AA
+COLOR=0x313131
 WELCOME_IDS=frozenset({'polygon:community:start:v1','polygon:community:roles:v1','polygon:community:navigator:v1'})
 WELCOME_FOOTERS=frozenset({'POLYGON / FOUNDATION / WELCOME','POLYGON / START'})
 

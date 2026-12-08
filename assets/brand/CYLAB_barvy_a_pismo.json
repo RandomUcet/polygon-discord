@@ -1,0 +1,22 @@
+{
+  "version": "1.0",
+  "date": "2026-09-09",
+  "space": "sRGB",
+  "colors": {
+    "orange": "#E15C19",
+    "graphite": "#313131",
+    "white": "#FFFFFF",
+    "paper": "#F3F3F0",
+    "secondary_text": "#6B6B66",
+    "line": "#DCDCD6",
+    "dark_orange_text_only": "#AB400D",
+    "logo_BY_gray": "#7D7D7D"
+  },
+  "font": "Inter",
+  "font_weights": [
+    400,
+    500,
+    600,
+    700
+  ]
+}

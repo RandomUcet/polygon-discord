@@ -7,10 +7,12 @@ LOG=logging.getLogger('polygon.panels')
 NONE=discord.AllowedMentions.none()
 
 class EntryPanels:
-    def __init__(self,bot,state,channels,views,embeds,seeds):
+    CHANNEL_MAP={'ideas':'suggestions','knowledge':'archive'}
+    def __init__(self,bot,state,channels,views,embeds,seeds,brands=None):
         self.bot,self.state,self.channels,self.views,self.embeds,self.seeds=bot,state,channels,views,embeds,seeds
+        self.brands=brands or {}
     def target(self,g,key):
-        cid=self.state.get('panel') if key=='desk' else self.channels.get({'ideas':'suggestions'}.get(key,key))
+        cid=self.state.get('panel') if key=='desk' else self.channels.get(self.CHANNEL_MAP.get(key,key))
         ch=g.get_channel(cid)
         typ=discord.ForumChannel if key in self.seeds else discord.TextChannel
         return ch if isinstance(ch,typ) and ch.guild.id==g.id else None
@@ -46,14 +48,22 @@ class EntryPanels:
         if key in self.seeds and getattr(ch.flags,'require_tag',False):return 'entry-tag-required'
         view=self.views[key]()
         e=self.embeds[key]().set_footer(text=footer('ENTRY / '+key.upper()))
+        kw={'embed':e,'view':view,'allowed_mentions':NONE}
+        variant=self.brands.get(key)
+        if variant:
+            from design import brand_attachment
+            bfile,burl=brand_attachment(variant)
+            if bfile and burl:
+                e.set_thumbnail(url=burl)
+                kw['file']=bfile
         # Never resend an uncertain remote creation after a crash.
         self.state.put('entry_pending_'+key,ch.id)
         try:
             if key in self.seeds:
-                result=await asyncio.wait_for(ch.create_thread(name=e.title,content=self.seeds[key],embed=e,view=view,allowed_mentions=NONE),timeout=25)
+                result=await asyncio.wait_for(ch.create_thread(name=e.title,content=self.seeds[key],**kw),timeout=25)
                 mid=result.thread.id
             else:
-                result=await asyncio.wait_for(ch.send(embed=e,view=view,allowed_mentions=NONE),timeout=25)
+                result=await asyncio.wait_for(ch.send(**kw),timeout=25)
                 mid=result.id
             self.state.put('entry_'+key,mid)
             status=await self.existing(g,key)

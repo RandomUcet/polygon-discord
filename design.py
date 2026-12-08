@@ -1,20 +1,80 @@
-"""Shared runtime presentation tokens. Existing managed message identity is immutable."""
+"""Shared Polygon / CYLAB visual identity system (CYLAB Graphic Manual v1.0, 09.2026).
+
+Colors follow the approved specification in assets/brand/CYLAB_barvy_a_pismo.json:
+- Signal Orange (#E15C19): accent, active branch, featured action.
+- Dark Orange (#AB400D): accessible orange accent, Security Radar, warnings.
+- Graphite (#313131): institutional neutral surface and primary dark-mode tone.
+- Secondary Slate (#6B6B66): secondary metadata, archive, neutral reference.
+- Line Gray (#DCDCD6): subtle divider tone.
+
+Existing managed message footers are preserved for safe in-place reconciliation.
+"""
+from pathlib import Path
 import re
 import discord
 
-GOLD=0xE6C57C
-TEAL=0x83B9AA
-BLUE=0x92B6DA
-VIOLET=0xC2AFE8
-RED=0xE18484
-PALETTE=frozenset((GOLD,TEAL,BLUE,VIOLET,RED))
+# Official CYLAB / Polygon brand palette (sRGB, Graphic Manual v1.0)
+SIGNAL_ORANGE=0xE15C19
+DARK_ORANGE=0xAB400D
+GRAPHITE=0x313131
+SLATE=0x6B6B66
+LINE_GRAY=0xDCDCD6
+
+# Semantic aliases (preserve existing module imports while unifying every embed)
+GOLD=SIGNAL_ORANGE
+TEAL=GRAPHITE
+BLUE=GRAPHITE
+VIOLET=SIGNAL_ORANGE
+RED=DARK_ORANGE
+PALETTE=frozenset((SIGNAL_ORANGE,DARK_ORANGE,GRAPHITE,SLATE,LINE_GRAY))
+
+TONES={
+    'accent':SIGNAL_ORANGE,
+    'security':DARK_ORANGE,
+    'alert':DARK_ORANGE,
+    'neutral':GRAPHITE,
+    'muted':SLATE,
+}
+
+BRAND_DIR=Path(__file__).resolve().parent/'assets'/'brand'
+BRAND_FILES={
+    'symbol':'CYLAB_symbol-Y_barevne.png',
+    'avatar':'CYLAB_avatar_1080.png',
+    'wordmark':'CYLAB_napis_inverzni.png',
+    'full':'CYLAB_plna-sestava_inverzni.png',
+}
+
 SIGNATURE='Technologie patří všem.'
+
 def footer(section):
-    # Existing seed reconciliation relies on the exact historical footer.
+    # Existing seed reconciliation relies on the exact historical footer format.
     return 'POLYGON  /  '+section+'  •  '+SIGNATURE
 
-def embed(title,description,color=GOLD,section='COMMUNITY'):
-    return discord.Embed(title=title,description=description,color=color).set_footer(text=footer(section))
+def embed(title,description='',color=GRAPHITE,section='COMMUNITY'):
+    return discord.Embed(title=title,description=description or None,color=color).set_footer(text=footer(section))
+
+def brand_attachment(variant='symbol'):
+    """Return an approved brand PNG as (discord.File, attachment_url) without altering proportions."""
+    name=BRAND_FILES.get(variant)
+    if not name:return None,None
+    path=BRAND_DIR/name
+    if not path.is_file():return None,None
+    return discord.File(path,filename=name),f'attachment://{name}'
+
+def card(title,summary='',*,tone='neutral',section='COMMUNITY',fields=(),next_step=None,command_ids=None,thumbnail=None,image=None,author=None):
+    """Compact, left-aligned institutional card following CYLAB Graphic Manual v1.0."""
+    e=embed(title,summary,TONES.get(tone,GRAPHITE),section)
+    if author:e.set_author(name=author)
+    if thumbnail:e.set_thumbnail(url=thumbnail)
+    if image:e.set_image(url=image)
+    for item in fields:
+        if len(item)==2:name,value=item;inline=False
+        else:name,value,inline=item
+        if value:
+            e.add_field(name=str(name)[:256],value=command_links(str(value),command_ids or {})[:1024],inline=inline)
+    if next_step:
+        e.add_field(name='Další krok',value=command_links(str(next_step),command_ids or {})[:1024],inline=False)
+    return validate_embed(e)
 
 COMMAND=re.compile(r'\*\*/([a-z0-9_-]+(?: [a-z0-9_-]+){0,2})\*\*')
 def command_index(commands):
@@ -51,8 +111,18 @@ def validate_embed(e):
 
 
 # Startup results are observations, not live service availability.
-PANEL_NAMES={'desk':'Community Desk','welcome':'Vstupní panel','ideas':'Komunitní návrhy','events':'Kalendář akcí','challenges':'Výzvy'}
-SEMANTIC_STATES={'ok':'🟢 Aktivní','warn':'🟡 Vyžaduje pozornost','err':'🔴 Nedostupné','off':'⚪ Vypnuto'}
+PANEL_NAMES={
+    'desk':'Community Desk',
+    'welcome':'Vstupní panel',
+    'ideas':'Komunitní návrhy',
+    'events':'Kalendář akcí',
+    'challenges':'Výzvy a studijní trasy',
+    'knowledge':'Znalostní báze',
+    'opportunities':'Příležitosti',
+    'labaccess':'Open Lab',
+}
+CORE_PANELS=('desk','welcome','ideas','events','challenges')
+SEMANTIC_STATES={'ok':'● Aktivní','warn':'▲ Vyžaduje pozornost','err':'✕ Nedostupné','off':'○ Vypnuto'}
 
 def safe_text(value,limit=1000):
     """Sanitize user-supplied text for safe Discord display without mentions or broken formatting."""
@@ -62,34 +132,36 @@ def status_badge(kind,label=None):
     base=SEMANTIC_STATES.get(kind,SEMANTIC_STATES['off'])
     return f'{base} · {label}' if label else base
 
-def empty_embed(title,detail,action=None,color=TEAL,section='COMMUNITY',command_ids=None):
+def empty_embed(title,detail,action=None,color=SLATE,section='COMMUNITY',command_ids=None):
     e=embed(title,detail,color,section)
     if action:
         e.add_field(name='Další krok',value=command_links(action,command_ids or {}),inline=False)
     return validate_embed(e)
 
 def error_embed(title,detail,next_step=None,section='SYSTEM / NOTICE',command_ids=None):
-    e=embed(title,detail,RED,section)
+    e=embed(title,detail,DARK_ORANGE,section)
     if next_step:
         e.add_field(name='Co můžeš udělat',value=command_links(next_step,command_ids or {}),inline=False)
     return validate_embed(e)
+
 PANEL_STATES={
     'updated':'Připojeno při inicializaci',
-    'already-current':'Ovládání již bylo připojeno',
+    'already-current':'Aktivní a ověřeno',
     'created':'Vytvořeno při inicializaci',
     'custom-components-preserved':'Vlastní ovládání zachováno',
-    'not-configured':'Čeká na prvotní konfiguraci',
-    'entry-pending':'Rozpracováno; ověř zprávu a použij /system panel-pripojit',
-    'entry-tag-required':'Fórum vyžaduje štítek; nejprve uprav nastavení fóra',
+    'not-configured':'Čeká na inicializaci',
+    'entry-pending':'Rozpracováno; ověř přes /system panel-pripojit',
+    'entry-tag-required':'Fórum vyžaduje štítek; uprav nastavení fóra',
     'state-mismatch':'Nesouhlasí instalační mapa',
     'channel-unavailable':'Kanál nebyl dostupný',
-    'unmanaged-message':'Neznámá nebo upravená zpráva zachována',
-    'unmanaged-thread':'Neznámý příspěvek zachován',
+    'unmanaged-message':'Vlastní zpráva zachována',
+    'unmanaged-thread':'Vlastní příspěvek zachován',
     'archived-or-locked':'Příspěvek archivován nebo uzamčen',
     'unavailable':'Inicializaci nelze ověřit',
     'timeout':'Kontrola překročila časový limit',
 }
-def panel_lines(results):
-    return '\n'.join(f"**{label}** — {PANEL_STATES.get(results.get(key),'Dosud neověřeno')}" for key,label in PANEL_NAMES.items())
+def panel_lines(results,keys=None):
+    show=keys or tuple(k for k in PANEL_NAMES if k in results or k in CORE_PANELS)
+    return '\n'.join(f"**{PANEL_NAMES[key]}** — {PANEL_STATES.get(results.get(key),'Dosud neověřeno')}" for key in show if key in PANEL_NAMES)
 def panels_complete(results):
-    return all(results.get(key) in ('updated','already-current','created') for key in PANEL_NAMES)
+    return all(results.get(key) in ('updated','already-current','created') for key in CORE_PANELS)

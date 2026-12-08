@@ -204,7 +204,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             if m['phase']!=expected:raise ValueError('Případ není v požadovaném stavu.')
         except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
         e=embed('Uzavřít ticket?' if action=='close' else 'Znovu otevřít ticket?',
-          'Uzavření zachová kanál a nastaví jej pouze pro čtení. Správci s Administrator omezení mohou obejít.' if action=='close' else 'Případ bude znovu dostupný pro komunikaci a čeká na převzetí.',0x83B9AA,'CASE / LIFECYCLE')
+          'Uzavření zachová kanál a nastaví jej pouze pro čtení. Správci s Administrator omezení mohou obejít.' if action=='close' else 'Případ bude znovu dostupný pro komunikaci a čeká na převzetí.',0x313131,'CASE / LIFECYCLE')
         e.add_field(name='Důvod viditelný účastníkům',value=safe(note),inline=False)
         e.add_field(name='Soukromí',value='Důvod se ukládá do historie případu. Nepiš hesla, osobní údaje ani neveřejné podklady. Bot nevytváří přepis konverzace.',inline=False)
         await i.followup.send(embed=e,view=Confirm(i.user.id,lambda j:change_phase(j,action,note)),ephemeral=True,allowed_mentions=none)
@@ -246,7 +246,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         await ack(i)
         try:g,c,actor,requester,m,*_=await context(i)
         except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):return await respond(i,'Případ není dostupný.')
-        e=embed('Historie případu',PHASES[m['phase']]+' · '+ROUTING[m['kind']]+' · '+PRIORITIES[m['priority']],0x83B9AA,'CASE / HISTORY')
+        e=embed('Historie případu',PHASES[m['phase']]+' · '+ROUTING[m['kind']]+' · '+PRIORITIES[m['priority']],0x313131,'CASE / HISTORY')
         labels={'specialist_consent':'Souhlas se zapojením týmu','specialist_revoke_requested':'Zahájeno odvolání souhlasu','specialist_revoked':'Přístup odborného týmu odebrán','archived':'Přesunuto do archivu','archive_returned':'Vráceno z archivu','archive_move_requested':'Zahájen přesun','archive_move_not_applied':'Přesun se neprovedl','registered':'Zaevidováno','closed':'Uzavřeno','reopened':'Znovu otevřeno','close_requested':'Zahájeno uzavření','reopen_requested':'Zahájeno znovuotevření','manual_acl_verified':'Ruční ověření','operation_not_applied':'Změna se neprovedla','rated':'Ohodnoceno','notes_hold':'Zapnuta ochrana poznámek','notes_hold_removed':'Ukončena ochrana poznámek','notes_minimized':'Místní poznámky minimalizovány'}
         for row in store.history(c.id)[:8]:
             action=row['action']
@@ -423,7 +423,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 if pripad is None:
                     if odpojit or potvrdit:raise ValueError('Pro změnu zadej konkrétní číslo moderátorského případu.')
                     rows=[cid for cid in moderation.ticket_links(c.id) if moderation.get(cid)['target']!=str(checked.id)]
-                    e=embed('Bezpečnost | Interní vazby','Pouze moderace. Vazby nejsou důkazem viny a nejsou viditelné žadateli ani dotčenému členovi.',0xE18484,'OPERATIONS / CASE LINKS')
+                    e=embed('Bezpečnost | Interní vazby','Pouze moderace. Vazby nejsou důkazem viny a nejsou viditelné žadateli ani dotčenému členovi.',0xAB400D,'OPERATIONS / CASE LINKS')
                     for cid in rows:
                         r=moderation.get(cid)
                         e.add_field(name=f'Případ #{cid}',value='Evidovaný zásah · '+('varování' if r['kind']=='warning' else 'timeout'),inline=False)
@@ -470,7 +470,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         if not local(i):return await respond(i,'Služba není dostupná.')
         await ack(i)
         rows=store.by_owner(i.user.id,15)
-        e=embed('Community Desk | Moje případy','Přehled tvých evidovaných ticketů. Kliknutím na kanál přejdeš přímo do případu.',0x83B9AA,'COMMUNITY / DESK')
+        e=embed('Community Desk | Moje případy','Přehled tvých evidovaných ticketů. Kliknutím na kanál přejdeš přímo do případu.',0x313131,'COMMUNITY / DESK')
         for r in rows:
             loc=' · archiv' if r['location']=='archive' else ''
             st=STATUS.get(r['status'],r['status']) if r['phase']=='open' else PHASES.get(r['phase'],r['phase'])
@@ -486,7 +486,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         if not staff(actor,i.guild):return await respond(i,'Přehled není dostupný.')
         counts,n,avg=store.metrics()
         wl=store.workload()
-        e=embed('Community Desk | Provoz','Souhrn evidovaných případů. Starší dosud neevidované tickety nejsou zahrnuty. Nejde o garantovanou dostupnost služby.',0x83B9AA,'OPERATIONS / DESK')
+        e=embed('Community Desk | Provoz','Souhrn evidovaných případů. Starší dosud neevidované tickety nejsou zahrnuty. Nejde o garantovanou dostupnost služby.',0x313131,'OPERATIONS / DESK')
         for k,v in PHASES.items():e.add_field(name=v,value=str(counts.get(k,0)))
         e.add_field(name='Zpětná vazba',value=f'{avg:.1f}/5 · {n} hodnocení' if n else 'Zatím bez hodnocení',inline=False)
         wl_lines=[f"Nepřidělené otevřené: **{wl['unassigned']}**"]
