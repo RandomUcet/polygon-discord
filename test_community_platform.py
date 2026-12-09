@@ -15,8 +15,15 @@ from knowledge_catalog import install as install_knowledge,ARTICLES as KNOWLEDGE
 from opportunities import Opportunities
 from opportunities_catalog import install as install_opportunities,ITEMS as OPP_ITEMS
 from observatory import Observatory,SOURCES,parse_feed_rich
-from design import SIGNAL_ORANGE,DARK_ORANGE,GRAPHITE,SLATE,PALETTE,brand_attachment,card
+from design import (
+    SIGNAL_ORANGE,DARK_ORANGE,GRAPHITE,SLATE,PALETTE,
+    BRAND_DIR,BRAND_FILES,SERVICE_ICONS,BANNERS,
+    brand_attachment,brand_asset_spec,card,footer,legacy_footer,footer_matches,
+)
 from brand_migration import preview as brand_preview,apply as brand_apply,rollback as brand_rollback
+from entry_panels import EntryPanels
+from publication_hooks import SERVICE_ICON_FILES,service_icon
+from scripts.package_candidate import validate_png
 
 BOT_ID=100000000000000001
 OWNER_ID=100000000000000002
@@ -179,5 +186,191 @@ class BrandMigrationTests(unittest.IsolatedAsyncioTestCase):
             rb=await brand_rollback(g,bkp)
             self.assertEqual(rb['restored_roles'],1)
             self.assertEqual(role.color.value,0xE6C57C)
+
+
+class CylabVisualAndEntryPanelTests(unittest.IsolatedAsyncioTestCase):
+    def test_all_brand_assets_valid_png_and_publisher_icons_present(self):
+        for variant,fname in BRAND_FILES.items():
+            path,out_name=brand_asset_spec(variant)
+            self.assertEqual(out_name,fname)
+            validate_png(fname,path.read_bytes())
+        for key in ('safety','desk','directorate','learning','observatory','security','labaccess','journal','events','opportunities'):
+            path,out_name=brand_asset_spec('service:'+key)
+            self.assertIsNotNone(path,f'Missing service icon {key}')
+            self.assertEqual(out_name,f'service_{key}.png')
+            validate_png(out_name,path.read_bytes())
+        for svc in SERVICE_ICON_FILES:
+            raw=service_icon(svc)
+            self.assertIsNotNone(raw,f'Missing publication_hooks service icon {svc}')
+            validate_png(f'services/{svc}.png',raw)
+        for key in BANNERS:
+            bf,burl=brand_attachment('banner:'+key)
+            self.assertIsNotNone(bf,f'Missing banner {key}')
+            self.assertEqual(burl,f'attachment://banner_{key}.png')
+            bf.close()
+            path,_=brand_asset_spec('banner:'+key)
+            validate_png(f'banner_{key}.png',path.read_bytes())
+        sf,surl=brand_attachment('separator')
+        self.assertIsNotNone(sf);self.assertEqual(surl,'attachment://cylab_separator.png')
+        sf.close()
+        validate_png('separator.png',(BRAND_DIR/'separator.png').read_bytes())
+
+    async def test_legacy_panel_migration_banner_attachment_and_idempotency(self):
+        from unittest.mock import MagicMock
+        class TestPanel(discord.ui.View):
+            def __init__(self):super().__init__(timeout=None)
+            @discord.ui.button(label='Akce',custom_id='polygon:test:v1')
+            async def act(self,i,b):pass
+        old_emb=discord.Embed(title='Vítej v Polygonu',description='Starý text',color=SIGNAL_ORANGE).set_footer(text=legacy_footer('ENTRY / WELCOME'))
+        new_emb=discord.Embed(title='Vítej v CYLAB',description='Nový text',color=SIGNAL_ORANGE).set_footer(text=footer('ENTRY / WELCOME'))
+        sym_path=BRAND_DIR/'CYLAB_symbol-Y_barevne.png'
+        sym_bytes=sym_path.read_bytes()
+        att=SimpleNamespace(filename='CYLAB_symbol-Y_barevne.png',url='https://cdn.discordapp.com/att/sym.png',size=len(sym_bytes),read=AsyncMock(return_value=sym_bytes))
+        live_emb=old_emb.copy().set_thumbnail(url=att.url)
+        msg=SimpleNamespace(author=SimpleNamespace(id=BOT_ID),webhook_id=None,content='',embeds=[live_emb],attachments=[att],
+            components=[SimpleNamespace(children=[SimpleNamespace(custom_id='polygon:test:v1')])])
+        banner_path,banner_name=brand_asset_spec('banner:welcome')
+        banner_bytes=banner_path.read_bytes()
+        async def do_edit(**kwargs):
+            emb=kwargs['embed'].copy()
+            if kwargs.get('attachments'):
+                b_att=SimpleNamespace(filename=banner_name,url='https://cdn.discordapp.com/att/banner.png',size=len(banner_bytes),read=AsyncMock(return_value=banner_bytes))
+                emb.set_image(url=b_att.url)
+                msg.attachments=[b_att]
+                for f in kwargs['attachments']:f.close()
+            else:
+                msg.attachments=[]
+            msg.embeds=[emb]
+        msg.edit=AsyncMock(side_effect=do_edit)
+        ch=MagicMock(spec=discord.TextChannel);ch.id=200;ch.guild=SimpleNamespace(id=123);ch.fetch_message=AsyncMock(return_value=msg)
+        g=SimpleNamespace(id=123,get_channel=lambda cid:ch if cid==200 else None)
+        saved={'entry_welcome':300}
+        state=SimpleNamespace(get=saved.get,put=saved.__setitem__)
+        ep=EntryPanels(SimpleNamespace(user=SimpleNamespace(id=BOT_ID)),state,{'welcome':200},{'welcome':TestPanel},{'welcome':lambda:new_emb.copy()},{},brands={'welcome':'banner:welcome'},legacy_embeds=lambda k:[old_emb])
+        # First refresh upgrades legacy POLYGON footer + symbol thumbnail -> CYLAB + banner in-place
+        self.assertEqual(await ep.refresh_known_legacy(g,'welcome'),'updated')
+        msg.edit.assert_awaited_once()
+        self.assertEqual(msg.embeds[0].footer.text,footer('ENTRY / WELCOME'))
+        self.assertEqual(msg.attachments[0].filename,'banner_welcome.png')
+        # Second refresh is idempotent no-op
+        msg.edit.reset_mock()
+        self.assertEqual(await ep.refresh_known_legacy(g,'welcome'),'already-current')
+        msg.edit.assert_not_awaited()
+
+    async def test_forum_seed_migration_and_custom_preservation(self):
+        from unittest.mock import MagicMock
+        class KnowView(discord.ui.View):
+            def __init__(self):super().__init__(timeout=None)
+            @discord.ui.button(label='Znalosti',custom_id='polygon:knowledge:browse:v1')
+            async def act(self,i,b):pass
+        cylab_seed='Ověřené české návody komunity CYLAB.'
+        poly_seed='Ověřené české návody komunity Polygon.'
+        new_emb=discord.Embed(title='Znalostní báze',description='Nový popis',color=GRAPHITE).set_footer(text=footer('ENTRY / KNOWLEDGE'))
+        msg=SimpleNamespace(id=400,author=SimpleNamespace(id=BOT_ID),webhook_id=None,content=poly_seed,
+            embeds=[new_emb.copy().set_footer(text=legacy_footer('ENTRY / KNOWLEDGE'))],attachments=[],
+            components=[SimpleNamespace(children=[SimpleNamespace(custom_id='polygon:knowledge:browse:v1')])])
+        banner_path,banner_name=brand_asset_spec('banner:knowledge')
+        banner_bytes=banner_path.read_bytes()
+        async def do_edit(**kwargs):
+            msg.content=kwargs.get('content',msg.content)
+            emb=kwargs['embed'].copy()
+            b_att=SimpleNamespace(filename=banner_name,url='https://cdn.discordapp.com/att/kn.png',size=len(banner_bytes),read=AsyncMock(return_value=banner_bytes))
+            emb.set_image(url=b_att.url)
+            msg.attachments=[b_att];msg.embeds=[emb]
+            for f in kwargs.get('attachments',()):f.close()
+        msg.edit=AsyncMock(side_effect=do_edit)
+        thread=MagicMock(spec=discord.Thread);thread.id=400;thread.guild=SimpleNamespace(id=123);thread.parent_id=210;thread.owner_id=BOT_ID
+        thread.archived=False;thread.locked=False;thread.fetch_message=AsyncMock(return_value=msg)
+        forum=MagicMock(spec=discord.ForumChannel);forum.id=210;forum.guild=SimpleNamespace(id=123);forum.flags=SimpleNamespace(require_tag=False)
+        g=SimpleNamespace(id=123,get_channel=lambda cid:forum if cid==210 else None)
+        bot_stub=SimpleNamespace(user=SimpleNamespace(id=BOT_ID),fetch_channel=AsyncMock(return_value=thread))
+        saved={'entry_knowledge':400}
+        ep=EntryPanels(bot_stub,SimpleNamespace(get=saved.get,put=saved.__setitem__),{'archive':210},{'knowledge':KnowView},{'knowledge':lambda:new_emb.copy()},{'knowledge':cylab_seed},brands={'knowledge':'banner:knowledge'},legacy_embeds=lambda k:[])
+        # Upgrades old Polygon forum seed content + footer + attaches banner
+        self.assertEqual(await ep.refresh_known_legacy(g,'knowledge'),'updated')
+        self.assertEqual(msg.content,cylab_seed)
+        # Custom copy preserved without mutation
+        msg.embeds[0].description='Vlastní ruční úprava administrátora'
+        msg.edit.reset_mock()
+        self.assertEqual(await ep.refresh_known_legacy(g,'knowledge'),'custom-components-preserved')
+        msg.edit.assert_not_awaited()
+        # Custom attachment preserved without mutation
+        msg.embeds[0]=new_emb.copy()
+        msg.attachments=[SimpleNamespace(filename='custom.png',url='https://cdn.discordapp.com/att/c.png',size=9,read=AsyncMock(return_value=b'123456789'))]
+        self.assertEqual(await ep.refresh_known_legacy(g,'knowledge'),'custom-components-preserved')
+        msg.edit.assert_not_awaited()
+
+    async def test_publish_idempotent_and_uncertain_recovery(self):
+        from unittest.mock import MagicMock
+        class EvView(discord.ui.View):
+            def __init__(self):super().__init__(timeout=None)
+            @discord.ui.button(label='Akce',custom_id='polygon:events:upcoming:v1')
+            async def act(self,i,b):pass
+        new_emb=discord.Embed(title='Kalendář akcí',description='Program CYLAB.',color=SIGNAL_ORANGE).set_footer(text=footer('ENTRY / EVENTS'))
+        sent_msg=SimpleNamespace(id=501,author=SimpleNamespace(id=BOT_ID),webhook_id=None,content='',embeds=[new_emb],attachments=[],
+            components=[SimpleNamespace(children=[SimpleNamespace(custom_id='polygon:events:upcoming:v1')])])
+        ch=MagicMock(spec=discord.TextChannel);ch.id=220;ch.guild=SimpleNamespace(id=123)
+        async def send_ok(**kw):
+            self.assertEqual(kw['embed'].image.url,'attachment://banner_events.png')
+            self.assertEqual(kw['file'].filename,'banner_events.png')
+            kw['file'].close()
+            return sent_msg
+        ch.send=AsyncMock(side_effect=send_ok)
+        ch.fetch_message=AsyncMock(return_value=sent_msg)
+        g=SimpleNamespace(id=123,get_channel=lambda cid:ch if cid==220 else None)
+        saved={}
+        ep=EntryPanels(SimpleNamespace(user=SimpleNamespace(id=BOT_ID)),SimpleNamespace(get=saved.get,put=saved.__setitem__),{'events':220},{'events':EvView},{'events':lambda:new_emb.copy()},{},brands={'events':'banner:events'})
+        self.assertEqual(await ep.publish(g,'events'),'created')
+        self.assertEqual(saved['entry_events'],501)
+        # Repeat publish does not duplicate
+        self.assertEqual(await ep.publish(g,'events'),'already-current')
+        self.assertEqual(ch.send.await_count,1)
+        # Uncertain send records entry_pending and recovers via attach without duplicate send
+        saved.clear()
+        ch.send=AsyncMock(side_effect=TimeoutError())
+        self.assertEqual(await ep.publish(g,'events'),'entry-pending')
+        self.assertEqual(saved['entry_pending_events'],220)
+        self.assertEqual(await ep.publish(g,'events'),'entry-pending')
+        self.assertEqual(ch.send.await_count,1)
+        self.assertEqual(await ep.attach(g,'events',501),'already-current')
+        self.assertEqual(saved['entry_events'],501)
+
+    def test_public_panels_sole_cylab_brand_and_official_links(self):
+        import os,subprocess,sys
+        code="""
+import json,os,tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);state=root/'state';state.mkdir();guild=100000000000000000
+    from core import ROLE_KEYS,CHANNEL_KEYS
+    roles={k:str(guild+1+i) for i,k in enumerate(sorted(ROLE_KEYS))}
+    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS | {'welcome','intro','show','projects','archive','challenges','opportunities','schools','suggestions'}))}
+    (state/f'{guild}.json').write_text(json.dumps(roles))
+    (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
+    os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
+    import bot
+    for key in ('welcome','directory','ideas','events','challenges','knowledge','opportunities','labaccess'):
+        e=bot.public_entry(key)
+        txt=str(e.to_dict())
+        assert 'polygon' not in txt.lower(), f'Legacy Polygon brand leaked in {key}: {txt}'
+        assert 'CYLAB' in e.footer.text
+        assert bot.ENTRY_PANELS.brands[key]=='banner:'+key
+    for fn in (bot.rules_embed,bot.desk_embed):
+        e=fn();txt=str(e.to_dict())
+        assert 'polygon' not in txt.lower(), f'Legacy brand leaked in {fn.__name__}'
+        assert '━' not in txt, f'Unicode box divider leaked in {fn.__name__}'
+    d=bot.public_entry('directory').description
+    for link in ('https://www.instagram.com/sposdk_cylab/','https://sposdk.cz/','https://www.czechcybertron.cz/'):
+        assert link in d, f'Missing official link {link}'
+    cmds={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
+    assert 'cylab' in cmds and 'polygon' in cmds
+    # Verify legacy snapshots still exist for safe in-place upgrade
+    for k in ('desk','rules','welcome','directory','ideas','events','challenges','knowledge','opportunities','labaccess'):
+        assert bot.old_entry_embeds(k), f'Missing legacy snapshot for {k}'
+    for s in (bot.CHALLENGES,bot.EVENTS,bot.VOICE_ROOMS,bot.CULTURE,bot.CASES,bot.ARTICLES,bot.KNOWLEDGE,bot.MODERATION):s.db.close()
+    print('CYLAB_PANEL_AUDIT_OK')
+"""
+        res=subprocess.run([sys.executable,'-c',code],capture_output=True,text=True,check=True)
+        self.assertIn('CYLAB_PANEL_AUDIT_OK',res.stdout)
 
 if __name__=='__main__':unittest.main()

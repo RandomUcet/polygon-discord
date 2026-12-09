@@ -1,6 +1,13 @@
-import json,subprocess,tempfile,unittest,zipfile
+import json,struct,subprocess,tempfile,unittest,zipfile,zlib
 from pathlib import Path
-from scripts.package_candidate import build,verify,FILES,PREFIX,PREVIEW_FILES,PREVIEW_PREFIX,write_entry
+from scripts.package_candidate import build,verify,BRAND_ASSETS,FILES,PREFIX,PREVIEW_FILES,PREVIEW_PREFIX,write_entry
+
+def minimal_png():
+    def chunk(ctype,data):
+        return struct.pack('>I',len(data))+ctype+data+struct.pack('>I',zlib.crc32(ctype+data)&0xFFFFFFFF)
+    ihdr=struct.pack('>IIBBBBB',1,1,8,2,0,0,0)
+    idat=zlib.compress(b'\x00\x31\x31\x31')
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',ihdr)+chunk(b'IDAT',idat)+chunk(b'IEND',b'')
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
@@ -10,9 +17,12 @@ class PackageTests(unittest.TestCase):
             return subprocess.check_output(['git','-C',str(self.repo),*args],stderr=subprocess.DEVNULL).decode().strip()
         self.git=git
         git('init');git('config','user.name','Package test');git('config','user.email','test@example.invalid')
+        png_bytes=minimal_png()
         for p in (*PREVIEW_FILES,'docs/RELEASE.md','docs/UPGRADE.md'):
             dest=self.repo/p;dest.parent.mkdir(parents=True,exist_ok=True)
-            dest.write_text('fixture '+p)
+            if p.endswith('.png'):dest.write_bytes(png_bytes)
+            elif p=='assets/brand/CYLAB_barvy_a_pismo.json':dest.write_text('{"brand":"CYLAB"}')
+            else:dest.write_text('fixture '+p)
         for p in ('.env','data/state.json','backups/private.sqlite3','installer/state/private.json'):
             dest=self.repo/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text('SECRET_FIXTURE')
         git('add','.');git('commit','-m','fixture');self.sha=git('rev-parse','HEAD')
@@ -66,3 +76,37 @@ class PackageTests(unittest.TestCase):
         build(self.repo,self.sha,self.out)
         with zipfile.ZipFile(self.out) as z:
             self.assertFalse(any('/installer/' in p or p.endswith('/preview.py') for p in z.namelist()))
+    def test_brand_assets_complete_in_dev_and_preview(self):
+        build(self.repo,self.sha,self.out)
+        prv=self.root/'preview.zip'
+        build(self.repo,self.sha,prv,preview=True)
+        for archive,pref in ((self.out,PREFIX),(prv,PREVIEW_PREFIX)):
+            with zipfile.ZipFile(archive) as z:
+                names=set(z.namelist())
+                for asset in BRAND_ASSETS:
+                    self.assertIn(pref+asset,names)
+    def test_corrupted_png_and_invalid_brand_json_rejected(self):
+        # Corrupted PNG rejected at build time
+        (self.repo/'assets/brand/banners/welcome.png').write_bytes(b'not a valid png')
+        self.git('add','assets/brand/banners/welcome.png');self.git('commit','-m','corrupt png')
+        with self.assertRaises(ValueError):build(self.repo,self.git('rev-parse','HEAD'),self.out)
+        # Restore PNG, test truncated CRC corruption
+        bad=bytearray(minimal_png());bad[-5]^=0xFF
+        (self.repo/'assets/brand/banners/welcome.png').write_bytes(bytes(bad))
+        self.git('add','assets/brand/banners/welcome.png');self.git('commit','-m','bad crc')
+        with self.assertRaises(ValueError):build(self.repo,self.git('rev-parse','HEAD'),self.out)
+        # Restore valid PNG, corrupt JSON
+        (self.repo/'assets/brand/banners/welcome.png').write_bytes(minimal_png())
+        (self.repo/'assets/brand/CYLAB_barvy_a_pismo.json').write_text('{bad json')
+        self.git('add','.');self.git('commit','-m','bad json')
+        with self.assertRaises(ValueError):build(self.repo,self.git('rev-parse','HEAD'),self.out)
+        # Verify also catches corrupted PNG tampered inside an archive
+        (self.repo/'assets/brand/CYLAB_barvy_a_pismo.json').write_text('{"brand":"CYLAB"}')
+        self.git('add','.');self.git('commit','-m','fixed')
+        ok_sha=self.git('rev-parse','HEAD')
+        build(self.repo,ok_sha,self.out)
+        tampered=self.root/'tampered.zip'
+        with zipfile.ZipFile(self.out) as a,zipfile.ZipFile(tampered,'w') as b:
+            for i in a.infolist():
+                b.writestr(i,b'corrupt' if i.filename==PREFIX+'assets/brand/services/security.png' else a.read(i))
+        with self.assertRaises(ValueError):verify(tampered)

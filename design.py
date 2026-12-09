@@ -43,6 +43,35 @@ BRAND_FILES={
     'wordmark':'CYLAB_napis_inverzni.png',
     'full':'CYLAB_plna-sestava_inverzni.png',
 }
+SERVICE_ICONS={
+    'safety':'services/safety.png',
+    'desk':'services/desk.png',
+    'directorate':'services/directorate.png',
+    'news':'services/directorate.png',
+    'learning':'services/learning.png',
+    'observatory':'services/observatory.png',
+    'brief':'services/observatory.png',
+    'security':'services/security.png',
+    'labaccess':'services/labaccess.png',
+    'journal':'services/journal.png',
+    'events':'services/events.png',
+    'opportunities':'services/opportunities.png',
+}
+BANNERS={
+    'welcome':'banners/welcome.png',
+    'rules':'banners/rules.png',
+    'directory':'banners/directory.png',
+    'desk':'banners/desk.png',
+    'learning':'banners/learning.png',
+    'challenges':'banners/challenges.png',
+    'knowledge':'banners/knowledge.png',
+    'events':'banners/events.png',
+    'opportunities':'banners/opportunities.png',
+    'labaccess':'banners/labaccess.png',
+    'ideas':'banners/ideas.png',
+    'observatory':'banners/observatory.png',
+}
+SEPARATOR_FILE='separator.png'
 
 SIGNATURE='Technologie patří všem.'
 
@@ -59,13 +88,34 @@ def footer_matches(value,section):
 def embed(title,description='',color=GRAPHITE,section='COMMUNITY'):
     return discord.Embed(title=title,description=description or None,color=color).set_footer(text=footer(section))
 
+def brand_asset_spec(variant='symbol'):
+    """Resolve a brand variant to (Path, flat_attachment_filename) without altering proportions."""
+    if not variant:return None,None
+    if variant in BRAND_FILES:
+        rel=BRAND_FILES[variant];fname=rel
+    elif variant=='separator':
+        rel=SEPARATOR_FILE;fname='cylab_separator.png'
+    elif variant.startswith('banner:'):
+        key=variant[7:]
+        rel=BANNERS.get(key)
+        if not rel:return None,None
+        fname=f'banner_{key}.png'
+    elif variant.startswith('service:'):
+        key=variant[8:]
+        rel=SERVICE_ICONS.get(key)
+        if not rel:return None,None
+        fname=f'service_{key}.png'
+    else:
+        return None,None
+    path=BRAND_DIR/rel
+    if not path.is_file():return None,None
+    return path,fname
+
 def brand_attachment(variant='symbol'):
     """Return an approved brand PNG as (discord.File, attachment_url) without altering proportions."""
-    name=BRAND_FILES.get(variant)
-    if not name:return None,None
-    path=BRAND_DIR/name
-    if not path.is_file():return None,None
-    return discord.File(path,filename=name),f'attachment://{name}'
+    path,fname=brand_asset_spec(variant)
+    if not path or not fname:return None,None
+    return discord.File(path,filename=fname),f'attachment://{fname}'
 
 # --- Discord Components V2 builders (discord.py 2.7+) ---
 
