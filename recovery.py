@@ -191,7 +191,8 @@ def restore(root,guild,target):
 # Fixed table/age-column allowlist. Age is descriptive, not permission to erase.
 INVENTORY={
     'cases.sqlite3':{'cases':None,'desk_cases':'updated','desk_events':'created','desk_routing':None,'desk_archive':None,'desk_note_retention':'minimized'},
-    'editorial.sqlite3':{'articles':'created','article_revisions':'changed','article_reconciliation':'verified','observatory_items':'published','observatory_digests':'created','observatory_health':'checked','observatory_config':'changed','observatory_feed_settings':'changed','radar_subscriptions':None},
+    'editorial.sqlite3':{'articles':'created','article_revisions':'changed','article_reconciliation':'verified','observatory_items':'published','observatory_digests':'created','observatory_health':'checked','observatory_config':'changed','observatory_feed_settings':'changed','radar_subscriptions':None,
+        'spark_settings':'updated','spark_enrichments':'created','spark_index':'updated','spark_jobs':'updated','spark_calls':'created','spark_digests':'created','spark_insights':'updated'},
     'knowledge.sqlite3':{'knowledge':'updated','knowledge_catalog':None},
     'moderation.sqlite3':{'sanctions':'updated','appeals':'created','moderation_events':'created','moderation_ticket_links':'changed','moderation_remedies':'created',
         'audit_outbox':'finished','guard_incidents':'resolved','guard_containment':'changed','guard_rules':'changed','guard_domains':None,'guard_exemptions':None,'audit_cursor':None,'audit_metrics':None,'audit_retention_policy':'changed',

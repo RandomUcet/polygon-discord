@@ -1099,7 +1099,16 @@ DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_ver
     'ticket':lambda i:begin_ticket(i,'support'),
 },lab_enabled=CHALLENGES.lab_enabled,roles_map=ROLES)
 
-SPARK_GROUP=register_spark(bot,GUILD_OBJ,SPARK,OBSERVATORY_STORE,respond,check_guild,actions={
+async def sync_spark_worker():
+    active=SPARK.is_background_active()
+    if 'spark' in HEALTH.cycles:HEALTH.cycles['spark'].enabled=active
+    if active and bot.installed and not spark_worker.is_running():
+        spark_worker.start()
+    elif not active and spark_worker.is_running():
+        await stop_workers([spark_worker])
+
+SPARK_OPS_CTX={'intelligence':INTELLIGENCE}
+SPARK_GROUP=register_spark(bot,GUILD_OBJ,SPARK,OBSERVATORY_STORE,respond,check_verified,actions={
     'directory':lambda i:DIRECTORY_OPEN(i),
     'learning':lambda i:LEARNING_UI['open'](i),
     'challenges':lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i),
@@ -1108,7 +1117,7 @@ SPARK_GROUP=register_spark(bot,GUILD_OBJ,SPARK,OBSERVATORY_STORE,respond,check_g
     'ticket':lambda i:begin_ticket(i,'support'),
 },visible_channels_fn=lambda g,m:', '.join(
     f'#{c.name}' for c in visible_public_channels(g,m,CHANNELS,STATE.objects,lab_enabled=CHALLENGES.lab_enabled).values()
-))
+),sync_worker_fn=sync_spark_worker,ops_context=SPARK_OPS_CTX,owner_check_guild=check_guild)
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
@@ -1182,6 +1191,7 @@ for name,interval,enabled in (
     ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('spark',300,SPARK.is_background_active()),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+SPARK_OPS_CTX.update({'health':HEALTH,'workers':WORKERS})
 
 class KnowledgePanel(discord.ui.View):
     def __init__(self):super().__init__(timeout=None)
