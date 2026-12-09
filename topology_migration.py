@@ -174,6 +174,16 @@ def _perm_names(mask_value):
 def _norm_overwrites(channel):
     """Canonical sorted list of raw overwrites: [{'id': int, 'type': 'role'|'member', 'allow': int, 'deny': int}]."""
     out = []
+    raw=getattr(channel,'_overwrites',None)
+    if raw is not None:
+        seen=set()
+        for ow in raw:
+            kind='role' if ow.is_role() else 'member' if ow.is_member() else None
+            if kind is None or (kind,ow.id) in seen:raise ValueError('Neplatný nebo duplicitní ACL záznam.')
+            seen.add((kind,ow.id))
+            out.append({'id':int(ow.id),'type':kind,'allow':int(ow.allow),'deny':int(ow.deny)})
+        return sorted(out,key=lambda x:(x['type'],x['id']))
+    # Explicit model/test adapters may expose PermissionOverwrite pairs.
     for target, ow in getattr(channel, 'overwrites', {}).items():
         allow, deny = ow.pair()
         kind = 'member' if isinstance(target, (discord.Member, discord.User)) or getattr(target, 'type', None) == discord.Member else 'role'
@@ -181,7 +191,7 @@ def _norm_overwrites(channel):
     return sorted(out, key=lambda x: (x['type'], x['id']))
 
 
-def _write_private(path, data):
+def _write_private(path, data, *, initial=False):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.topology-migration-')
@@ -191,7 +201,10 @@ def _write_private(path, data):
             json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        if initial:
+            # Atomic create-only: never overwrite the sole rollback baseline.
+            os.link(tmp,path)
+        else:os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -454,7 +467,7 @@ def _audit_private_isolation(guild_id, role_map, channel_map, state_map, channel
             private_targets.append((k, channels[cid]))
 
     for key, ch in private_targets:
-        ows = {int(t.id): ow.pair() for t, ow in getattr(ch, 'overwrites', {}).items()}
+        ows = {o['id']:(discord.Permissions(o['allow']),discord.Permissions(o['deny'])) for o in _norm_overwrites(ch) if o['type']=='role'}
         ev_allow, ev_deny = ows.get(guild_id, (discord.Permissions.none(), discord.Permissions.none()))
         if not ev_deny.view_channel:
             findings.append({'channel_key': key, 'channel_id': ch.id, 'issue': 'missing_everyone_view_deny'})
@@ -1274,7 +1287,7 @@ async def apply_migration(
         } if (apply_onboarding and plan['onboarding']['changes']) else None,
         'steps': [],
     }
-    _write_private(backup_path, backup)
+    _write_private(backup_path, backup, initial=True)
 
     applied = 0
     try:
@@ -1341,7 +1354,13 @@ async def apply_migration(
             _write_private(backup_path, backup)
             ch = fresh_channels[item['id']]
             tags = list(ch.available_tags) + [discord.ForumTag(name=t) for t in item['add_tags']]
-            await asyncio.wait_for(ch.edit(available_tags=tags[:20], reason='CYLAB 3.0.1: štítky sloučených fór'), timeout=15)
+            if len(tags)>20:raise ValueError('Fórum nemá prostor pro nové štítky.')
+            await asyncio.wait_for(ch.edit(available_tags=tags, reason='CYLAB 3.0.1: štítky sloučených fór'), timeout=15)
+            checked={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            if checked is None or sorted(x.name for x in checked.available_tags)!=sorted(x.name for x in tags):
+                step['status']='uncertain'
+                _write_private(backup_path,backup)
+                raise RuntimeError('Readback štítků fóra nesouhlasí.')
             step['status'] = 'verified'
             _write_private(backup_path, backup)
             applied += 1

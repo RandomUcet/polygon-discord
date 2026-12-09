@@ -806,3 +806,16 @@ class TopologyMigrationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class MigrationBoundaryTests(unittest.TestCase):
+    def test_raw_acl_preserves_unresolved_role_and_member(self):
+        def ow(id,role):return SimpleNamespace(id=id,allow=1024,deny=0,is_role=lambda:role,is_member=lambda:not role)
+        ch=SimpleNamespace(overwrites={},_overwrites=[ow(10,True),ow(20,False)])
+        self.assertEqual(_norm_overwrites(ch),[{'id':20,'type':'member','allow':1024,'deny':0},{'id':10,'type':'role','allow':1024,'deny':0}])
+    def test_existing_backup_cannot_be_replaced(self):
+        from topology_migration import _write_private
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'backup.json'
+            _write_private(p,{'original':True},initial=True)
+            with self.assertRaises(FileExistsError):_write_private(p,{'original':False},initial=True)
+            self.assertEqual(json.loads(p.read_text()),{'original':True})
