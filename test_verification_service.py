@@ -98,7 +98,11 @@ class VerificationServiceTests(unittest.TestCase):
 
             # Manual verification reuses grant_adapter and writes audit record
             calls = []
-            async def fake_grant(inter):
+            async def fake_grant(inter,*,authorize=None):
+                self.assertIsNotNone(authorize)
+                fresh=SimpleNamespace(owner_id=self.owner_id,fetch_member=lambda uid: owner_member(uid))
+                async def owner_member(uid):return SimpleNamespace(id=uid,bot=False,pending=False,is_timed_out=lambda:False)
+                await authorize(fresh,{})
                 calls.append((inter.channel_id, inter.user.id))
                 return 'granted'
             svc.grant_adapter = fake_grant
@@ -114,6 +118,25 @@ class VerificationServiceTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_disable_revokes_active_grant_policy_and_manual_staff_is_fresh(self):
+        async def run():
+            from unittest.mock import AsyncMock
+            self.store.save_policy(self.policy,self.owner_id)
+            self.store.set_mode(self.owner_id,enabled=True)
+            svc=VerificationService(SimpleNamespace(user=SimpleNamespace(id=1)),self.gid,self.roles,self.channels,self.state,self.store)
+            self.assertEqual(svc.active_policy(),self.policy)
+            async def fake_grant(inter,*,authorize):
+                actor=SimpleNamespace(id=503,bot=False,pending=False,is_timed_out=lambda:False,_roles=[])
+                fresh=SimpleNamespace(owner_id=self.owner_id,fetch_member=AsyncMock(return_value=actor))
+                await authorize(fresh,{})
+                self.fail('Revoked moderator was accepted')
+            svc.grant_adapter=fake_grant
+            with self.assertRaises(ValueError):
+                await svc.manual_verify(SimpleNamespace(id=self.gid,owner_id=self.owner_id),SimpleNamespace(id=503),SimpleNamespace(id=777),'Potvrzena pravidla')
+            self.store.set_mode(self.owner_id,enabled=False)
+            self.assertIsNone(svc.active_policy())
+            with self.assertRaises(ValueError):self.store.set_mode(self.owner_id,enabled=False,enforce_commands=True)
+        asyncio.run(run())
     def test_verification_tables_classified_in_recovery_inventory(self):
         root = Path(self.tmp.name) / 'inv'
         data = root / 'data'

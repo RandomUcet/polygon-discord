@@ -88,3 +88,5 @@ Restores channels, role colors, role permissions, and exact native onboarding ID
 
 ## Member coverage evidence (read-only)
 Use `--member-coverage` on the preview CLI to count existing non-bot, non-pending members with/without Community. Stage 2 previews request this automatically. Discord REST List Guild Members requires the privileged member-list entitlement; missing permissions, partial pages or missing owner make the result incomplete, never safe. The report contains counts only, no member names or IDs. Even complete coverage is a point-in-time observation, not approval of the ACL migration. No automatic mass assignment. Stage 2 staging apply also requires complete fresh coverage and explicit owner review. Production apply remains blocked.
+
+Manual verification now rechecks the moderator's actual mapped role and permissions via REST inside the role-grant adapter before mutation. Self-verification via manual staff action is denied. Disabling verification invalidates the grant adapter's active policy; an API write already in flight cannot be recalled. No production activation is authorized.

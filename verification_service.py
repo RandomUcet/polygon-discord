@@ -126,6 +126,7 @@ class VerificationStore:
         return self.load_policy()
 
     def set_mode(self, actor_id: int, *, enabled: bool, enforce_commands: bool = False):
+        if enforce_commands and not enabled:raise ValueError('Příkazová brána vyžaduje aktivní ověřování.')
         if (enabled or enforce_commands) and self.load_policy() is None:
             raise ValueError('Nelze aktivovat ověření bez uložené a ověřené GrantPolicy.')
         now = int(time.time())
@@ -180,7 +181,7 @@ class VerificationService:
         self.state = state_map
         self.store = store
         self.book = book or ChallengeBook()
-        self.grant_adapter = CommunityGrant(bot, self.roles, self.store.load_policy)
+        self.grant_adapter = CommunityGrant(bot, self.roles, self.active_policy)
         entry_ids = [self.channels['welcome']] if 'welcome' in self.channels else []
         self.ui = VerificationUI(
             self.guild_id,
@@ -190,9 +191,15 @@ class VerificationService:
             book=self.book,
         )
 
+    def active_policy(self):
+        st=self.store.state()
+        policy=self.store.load_policy() if st['enabled'] else None
+        if policy is None or policy.guild_id!=self.guild_id or policy.role_id!=self.roles.get('Community'):
+            return None
+        return policy
+
     def is_enabled(self):
-        st = self.store.state()
-        return bool(st['enabled']) and self.store.load_policy() is not None
+        return self.active_policy() is not None
 
     def is_command_gate_active(self):
         st = self.store.state()
@@ -229,11 +236,25 @@ class VerificationService:
 
     async def manual_verify(self, guild, actor_member, target_member, reason: str):
         """Accessible manual verification using the exact fail-closed CommunityGrant safety checks."""
-        policy = self.store.load_policy()
-        if policy is None or not self.is_enabled():
+        policy = self.active_policy()
+        if policy is None:
             raise ValueError('Ověření přístupu není aktivní nebo chybí GrantPolicy.')
-        if not reason or len(reason.strip()) < 4:
+        if not isinstance(reason,str) or not 4<=len(reason.strip())<=180:
             raise ValueError('Uveď stručný důvod ručního ověření (min. 4 znaky).')
+        if guild.id!=self.guild_id or guild.owner_id!=policy.owner_id or actor_member.id==target_member.id:
+            raise ValueError('Neplatný aktér nebo cílový člen.')
+        async def authorize(fresh_g,roles):
+            actor=await fresh_g.fetch_member(actor_member.id)
+            if actor.id!=actor_member.id or actor.bot or actor.pending or actor.is_timed_out():
+                raise ValueError('Pověření moderátora nelze ověřit.')
+            if actor.id==fresh_g.owner_id:return
+            ids=getattr(actor,'_roles',None)
+            if ids is None or not set(ids)<=roles.keys():raise ValueError('Role moderátora nelze ověřit.')
+            permitted={self.roles[k] for k in MODERATION_STAFF if k in self.roles}
+            bits=0
+            for rid in set(ids)&permitted:bits|=roles[rid].permissions.value
+            p=discord.Permissions(bits)
+            if not (p.moderate_members or p.administrator):raise ValueError('Moderátor již nemá potřebné oprávnění.')
         # Re-use exact CommunityGrant adapter against the designated entry channel so onboarding, ACL & readback are enforced.
         entry_cid = next(iter(policy.entry_channels))
         synthetic_interaction = SimpleNamespace(
@@ -242,7 +263,7 @@ class VerificationService:
             user=target_member,
         )
         try:
-            result = await self.grant_adapter(synthetic_interaction)
+            result = await self.grant_adapter(synthetic_interaction,authorize=authorize)
         except Exception as exc:
             self.store.record_audit('manual_grant', target_member.id, actor_member.id, 'error', type(exc).__name__)
             raise
@@ -302,7 +323,7 @@ class VerificationService:
         staff_ids = {self.roles[k] for k in MODERATION_STAFF if k in self.roles}
 
         def is_owner(i):
-            return check_guild(i) and i.user.id == i.guild.owner_id
+            return check_guild(i) and not i.user.bot and not i.user.pending and not i.user.is_timed_out() and i.user.id == i.guild.owner_id
 
         def is_mod_staff(i):
             if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False):
