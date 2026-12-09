@@ -194,7 +194,8 @@ class RecoveryTests(unittest.TestCase):
         AuditStream(mod,d);Retention(mod);Guard(mod);Containment(mod)
         cu=Culture(self.data/'culture.sqlite3');Digests(cu);Recognition(cu)
         vo=VoiceRooms(self.data/'voice.sqlite3')
-        ev=Events(self.data/'events.sqlite3');Notices(ev);Opportunities(ev)
+        from identity import IdentityStore
+        ev=Events(self.data/'events.sqlite3');Notices(ev);Opportunities(ev);IdentityStore(ev.db,G)
         ch=Challenges(self.data/'challenges.sqlite3');Learning(ch)
         for s in (d,ed,kn,mod,cu,vo,ev,ch):s.db.close()
         self.backup()
