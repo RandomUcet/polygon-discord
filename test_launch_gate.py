@@ -118,3 +118,11 @@ class CommunityRightsTests(unittest.TestCase):
         self.assertTrue(p('news',{10,12}).send_messages)
         self.assertFalse(p('news',{12}).view_channel)
         self.assertFalse(p('general',set()).view_channel)
+
+    def test_profile_role_has_no_channel_overwrite(self):
+        roles,cm,sm,channels=PublicLaunchTests().fixture()
+        roles[12]=S(permissions=discord.Permissions.none())
+        channels[cm['general']]._overwrites=[S(id=12,allow=discord.Permissions(send_messages=True).value,deny=0,is_role=lambda:True,is_member=lambda:False)]
+        _,changes,_=public_plan(1,99,{'Community':10,'Moderator':11,'Linux':12},cm,sm,roles,channels,55)
+        rows={cid:after for cid,before,after in changes}
+        self.assertFalse(any(x['id']==12 for x in rows[cm['general']]))

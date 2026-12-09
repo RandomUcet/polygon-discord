@@ -2,6 +2,7 @@
 import asyncio,copy
 import discord
 from core import MODERATION_STAFF,PUBLISH
+from community_roles import COMPACT_ALLOWED
 from topology_migration import KEEP,_norm_overwrites,_build_discord_overwrites,effective_bits,_fetch_onboarding_safe,_plan_onboarding,_edit_onboarding,PROTECTED_ROLES
 from verification_grant import GrantPolicy,VIEW,MEMBER_BITS,check_channel_acl,raw_ids
 
@@ -37,6 +38,7 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
     known=set(targets.values())
     staff={rm[k] for k in MODERATION_STAFF if k in rm}
     staff|={rm[k] for k in ('Founder','Directorate') if k in rm}
+    profile_ids={rm[k] for k in COMPACT_ALLOWED if k in rm}
     changes=[];acl=[];expected={}
     def row_change(rows,typ,id,allow=0,deny=0,clear=VIEW):
         row=next((x for x in rows if x['type']==typ and x['id']==id),None)
@@ -46,6 +48,8 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         row['deny']=(row['deny']&~clear)|deny
     for key,id in targets.items():
         ch=channels[id];before=_norm_overwrites(ch);after=copy.deepcopy(before)
+        # Profile and notification roles must never carry channel privileges.
+        after=[x for x in after if not (x['type']=='role' and x['id'] in profile_ids)]
         entry=key=='welcome';always=key in ('rules','panel');paused=key=='labaccess' and not lab_enabled
         voice=key in ('voice_category','voice_entry')
         # Preserve non-visibility permissions, especially read-only publishers and voice controls.

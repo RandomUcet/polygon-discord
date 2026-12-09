@@ -21,6 +21,7 @@ class RolePermissionTests(unittest.TestCase):
         def role(id):return S(id=id)
         roles={i:role(i) for i in range(1,10)}
         rm={'Administrator':2,'ACL · CYRIS':3,'Community':4,'Linux':5}
+        for k,rid in rm.items():roles[rid].name=k;roles[rid].managed=False
         def channel(id):
             c=MagicMock(spec=discord.TextChannel);c.id=id;c.guild=S(id=1);c._overwrites=[]
             return c

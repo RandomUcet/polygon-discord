@@ -55,6 +55,7 @@ def private_plan(gid,mapped,channels,live,roles,state,bot_id):
     # even if a corrupted install map points to one of them.
     protected=set(state.values())
     if len(set(channels.values()))!=len(channels):raise ValueError('Nejednoznačná mapa kanálů.')
+    if len(set(mapped.values()))!=len(mapped):raise ValueError('Nejednoznačná mapa rolí.')
     known={mapped[k] for k in GLOBAL_POLICY if k in mapped}
     for key,allowed in PRIVATE_ACCESS.items():
         cid=channels.get(key);ch=live.get(cid)
@@ -63,6 +64,7 @@ def private_plan(gid,mapped,channels,live,roles,state,bot_id):
             raise ValueError('Nesouhlasí identita soukromého kanálu: '+key)
         ids={mapped[k] for k in allowed if k in mapped}
         if len(ids)!=len(allowed) or not ids<=roles.keys():raise ValueError('Chybí role soukromého kanálu: '+key)
+        if any(roles[mapped[k]].managed or not matches_role_name(k,roles[mapped[k]].name) for k in allowed):raise ValueError('Nesouhlasí identita přístupové role: '+key)
         before=_norm_overwrites(ch)
         mask=VOICE if key=='staffvoice' else TEXT
         after=[]
@@ -102,6 +104,9 @@ def register(bot,guild,mapped,channels,state,verification,respond):
                 if len(roles)!=len(rr) or len(live)!=len(cc):raise ValueError('Nejednoznačná inventura.')
                 rchanges,blocked=role_plan(g.id,mapped,roles,me._roles)
                 cchanges,notes=private_plan(g.id,mapped,channels,live,roles,state.data['objects'],me.id)
+                # An identity mismatch is not a permission problem that can be auto-repaired.
+                invalid=[x for x in blocked if 'identita' in x and x.split(' — ')[0] in mapped]
+                if invalid:raise ValueError('Nesouhlasí identity mapovaných rolí: '+', '.join(x.split(' — ')[0] for x in invalid))
                 summary=f'**Globální práva:** {len(rchanges)} rolí ke změně · {len(blocked)} nedostupných\\n**Interní kanály:** {len(cchanges)} změn\\n**Community:** '+('aktivní brána bude aktualizována' if verification.is_enabled() else 'brána zůstane vypnutá')
                 detail='\\n'.join([*('• '+k for k,*_ in rchanges),*('• #'+k for k,*_ in cchanges),*('• '+x for x in blocked+notes)])[:1000]
                 if not potvrdit:
