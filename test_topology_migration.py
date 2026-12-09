@@ -622,6 +622,95 @@ class TopologyMigrationTests(unittest.TestCase):
         self.assertIn('Community Manager', summary)
         self.assertIn('Fáze 2 (ověřovací brána): BLOKOVÁNO', summary)
 
+    def test_discord_http_exact_onboarding_preserves_ids_emojis_and_compact_hiding(self):
+        async def run():
+            guild, role_map, channel_map, state_map, _ = build_realistic_fixture(with_onboarding_bypass=True)
+            # Attach custom emoji metadata to surviving onboarding option AND use real HTTPClient wire path (no edit_onboarding_exact shortcut!)
+            guild.onboarding_data['prompts'][0]['options'][1]['emoji_id'] = '123456789012345678'
+            guild.onboarding_data['prompts'][0]['options'][1]['emoji_name'] = 'cylab_y'
+            guild.onboarding_data['prompts'][0]['options'][1]['emoji_animated'] = False
+            guild.edit_onboarding_exact = None
+
+            wire_store = {'data': json.loads(json.dumps(guild.onboarding_data))}
+            wire_calls = []
+
+            async def get_guild_onboarding(gid):
+                return json.loads(json.dumps(wire_store['data']))
+
+            async def edit_guild_onboarding(gid, *, prompts, default_channel_ids, enabled, mode, reason):
+                wire_calls.append({'prompts': prompts, 'default_channel_ids': default_channel_ids, 'enabled': enabled, 'mode': mode})
+                wire_store['data'] = {
+                    'guild_id': str(gid),
+                    'enabled': enabled,
+                    'mode': mode,
+                    'default_channel_ids': default_channel_ids,
+                    'prompts': prompts,
+                }
+
+            guild._state = SimpleNamespace(http=SimpleNamespace(
+                get_guild_onboarding=get_guild_onboarding,
+                edit_guild_onboarding=edit_guild_onboarding,
+            ))
+
+            # Compact mode ACTUALLY hides obsolete 11 channels (archive_hidden) + optional secondary channels!
+            plan = plan_migration(
+                guild.id, 130, role_map, channel_map, state_map,
+                guild.roles_by_id, guild.channels_by_id, wire_store['data'],
+                stage='stage1', compact=True, hide_secondary=True, lab_enabled=False,
+            )
+            self.assertEqual(plan['status'], 'ready')
+            hidden = [c for c in plan['channel_changes'] if c['kind'] == 'archive_hidden']
+            self.assertEqual(len(hidden), 11)
+            sec_hidden = [c for c in plan['channel_changes'] if c['kind'] == 'secondary_hidden']
+            self.assertEqual(len(sec_hidden), 3)
+            # Verify view_channel is denied on hidden obsolete channels
+            ev_ow = next(o for o in hidden[0]['after_overwrites'] if o['id'] == guild.id)
+            self.assertTrue(discord.Permissions(ev_ow['deny']).view_channel)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                bpath = Path(tmp) / 'http-exact-backup.json'
+                res = await apply_migration(
+                    guild, actor_id=guild.owner_id, bot_id=guild.bot_id,
+                    role_map=role_map, channel_map=channel_map, state_map=state_map,
+                    backup_path=bpath, expected_plan_hash=plan['plan_hash'],
+                    stage='stage1', compact=True, hide_secondary=True, lab_enabled=False,
+                )
+                self.assertEqual(res['status'], 'applied')
+                self.assertEqual(len(wire_calls), 1)
+                # Exact prompt ID, option ID, and emoji metadata preserved as Discord wire strings!
+                sent_prompt = wire_calls[0]['prompts'][0]
+                self.assertEqual(sent_prompt['id'], '1')
+                self.assertEqual(len(sent_prompt['options']), 1)  # Community bypass option removed
+                kept_opt = sent_prompt['options'][0]
+                self.assertEqual(kept_opt['id'], '12')
+                self.assertEqual(kept_opt['emoji_id'], '123456789012345678')
+                self.assertEqual(kept_opt['emoji_name'], 'cylab_y')
+                self.assertEqual(kept_opt['emoji_animated'], False)
+
+                # Stage 2 now applies cleanly when verification_active=True AND existing_members_reviewed=True
+                p2 = plan_migration(
+                    guild.id, 130, role_map, channel_map, state_map,
+                    guild.roles_by_id, guild.channels_by_id, wire_store['data'],
+                    stage='stage2', existing_members_reviewed=True, compact=True, lab_enabled=False, owner_id=guild.owner_id,
+                )
+                self.assertEqual(p2['status'], 'ready')
+                res2 = await apply_migration(
+                    guild, actor_id=guild.owner_id, bot_id=guild.bot_id,
+                    role_map=role_map, channel_map=channel_map, state_map=state_map,
+                    backup_path=Path(tmp) / 'stage2-backup.json', expected_plan_hash=p2['plan_hash'],
+                    stage='stage2', existing_members_reviewed=True, verification_active=True,
+                    compact=True, lab_enabled=False,
+                )
+                self.assertEqual(res2['status'], 'applied')
+
+                # Rollback Stage 1 restores exact pre-change onboarding including Community option & emojis!
+                rb = await rollback_migration(guild, actor_id=guild.owner_id, backup_path=bpath)
+                self.assertEqual(rb['status'], 'rolled_back')
+                self.assertTrue(rb['restored_onboarding'])
+                self.assertEqual(len(wire_store['data']['prompts'][0]['options']), 2)
+
+        asyncio.run(run())
+
     def test_compact_topology_paused_open_lab_grant_policy_and_overwrite_audit(self):
         # 1. Compact launch topology sits squarely in 9-12 primary visible channels
         self.assertTrue(9 <= len(COMPACT_KEEP) <= 12)

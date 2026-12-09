@@ -16,6 +16,7 @@ from worker_health import WorkerHealth, stop_workers
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
 from directory_ui import register as register_directory
+from verification_service import VerificationStore, VerificationService
 from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
@@ -84,7 +85,7 @@ class CYLAB(discord.Client):
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel()); self.add_view(ChallengePanel.ForumView())
-        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel()); self.add_view(RulesPanel()); self.add_view(DirectoryPanel())
+        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel()); self.add_view(RulesPanel()); self.add_view(DirectoryPanel()); self.add_view(VERIFICATION.panel_view())
         # Never sync global commands or touch another guild.
         self.command_ids=command_index(await self.tree.sync(guild=GUILD_OBJ))
     async def on_ready(self):
@@ -191,6 +192,7 @@ async def initialize_entry_panels(g):
         return dict(bot.panel_results)
 
 def check_guild(i):return i.guild is not None and i.guild.id==GUILD_ID and isinstance(i.user,discord.Member)
+def check_verified(i):return check_guild(i) and VERIFICATION.member_verified(i.guild,i.user)
 def is_staff(i):return check_guild(i) and authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,STAFF)
 def staff_roles(g):
     rs=[g.get_role(ROLES[n]) for n in STAFF]
@@ -1021,7 +1023,11 @@ async def publish_due_articles():
             LOG.warning('Editorial article %s paused: %s',r['id'],type(exc).__name__)
             ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
 
-register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
+VERIFICATION_STORE=VerificationStore(MODERATION)
+VERIFICATION=VerificationService(bot,GUILD_ID,ROLES,CHANNELS,STATE,VERIFICATION_STORE)
+VERIFICATION_GROUP=VERIFICATION.register(GUILD_OBJ,respond,check_guild)
+
+register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_verified)
 INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
 WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE,lab_enabled=CHALLENGES.lab_enabled)
 
@@ -1030,9 +1036,9 @@ from staff_appointments import register as register_appointments
 APPOINTMENTS=register_appointments(bot,GUILD_OBJ,ROLES,respond)
 DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel,MODERATION)
 
-CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
+CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_verified)
 
-VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_guild)
+VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_verified)
 VOICE.register()
 
 @tasks.loop(seconds=30)
@@ -1040,23 +1046,23 @@ async def voice_worker():
     g=bot.get_guild(GUILD_ID)
     if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('voice',lambda:VOICE.sweep(g))
 
-EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
+EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_verified)
 OPPORTUNITIES=Opportunities(EVENTS)
-OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
+OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_verified)
 
 OBSERVATORY_STORE=Observatory(ARTICLES)
-OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_guild,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_verified,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
 OBSERVATORY.register()
 
 @tasks.loop(minutes=30)
 async def observatory_worker():
     if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
 
-CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
+CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_verified)
 LEARNING=Learning(CHALLENGES)
-LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_guild,knowledge=KNOWLEDGE)
+LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_verified,knowledge=KNOWLEDGE)
 
-NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled,actions={
+NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_verified,lambda:OBSERVATORY.enabled,actions={
     'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
     'profile':lambda i:bot.tree.get_command('profil',guild=GUILD_OBJ).callback(i),
     'tickets':lambda i:DESK_GROUP.get_command('moje').callback(i),
@@ -1071,7 +1077,7 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
     'lab_enabled':CHALLENGES.lab_enabled,
 })
 
-DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_guild,actions={
+DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_verified,actions={
     'learning':lambda i:LEARNING_UI['open'](i),
     'challenges':lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i),
     'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
