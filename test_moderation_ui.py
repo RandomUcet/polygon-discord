@@ -74,6 +74,17 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         await v.children[0].callback(i)
         self.target.timeout.assert_not_awaited()
         self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_direct_mute_preserves_confirmation_and_evidence(self):
+        i=self.interaction(self.actor);await self.cmd('mute',i,self.target,10,'Porušení pravidla')
+        self.target.timeout.assert_not_awaited()
+        view=i.response.send_message.call_args.kwargs['view']
+        await view.children[0].callback(i)
+        self.target.timeout.assert_awaited_once()
+        self.assertEqual(self.store.get(1)['kind'],'timeout')
+    async def test_direct_warn_denies_nonstaff(self):
+        i=self.interaction(self.target);await self.cmd('warn',i,self.actor,'Porušení pravidla')
+        self.assertNotIn('view',i.response.send_message.call_args.kwargs)
+        self.assertEqual(self.store.listing(queue='all'),[])
     async def test_timeout_confirmed_not_before_confirmation(self):
         i=self.interaction(self.actor);v=await self.prepared(i)
         self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])

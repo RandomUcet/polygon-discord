@@ -146,6 +146,24 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         e.add_field(name='Důvod pro člena',value=safe(reason),inline=False)
         e.add_field(name='Soukromí',value='Důvod se ukládá do neveřejné evidence a uvidí jej dotčený člen. Neuváděj identitu oznamovatele, soukromé zprávy ani citlivé údaje.',inline=False)
         await i.response.send_message(embed=e,view=Confirm(i.user.id,operation),ephemeral=True,allowed_mentions=none)
+    # Discoverable shortcuts share exactly the existing confirmation, evidence and REST checks.
+    @group.command(name='mute',description='Dočasně omezit komunikaci člena (timeout)')
+    @app_commands.describe(minuty='Délka omezení v minutách (1–1440)',duvod='Důvod omezení viditelný členovi')
+    async def mute(i:discord.Interaction,clen:discord.Member,minuty:app_commands.Range[int,1,1440],duvod:str):
+        await sanction.callback(i,clen,app_commands.Choice(name='Timeout',value='timeout'),duvod,minuty)
+    @group.command(name='warn',description='Uložit evidované varování člena')
+    async def warn(i:discord.Interaction,clen:discord.Member,duvod:str):
+        await sanction.callback(i,clen,app_commands.Choice(name='Varování',value='warning'),duvod,0)
+    @group.command(name='centrum',description='Moderace: rychlý přehled akcí a evidence')
+    async def centre(i:discord.Interaction):
+        if not await verified(i):return await respond(i,'Moderátorské centrum není dostupné.')
+        copy=('**Rychlé zásahy**\n**/moderace mute** — dočasně omezit komunikaci\n'
+              '**/moderace warn** — evidované varování\n\n'
+              '**Případy a odvolání**\n**/moderace historie** — historie konkrétního člena\n'
+              '**/moderace fronta** — otevřít přehled a posoudit případy\n\n'
+              '*Kick a ban zatím použij v nativním rozhraní Discordu. Bot je v této verzi neprovádí.*')
+        e=embed('CYLAB | Moderace',command_links(copy,getattr(bot,'command_ids',{})),0xAB400D,'OPERATIONS / MODERATION')
+        await send_private(i,embed=validate_embed(e))
     QUEUES={'all':'Všechny cizí případy','appeals':'Odvolání k nezávislému posouzení','uncertain':'Zásahy k ověření','remedies':'Uznaná odvolání – náprava'}
     def read_rows(i,queue,page=1,before=None,case_id=None):
         scope={'target':i.user.id} if queue is None else {'queue':queue,'viewer':i.user.id}
