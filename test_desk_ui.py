@@ -53,7 +53,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
     def interaction(self,user=None):
         response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock())
         response.is_done=lambda:bool(response.defer.await_count or response.send_message.await_count)
-        return SimpleNamespace(guild=self.g,user=user or self.requester,channel_id=300,response=response,followup=SimpleNamespace(send=AsyncMock()))
+        return SimpleNamespace(guild=self.g,user=user or self.requester,channel_id=300,response=response,followup=SimpleNamespace(send=AsyncMock()),edit_original_response=AsyncMock())
     async def cmd(self,name,i,*args):await self.group.get_command(name).callback(i,*args)
     async def confirm(self,i,action='uzavrit'):
         await self.cmd(action,i,'Případ vyřešen')
@@ -72,6 +72,21 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         k=self.interaction();await self.cmd('moje',k)
         self.assertNotIn('<#300>',str(k.followup.send.call_args.kwargs['view'].to_components()))
         self.assertIn('Kanál nedostupný',str(k.followup.send.call_args.kwargs['view'].to_components()))
+    async def test_personal_cases_ack_before_fetch_and_no_replay(self):
+        i=self.interaction();await self.cmd('moje',i)
+        view=i.followup.send.call_args.kwargs['view']
+        button=next(x for x in view.walk_children() if isinstance(x,discord.ui.Button) and x.label=='Obnovit')
+        other=self.interaction(self.other);await button.callback(other)
+        other.response.defer.assert_not_awaited()
+        j=self.interaction()
+        async def fetch(uid):
+            j.response.defer.assert_awaited_once_with(thinking=False)
+            return self.requester
+        self.g.fetch_member.side_effect=fetch
+        await button.callback(j)
+        j.edit_original_response.assert_awaited_once()
+        k=self.interaction();await button.callback(k)
+        k.response.defer.assert_not_awaited()
     async def test_personal_cases_paging_and_filter(self):
         self.assertEqual(len(self.store.by_owner(self.uid,1,filter='open')),1)
         self.assertEqual(self.store.by_owner(self.uid,1,offset=1),[])

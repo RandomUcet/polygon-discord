@@ -177,3 +177,17 @@ class VerificationReadinessTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_role_fails_closed(self):
         from verification_service import gate_findings
         self.assertTrue(gate_findings(100,{'Community':20},{},{},{100:None},{},None))
+
+class VerificationPanelAccessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_accessible_help_rejects_wrong_channel(self):
+        from unittest.mock import AsyncMock
+        svc=VerificationService(SimpleNamespace(user=SimpleNamespace(id=1)),123,{'Community':20},{'welcome':100},{},SimpleNamespace())
+        view=svc.panel_view()
+        btn=next(c for c in view.children if c.custom_id=='cylab:verification:accessible:v1')
+        response=SimpleNamespace(send_message=AsyncMock(),is_done=lambda:False)
+        i=SimpleNamespace(guild=SimpleNamespace(id=123),channel_id=101,user=SimpleNamespace(id=2,bot=False,pending=False,is_timed_out=lambda:False),response=response)
+        await btn.callback(i)
+        self.assertIn('není dostupný',response.send_message.call_args.args[0])
+        i.channel_id=100
+        await btn.callback(i)
+        self.assertIn('sou kromý'.replace(' ',''),response.send_message.call_args.args[0])

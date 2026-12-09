@@ -482,13 +482,23 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         selector=discord.ui.Select(placeholder='Filtrovat případy',options=[
             discord.SelectOption(label=label,value=key,default=key==filter)
             for key,label in (('all','Všechny'),('open','Otevřené'),('closed','Uzavřené'),('pending','Rozpracované operace'))])
+        busy=False
+        retired=False
         async def change(ev,new_filter,new_page):
+            nonlocal busy,retired
             if ev.user.id!=uid or not local(ev):return await respond(ev,'Přehled není dostupný.')
-            try:nxt=await personal_cases(ev,uid,new_filter,new_page)
+            if busy or retired:return await respond(ev,'Přehled se právě obnovuje nebo už byl nahrazen.')
+            busy=True
+            try:
+                # Acknowledge the component immediately; Discord REST reads may take >3s.
+                await ev.response.defer(thinking=False)
+                nxt=await personal_cases(ev,uid,new_filter,new_page)
+                await ev.edit_original_response(view=nxt,allowed_mentions=none)
+                retired=True
+                view.stop()
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):
-                return await respond(ev,'Přehled nelze obnovit.')
-            await ev.response.edit_message(view=nxt,allowed_mentions=none)
-            view.stop()
+                return await respond(ev,'Přehled nelze obnovit. Zkus znovu /desk moje.')
+            finally:busy=False
         async def choose(ev):await change(ev,selector.values[0],1)
         selector.callback=choose
         items=[v2_text('-# CYLAB / COMMUNITY DESK\n## Moje případy\nSoukromý přehled tvých žádostí.'),discord.ui.ActionRow(selector),v2_sep()]

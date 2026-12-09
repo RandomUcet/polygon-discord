@@ -336,6 +336,8 @@ class VerificationService:
 
             @discord.ui.button(label='Přístupnější postup', style=discord.ButtonStyle.secondary, custom_id='cylab:verification:accessible:v1')
             async def accessible(self, i, button):
+                if not service.ui.eligible(i):
+                    return await service.ui.reply(i,'Ověřovací panel není dostupný v tomto kanálu nebo pro tento účet.')
                 desk_id = service.state.get('panel') if hasattr(service.state, 'get') else None
                 desk_ref = f'<#{desk_id}>' if desk_id else 'Community Desk'
                 rules_id = service.channels.get('rules')
@@ -344,7 +346,7 @@ class VerificationService:
                     '**Přístupnější ruční ověření**\n'
                     'Pokud ti formulář s kódem nevyhovuje (čtečka obrazovky, mobilní zařízení nebo technický problém), '
                     f'otevři soukromý ticket přes `/ticket` nebo v {desk_ref} s důvodem **Pomoc a dotazy**.\n'
-                    f'Pověřený člen týmu ti po potvrzení pravidel ({rules_ref}) udělí přístup ručně bez zadávání kódu.'
+                    f'Pověřený člen týmu může po potvrzení pravidel ({rules_ref}) a kontrole podmínek udělit přístup ručně bez zadávání kódu.'
                 )
                 await i.response.send_message(msg, ephemeral=True, allowed_mentions=NONE)
 
@@ -378,7 +380,7 @@ class VerificationService:
             return check_guild(i) and not i.user.bot and not i.user.pending and not i.user.is_timed_out() and i.user.id == i.guild.owner_id
 
         def is_mod_staff(i):
-            if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False):
+            if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False) or i.user.is_timed_out():
                 return False
             if i.user.id == i.guild.owner_id:
                 return True
