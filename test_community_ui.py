@@ -1,10 +1,15 @@
 """Real discord.py UI callbacks against a simulated Discord guild (no network)."""
 import unittest
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock,MagicMock
 import discord
 from discord import app_commands
 from community_ui import register
+
+class TestMember(SimpleNamespace):
+    @property
+    def _roles(self):return [r.id for r in self.roles]
 
 class CommunityUITests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -47,7 +52,7 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(id=rid,position=position,permissions=discord.Permissions(bits),managed=managed)
 
     def make_member(self,uid,roles,bot=False,pending=False,timed=False):
-        return SimpleNamespace(id=uid,roles=roles,bot=bot,pending=pending,
+        return TestMember(id=uid,roles=roles,bot=bot,pending=pending,
             is_timed_out=lambda:timed,add_roles=AsyncMock(),remove_roles=AsyncMock())
 
     def interaction(self,user=None,guild=None):
@@ -145,11 +150,38 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         view=await self.confirm_view(i)
         subject=discord.Object(id=101)
         ow=discord.PermissionOverwrite(view_channel=False)
-        self.guild.fetch_channels.return_value=[SimpleNamespace(overwrites={subject:ow})]
+        self.guild.fetch_channels.return_value=[SimpleNamespace(id=200,guild=self.guild,overwrites={},_overwrites=[SimpleNamespace(id=101,allow=0,deny=ow.pair()[1].value,is_role=lambda:True)])]
         await self.controls(view)[0].callback(i)
         self.member.remove_roles.assert_not_awaited()
         self.assertIn('kanálová oprávnění',self.payload(i.followup.send.call_args.kwargs))
 
+    async def test_missing_raw_channel_acl_blocks_write(self):
+        i=self.interaction();view=await self.confirm_view(i)
+        self.guild.fetch_channels.return_value=[SimpleNamespace(id=200,guild=self.guild,overwrites={})]
+        await self.controls(view)[0].callback(i)
+        self.member.add_roles.assert_not_awaited()
+        self.assertIn('nelze ověřit',self.payload(i.followup.send.call_args.kwargs))
+    async def test_unknown_raw_bot_role_blocks_write(self):
+        i=self.interaction();view=await self.confirm_view(i)
+        self.me.roles.append(self.role(999,20))
+        await self.controls(view)[0].callback(i)
+        self.member.add_roles.assert_not_awaited()
+    async def test_lost_write_response_uses_readback_without_retry(self):
+        i=self.interaction();view=await self.confirm_view(i)
+        async def change_then_timeout(role,**kwargs):
+            self.member.roles.append(role)
+            raise asyncio.TimeoutError()
+        self.member.add_roles.side_effect=change_then_timeout
+        await self.controls(view)[0].callback(i)
+        self.member.add_roles.assert_awaited_once()
+        self.assertIn('Role byla přidána',self.payload(i.followup.send.call_args.kwargs))
+    async def test_wrong_readback_member_not_success(self):
+        i=self.interaction();view=await self.confirm_view(i)
+        wrong=self.make_member(11,[self.default,self.target])
+        self.guild.fetch_member.side_effect=[self.member,self.me,wrong]
+        await self.controls(view)[0].callback(i)
+        self.member.add_roles.assert_awaited_once()
+        self.assertIn('nepotvrdil',self.payload(i.followup.send.call_args.kwargs))
     async def test_confirm_bound_to_original_user(self):
         i=self.interaction()
         view=await self.confirm_view(i)

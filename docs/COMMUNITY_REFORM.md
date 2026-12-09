@@ -79,3 +79,6 @@ Antigravity PR #40 converts the existing six administrative tabs and confirmatio
 
 ## Actual retained verification policy
 `/overeni politika` now reads the actual retained 17-channel public scope plus Community Desk. The legacy compact parameter is accepted for command compatibility but never excludes suggestions, journal or opportunities. Policy preview/save fails closed on missing channel IDs, unrelated Community ACLs, incorrect effective entry/public visibility, bot hierarchy or unavailable/unsafe native onboarding. Saving is only allowed with both gate modes disabled; no ACL changes, role grants or production activation occur. A separate owner-approved migration and live acceptance remain required.
+
+## Self-role REST checks
+Profile role changes use raw member role IDs and raw channel overwrites from fresh REST responses, including unresolved cached subjects. Unknown roles, missing ACL snapshots, duplicate channels and mismatched identities stop the operation. A timed-out or rejected write is read back once, never blindly retried. No live role or channel changes are performed by development/tests.

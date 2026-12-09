@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import discord
 from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_change
+from verification_grant import raw_ids
 from design import command_links,validate_embed,v2_text,v2_sep,v2_container,SIGNAL_ORANGE,GRAPHITE
 
 LOG=logging.getLogger('polygon.community')
@@ -137,32 +138,45 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
         if key not in available:raise ValueError('Tato role není dostupná.')
         async with mutation_lock:
             g=i.guild
-            # Re-read Discord state; never derive authority from names or a stale picker.
-            member=await g.fetch_member(i.user.id)
-            me=await g.fetch_member(bot.user.id)
-            fresh={r.id:r for r in await g.fetch_roles()}
+            # Use raw REST role IDs and ACLs: cached Discord role objects may omit unresolved entries.
+            member=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=15)
+            me=await asyncio.wait_for(g.fetch_member(bot.user.id),timeout=15)
+            role_rows=await asyncio.wait_for(g.fetch_roles(),timeout=15)
+            fresh={r.id:r for r in role_rows}
             target=fresh.get(available[key])
-            if not target or g.id not in fresh:raise ValueError('Role není dostupná.')
+            if not target or g.id not in fresh or len(fresh)!=len(role_rows):raise ValueError('Role není dostupná.')
+            if member.id!=i.user.id or me.id!=bot.user.id or not me.bot:
+                raise ValueError('Identita člena nebo bota nesouhlasí.')
             if member.bot or member.pending or member.is_timed_out() or not passes_gate(g,member):raise ValueError('Výběr rolí není nyní dostupný.')
-            bot_roles=[fresh[x] for x in current_ids(me) if x in fresh]
-            if not bot_roles:raise ValueError('Bot nemá dostupnou roli.')
+            member_ids=raw_ids(member,fresh,g.id)
+            bot_roles=[fresh[x] for x in raw_ids(me,fresh,g.id)]
             bot_top=max(bot_roles,key=lambda r:(r.position,-r.id))
             perm=0
             for r in bot_roles:perm|=r.permissions.value
             p=discord.Permissions(perm)
-            # All channels, including categories and forums. Threads inherit their parent.
-            overwrites=[]
-            for ch in await g.fetch_channels():
-                for subject,ow in ch.overwrites.items():
-                    if subject.id==target.id:
-                        allow,deny=ow.pair();overwrites.append((allow.value,deny.value))
+            overwrites=[];seen=set()
+            for ch in await asyncio.wait_for(g.fetch_channels(),timeout=30):
+                raw=getattr(ch,'_overwrites',None)
+                if ch.guild.id!=g.id or ch.id in seen or raw is None:
+                    raise ValueError('Kanálová oprávnění nelze ověřit.')
+                seen.add(ch.id)
+                for ow in raw:
+                    if ow.id==target.id and ow.is_role():
+                        overwrites.append((ow.allow,ow.deny))
             validate_change(key,roles,facts(target,g),facts(bot_top,g),p.manage_roles or p.administrator,overwrites)
-            owned=target.id in current_ids(member)
+            owned=target.id in member_ids
             if owned==desired:return 'Role už je nastavena podle tvé volby.'
-            if desired:await member.add_roles(target,reason='CYLAB: dobrovolná profilová role',atomic=True)
-            else:await member.remove_roles(target,reason='CYLAB: odebrání dobrovolné profilové role',atomic=True)
-            verified=await g.fetch_member(member.id)
-            if (target.id in current_ids(verified))!=desired:
+            if not passes_gate(g,member):raise ValueError('Výběr rolí není nyní dostupný.')
+            try:
+                if desired:await asyncio.wait_for(member.add_roles(target,reason='CYLAB: dobrovolná profilová role',atomic=True),timeout=15)
+                else:await asyncio.wait_for(member.remove_roles(target,reason='CYLAB: odebrání dobrovolné profilové role',atomic=True),timeout=15)
+            except (discord.HTTPException,asyncio.TimeoutError):
+                LOG.warning('Profile role write requires readback')
+            # A lost response is not a reason to repeat a mutation.
+            try:verified=await asyncio.wait_for(g.fetch_member(member.id),timeout=15)
+            except (discord.HTTPException,asyncio.TimeoutError):
+                raise ValueError('Discord změnu nepotvrdil. Ověř svůj profil před dalším pokusem.') from None
+            if verified.id!=member.id or verified.bot or verified.pending or (target.id in raw_ids(verified,fresh,g.id))!=desired:
                 raise ValueError('Discord změnu nepotvrdil. Ověř svůj profil před dalším pokusem.')
             return 'Role byla přidána.' if desired else 'Role byla odebrána.'
 
