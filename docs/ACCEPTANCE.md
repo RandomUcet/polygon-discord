@@ -1,4 +1,4 @@
-# Polygon 3.0 — live acceptance protocol
+# CYLAB — live acceptance protocol
 
 Status: NOT EXECUTED. This protocol supplements RELEASE.md and PRODUCT.md, not a waiver. Test one exact candidate commit and its archive. Use a separate guild, separate installer maps and data, same application, with the old bot stopped before starting any gateway runtime. Never copy production member data into staging. Explicitly confirm staging guild ID; do not use the production guild 1579192544305221632. No live credentials or screenshots containing private information in Git. Synthetic accounts/fixtures only, human-operated Discord clients (no self-bots). Use actual desktop and mobile clients.
 
@@ -79,3 +79,15 @@ Desk regression: simulate history insert failure during claim/state/transfer/pri
 Desk queue: compare all 40 active category children, priority ordering and own/status filters; reject foreign/mismatched IDs, missing local registration, drifted ACL and missing roles. Specialist cannot see base-only case counts. Verify presentation failure after committed workflow does not trigger a repeat or falsely report rollback. Requester with staff role cannot claim own case.
 
 Voice recovery: simulate lost response after rename/limit/lock, restart, deny additional changes and cleanup; owner previews and reconciles exact before/after without another edit. Deny unexpected state, wrong channel ID and owner drift.
+
+## 3.0.1 regression supplement (NOT RUN on live Discord)
+
+| ID | Actor | Required observation |
+|---|---|---|
+| UX-04 | U/V | Native Components V2 /cylab, /zacni, /profil, /role, /desk moje; render on desktop/mobile, use every navigation control, verify owner binding, no public disclosure, no stale-role bypass. |
+| UX-05 | O/A | All six Control Centre tabs; Administrator read-only; owner confirmation consumed once; double-click, cancellation, stale role, failed API and restart. |
+| VE-01 | O/B | Verify real retained-channel policy (including suggestions, journal, opportunities and paused Open Lab); rules/support accessible before verification; no unrelated Community ACLs; raw onboarding available. |
+| VE-02 | O/M/U/V | Staging only: confirm successful verification, accessible manual route, pending/timed-out rejection, lost response readback, staff revocation, actual effective permissions and unchanged private/audit access. |
+| VE-03 | O/B | Preserve existing members and review each exception before activating gate. Check rollback and entry/support availability. No automatic live activation. |
+
+All original release gates remain mandatory. No production audit topology change is authorized by this supplement.

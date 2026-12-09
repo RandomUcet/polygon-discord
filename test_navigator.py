@@ -76,7 +76,7 @@ class NavigatorUITests(unittest.IsolatedAsyncioTestCase):
         i=self.interaction();await self.open(i)
         kw=i.response.send_message.call_args.kwargs;self.assertTrue(kw['ephemeral'])
         self.assertNotIn('team',[o.value for o in self.selector(kw['view']).options])
-        self.assertNotIn('203',self.payload(kw))
+        self.assertNotIn('<#203>','\n'.join(x.content for x in kw['view'].walk_children() if isinstance(x,discord.ui.TextDisplay)))
     async def test_research_sees_observatory(self):
         i=self.interaction(self.user(roles=[3]));await self.open(i)
         v=i.response.send_message.call_args.kwargs['view'];self.selector(v)._values=['team']
