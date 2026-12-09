@@ -523,7 +523,7 @@ def _plan_onboarding(onboarding, role_map, channel_map, state_map):
         return {
             'enabled': bool(getattr(ob, 'enabled', False)),
             'mode': int(getattr(getattr(ob, 'mode', 0), 'value', getattr(ob, 'mode', 0))),
-            'default_channel_ids': [int(getattr(c, 'id', c)) for c in getattr(ob, 'default_channels', ()) or getattr(ob, 'default_channel_ids', ())],
+            'default_channel_ids': sorted(int(c) for c in ob.default_channel_ids),
             'prompts': [
                 {
                     'id': int(p.id) if getattr(p, 'id', None) is not None else None,
@@ -537,8 +537,8 @@ def _plan_onboarding(onboarding, role_map, channel_map, state_map):
                             'id': int(o.id) if getattr(o, 'id', None) is not None else None,
                             'title': str(getattr(o, 'title', '')),
                             'description': getattr(o, 'description', None),
-                            'role_ids': [int(getattr(r, 'id', r)) for r in getattr(o, 'roles', ()) or getattr(o, 'role_ids', ())],
-                            'channel_ids': [int(getattr(c, 'id', c)) for c in getattr(o, 'channels', ()) or getattr(o, 'channel_ids', ())],
+                            'role_ids': sorted(int(r) for r in o.role_ids),
+                            'channel_ids': sorted(int(c) for c in o.channel_ids),
                         }
                         for o in getattr(p, 'options', ())
                     ],
@@ -746,6 +746,8 @@ def plan_migration(
 
     # 4. Native Discord Onboarding audit & cleanup plan.
     onboarding_plan = _plan_onboarding(onboarding, role_map, channel_map, state_map)
+    if not onboarding_plan['available']:
+        blockers.append('native_onboarding_unavailable')
 
     # 5. Channel consolidation (11 archive/redirect channels -> read-only, preserve history, never delete).
     mapped_public_summary = []
@@ -851,6 +853,8 @@ def plan_migration(
         guild_id, role_map, channel_map, state_map, channels, compact=compact, lab_enabled=lab_enabled,
     )
     stage2_gate_blockers = []
+    if not onboarding_plan['available']:
+        stage2_gate_blockers.append('native_onboarding_unavailable')
     if onboarding_plan['community_bypass_detected'] or onboarding_plan['protected_role_bypasses']:
         stage2_gate_blockers.append('native_onboarding_self_assigns_community_or_protected_role')
     if not existing_members_reviewed:
@@ -1011,20 +1015,30 @@ def _build_discord_overwrites(guild, raw_list, roles, guild_id):
 
 
 async def _fetch_onboarding_safe(guild):
-    fn = getattr(guild, 'fetch_onboarding', None)
-    if fn is None:
+    # discord.py >=2.6 exposes Guild.onboarding(), not fetch_onboarding().
+    fn = getattr(guild, 'onboarding', None)
+    if not callable(fn):
         return None
     try:
-        return await asyncio.wait_for(fn(), timeout=15)
-    except (discord.HTTPException, asyncio.TimeoutError, AttributeError):
+        result = await asyncio.wait_for(fn(), timeout=15)
+        if isinstance(result, dict):
+            return result if {'enabled','mode','default_channel_ids','prompts'} <= result.keys() else None
+        if result is None or result.guild.id != guild.id:
+            return None
+        return result
+    except (discord.HTTPException, asyncio.TimeoutError, AttributeError, TypeError):
         return None
 
 
 async def _edit_onboarding(guild, state_dict, reason):
-    """Apply onboarding configuration via guild.edit_onboarding (discord.py 2.7+) or injected adapter."""
-    fn = getattr(guild, 'edit_onboarding', None)
-    if fn is None:
-        raise RuntimeError('Tento klient nepodporuje edit_onboarding.')
+    """Only an explicitly ID-preserving adapter may write this serialized configuration.
+
+    Guild.edit_onboarding takes model objects and can recreate prompt/option IDs;
+    passing dictionaries to it is invalid. No automatic live writer is wired yet.
+    """
+    fn = getattr(guild, 'edit_onboarding_exact', None)
+    if not callable(fn):
+        raise RuntimeError('Chybí ověřený adaptér zachovávající ID a metadata onboardingu.')
     await asyncio.wait_for(fn(
         enabled=state_dict['enabled'],
         mode=state_dict['mode'],
@@ -1053,6 +1067,9 @@ async def apply_migration(
     include_role_colors=False,
 ):
     """Owner-only, fresh-state validated, backup-first migration executor with readback verification."""
+    # Stage 2 can be planned, but the verification panel/command gate is not wired into runtime.
+    if stage == 'stage2':
+        raise ValueError('Ověřovací brána zatím není aktivována v runtime; fáze 2 je pouze náhled.')
     # 1. Fresh guild / owner / role / channel / onboarding snapshot.
     fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
     fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
@@ -1072,6 +1089,8 @@ async def apply_migration(
     )
     if plan['blockers']:
         raise ValueError('Migrace je blokována: ' + '; '.join(plan['blockers']))
+    if plan['onboarding']['changes'] and (not apply_onboarding or not callable(getattr(guild, 'edit_onboarding_exact', None))):
+        raise ValueError('Nejprve je nutné bezpečně sjednotit nativní onboarding. Žádné změny nebyly provedeny.')
     if plan['plan_hash'] != expected_plan_hash:
         raise ValueError('Stav serveru se od náhledu změnil (nesouhlasí plan_hash). Vytvoř nový náhled.')
     if plan['changes_count'] == 0:
@@ -1110,7 +1129,7 @@ async def apply_migration(
             # Readback verification
             checked_ob = await _fetch_onboarding_safe(guild)
             recheck = _plan_onboarding(checked_ob, role_map, channel_map, state_map)
-            if recheck['community_bypass_detected'] or recheck['protected_role_bypasses']:
+            if not recheck['available'] or recheck['before'] != plan['onboarding']['after'] or recheck['community_bypass_detected'] or recheck['protected_role_bypasses']:
                 step['status'] = 'uncertain'
                 _write_private(backup_path, backup)
                 raise RuntimeError('Readback onboardingu nepotvrdil odstranění obejití rolí.')
@@ -1277,6 +1296,8 @@ async def rollback_migration(guild, actor_id, backup_path):
     fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
     fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
 
+    if backup.get('onboarding') and backup['onboarding'].get('before') and not callable(getattr(guild, 'edit_onboarding_exact', None)):
+        raise ValueError('Vrácení onboardingu vyžaduje ověřený adaptér; žádné změny nebyly provedeny.')
     restored_roles = 0
     restored_role_colors = 0
     restored_channels = 0
