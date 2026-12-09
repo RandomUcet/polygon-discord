@@ -77,13 +77,14 @@ class FakeChannel:
         self.guild = guild
         self.edit_calls = 0
 
-    async def edit(self, *, overwrites=None, available_tags=None, reason=None):
+    async def edit(self, *, overwrites=None, available_tags=None, name=None, reason=None):
         if self.guild and self.guild.fail_on_channel == self.id:
             raise RuntimeError('Simulated Discord channel edit failure')
         if overwrites is not None:
             self.overwrites = dict(overwrites)
         if available_tags is not None:
             self.available_tags = list(available_tags)
+        if name is not None:self.name=name
         self.edit_calls += 1
 
 
@@ -819,3 +820,18 @@ class MigrationBoundaryTests(unittest.TestCase):
             _write_private(p,{'original':True},initial=True)
             with self.assertRaises(FileExistsError):_write_private(p,{'original':False},initial=True)
             self.assertEqual(json.loads(p.read_text()),{'original':True})
+
+class CompactPresentationTests(unittest.TestCase):
+    def test_exact_role_and_member_precedence(self):
+        from topology_migration import effective_bits
+        roles={1:FakeRole(1,'everyone',permissions=1024),2:FakeRole(2,'Community'),3:FakeRole(3,'Other')}
+        acl=[{'id':1,'type':'role','allow':0,'deny':1024},{'id':2,'type':'role','allow':0,'deny':1024},{'id':3,'type':'role','allow':1024,'deny':0}]
+        self.assertFalse(discord.Permissions(effective_bits(1,{2},roles,acl)).view_channel)
+        self.assertTrue(discord.Permissions(effective_bits(1,{2,3},roles,acl)).view_channel)
+        acl.append({'id':55,'type':'member','allow':0,'deny':1024})
+        self.assertFalse(discord.Permissions(effective_bits(1,{2,3},roles,acl,55)).view_channel)
+    def test_style_does_not_adopt_unknown_or_private_channels(self):
+        from topology_migration import style_plan
+        chans={1:FakeChannel(1,'atrium'),2:FakeChannel(2,'ticket-panel'),3:FakeChannel(3,'unknown'),4:FakeChannel(4,'secret')}
+        result=style_plan({'general':1,'cyris':4},{'panel':2},chans)
+        self.assertEqual([(x['id'],x['after_name']) for x in result],[(1,'komunita'),(2,'community-desk')])

@@ -77,6 +77,92 @@ ACTIVE_ROLE_CATALOG = frozenset((
     'Community', 'ACL · CYLAB', 'ACL · CYRIS', 'ACL · EXCON', 'ACL · Editorial', 'ACL · Internal',
 ))
 
+# Compact, Czech-first presentation. Stable IDs and existing ACLs remain authoritative.
+CHANNEL_STYLE_NAMES={
+    'info':'00 / CYLAB','commons':'01 / KOMUNITA','knowledge':'02 / VZDĚLÁVÁNÍ',
+    'lab':'03 / PROJEKTY A AKCE','network':'04 / PŘÍLEŽITOSTI',
+    'feedback':'05 / PODPORA','welcome':'začni-zde','rules':'pravidla',
+    'directory':'rozcestník','news':'oznámení','general':'komunita',
+    'help':'poradna','archive':'znalostní-báze','challenges':'výzvy',
+    'brief':'observatory','security':'security-radar','projects':'projekty',
+    'events':'akce','opportunities':'příležitosti','lobby':'Atrium',
+}
+def style_plan(channel_map,state_map,channels):
+    changes=[]
+    for key,name in CHANNEL_STYLE_NAMES.items():
+        ch=channels.get(channel_map.get(key))
+        if ch is not None and ch.name!=name:
+            changes.append({'key':key,'id':ch.id,'before_name':ch.name,'after_name':name,
+                            'acl':_norm_overwrites(ch)})
+    # The canonical ticket panel is a runtime object; do not adopt by name.
+    ch=channels.get(state_map.get('panel'))
+    if ch is not None and ch.name!='community-desk':
+        changes.append({'key':'panel','id':ch.id,'before_name':ch.name,'after_name':'community-desk',
+                        'acl':_norm_overwrites(ch)})
+    return changes
+
+def effective_bits(guild_id,role_ids,roles,overwrites,member_id=None):
+    """Discord role aggregation and channel overwrite precedence (non-owner projection)."""
+    bits=roles[guild_id].permissions.value
+    for rid in role_ids:bits|=roles[rid].permissions.value
+    if discord.Permissions(bits).administrator:return discord.Permissions.all().value
+    everyone=next((x for x in overwrites if x['type']=='role' and x['id']==guild_id),None)
+    if everyone:bits=(bits&~everyone['deny'])|everyone['allow']
+    allow=deny=0
+    for x in overwrites:
+        if x['type']=='role' and x['id'] in role_ids and x['id']!=guild_id:
+            allow|=x['allow'];deny|=x['deny']
+    bits=(bits&~deny)|allow
+    for x in overwrites:
+        if x['type']=='member' and x['id']==member_id:bits=(bits&~x['deny'])|x['allow']
+    return bits
+
+def permission_projection(guild_id,role_map,channel_map,state_map,roles,channels,plan):
+    """Representative role combinations, not actual member enumeration or approval."""
+    if guild_id not in roles:return {'available':False,'rows':[],'findings':['missing_everyone_role']}
+    from types import SimpleNamespace
+    projected=dict(roles)
+    for x in plan['role_changes']:
+        projected[x['id']]=SimpleNamespace(permissions=discord.Permissions(x['after_mask']))
+    changed={x['id']:x['after_overwrites'] for x in plan['channel_changes']}
+    scenarios={'New member':(), 'Community':('Community',),'Moderator':('Community','Moderator'),
+               'Community Manager':('Community','Community Manager'),'Administrator':('Community','Administrator'),
+               'CYRIS project member':('Community','ACL · CYRIS')}
+    rows=[];findings=[]
+    view=_perm_mask(('view_channel',))
+    hidden={x['id']:x['key'] for x in plan['channel_changes'] if x['kind'] in ('archive_hidden','secondary_hidden','pause_hide_open_lab')}
+    # Include already-hidden endpoints too, so repeat previews cannot lose the audit.
+    if plan['compact']:
+        hidden.update({channel_map[k]:k for k in REDIRECTS if channel_map.get(k) in channels})
+        if not plan['lab_enabled'] and channel_map.get('labaccess') in channels:hidden[channel_map['labaccess']]='labaccess'
+    for label,keys in scenarios.items():
+        ids={role_map[k] for k in keys if k in role_map and role_map[k] in projected}
+        missing=[k for k in keys if role_map.get(k) not in projected]
+        if missing:
+            rows.append({'scenario':label,'available':False,'missing_roles':missing});continue
+        row={'scenario':label,'available':True,'channels':{}}
+        for key,cid in {**{k:channel_map.get(k) for k in sorted(KEEP|PRIVATE_KEYS|set(REDIRECTS))},'panel':state_map.get('panel')}.items():
+            if cid not in channels:continue
+            acl=changed.get(cid,_norm_overwrites(channels[cid]))
+            before=discord.Permissions(effective_bits(guild_id,ids,roles,_norm_overwrites(channels[cid])))
+            after=discord.Permissions(effective_bits(guild_id,ids,projected,acl))
+            row['channels'][key]={'before_view':before.view_channel,'view':after.view_channel,
+                'send':after.view_channel and after.send_messages,'connect':after.view_channel and after.connect,
+                'manage_messages':after.view_channel and after.manage_messages}
+            if label in ('New member','Community'):
+                if cid in hidden and after.view_channel:findings.append(f'{label}:archive_visible:{key}')
+                if key in ('rules','panel') and not after.view_channel:findings.append(f'{label}:support_or_rules_hidden:{key}')
+                if key in PRIVATE_KEYS and after.view_channel:findings.append(f'{label}:private_visible:{key}')
+        rows.append(row)
+    staff_ids={role_map[k] for k in ('Founder','Directorate','Administrator','Community Manager','Moderator','Core Team','Community Staff') if k in role_map}
+    for cid,key in hidden.items():
+        # Preserve deliberate staff and publisher access, but flag every other allow.
+        exceptions=staff_ids|{role_map[k] for k in PUBLISH.get(key,('',0,()))[2] if k in role_map}
+        for ow in changed.get(cid,_norm_overwrites(channels[cid])):
+            if ow['allow']&view and (ow['type']=='member' or ow['id'] not in exceptions):
+                findings.append(f'archive_allow_exception:{key}:{ow["type"]}:{ow["id"]}')
+    return {'available':True,'rows':rows,'findings':sorted(set(findings))}
+
 # High-contrast, readable organizational colors on Discord dark theme (#313338).
 # No dark graphite usernames, no rainbow styling, neutral (None/0) on all profile/interest roles.
 ROLE_COLOR_POLICY = {
@@ -675,6 +761,7 @@ def plan_migration(
     compact=False,
     hide_secondary=False,
     include_role_colors=False,
+    include_channel_style=False,
     owner_id=None,
 ):
     """Build a deterministic, reversible before/after migration plan from live guild snapshots.
@@ -1033,6 +1120,7 @@ def plan_migration(
     protected_ids = set(channel_map.values()) | {v for k, v in state_map.items() if k in PROTECTED_RUNTIME_KEYS}
     unmanaged_channel_ids = sorted(cid for cid in channels if cid not in protected_ids)
 
+    style_changes=style_plan(channel_map,state_map,channels) if include_channel_style else []
     plan_core = {
         'guild': guild_id,
         'stage': stage,
@@ -1043,10 +1131,12 @@ def plan_migration(
         'channel_changes': channel_changes,
         'tag_changes': tag_changes,
         'onboarding_changes': onboarding_plan['changes'],
+        'onboarding_before':onboarding_plan['before'],'onboarding_after':onboarding_plan['after'],
+        'style_changes':style_changes,
     }
     plan_hash = _plan_hash(plan_core)
     changes_count = (
-        len(role_changes) + len(role_color_changes) + len(channel_changes) + len(tag_changes) + len(onboarding_plan['changes'])
+        len(role_changes) + len(role_color_changes) + len(channel_changes) + len(tag_changes) + len(onboarding_plan['changes']) + len(style_changes)
     )
 
     return {
@@ -1069,6 +1159,7 @@ def plan_migration(
         'role_color_changes': role_color_changes,
         'channel_changes': channel_changes,
         'tag_changes': tag_changes,
+        'style_changes':style_changes,
         'onboarding': onboarding_plan,
         'channels_summary': {
             'keep_count': len(KEEP),
@@ -1235,6 +1326,7 @@ async def apply_migration(
     compact=False,
     hide_secondary=False,
     include_role_colors=False,
+    include_channel_style=False,
 ):
     """Owner-only, fresh-state validated, backup-first migration executor with readback verification."""
     # Stage 2 requires explicit verification runtime activation AND existing-member review!
@@ -1256,7 +1348,7 @@ async def apply_migration(
         stage=stage, existing_members_reviewed=existing_members_reviewed,
         catalog_path=catalog_path, lab_enabled=lab_enabled,
         compact=compact, hide_secondary=hide_secondary,
-        include_role_colors=include_role_colors, owner_id=guild.owner_id,
+        include_role_colors=include_role_colors, include_channel_style=include_channel_style, owner_id=guild.owner_id,
     )
     if plan['blockers']:
         raise ValueError('Migrace je blokována: ' + '; '.join(plan['blockers']))
@@ -1280,6 +1372,7 @@ async def apply_migration(
         'role_colors': plan['role_color_changes'],
         'channels': plan['channel_changes'],
         'tags': plan['tag_changes'],
+        'style':plan['style_changes'],
         'onboarding': {
             'before': plan['onboarding']['before'],
             'after': plan['onboarding']['after'],
@@ -1382,6 +1475,16 @@ async def apply_migration(
             step['status'] = 'verified'
             _write_private(backup_path, backup)
             applied += 1
+        for item in plan['style_changes']:
+            step={'kind':'channel_style','id':item['id'],'key':item['key'],'status':'pending'}
+            backup['steps'].append(step);_write_private(backup_path,backup)
+            before={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            expected=next((x['after_overwrites'] for x in plan['channel_changes'] if x['id']==item['id']),item['acl'])
+            if before is None or before.name!=item['before_name'] or _norm_overwrites(before)!=expected:raise ValueError('Název nebo ACL kanálu se mezitím změnily.')
+            await asyncio.wait_for(before.edit(name=item['after_name'],reason='CYLAB: sjednocení názvů kanálů'),timeout=15)
+            after={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            if after is None or after.name!=item['after_name'] or _norm_overwrites(after)!=expected:raise RuntimeError('Readback názvu nebo ACL nesouhlasí.')
+            step['status']='verified';_write_private(backup_path,backup);applied+=1
     except Exception as exc:
         if backup['steps'] and backup['steps'][-1]['status'] == 'pending':
             backup['steps'][-1]['status'] = 'failed'
@@ -1410,7 +1513,11 @@ async def reconcile_migration(guild, backup_path):
         raise ValueError('Záloha patří k jinému serveru.')
     fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
     fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
-    report = {'roles': [], 'role_colors': [], 'channels': [], 'onboarding': None}
+    report = {'roles': [], 'role_colors': [], 'channels': [], 'style':[], 'onboarding': None}
+    for item in backup.get('style',()):
+        ch=fresh_channels.get(item['id'])
+        status='missing' if ch is None else 'applied' if ch.name==item['after_name'] else 'still_original' if ch.name==item['before_name'] else 'drifted'
+        report['style'].append({'id':item['id'],'key':item['key'],'state':status})
     for item in backup.get('roles', ()):
         r = fresh_roles.get(item['id'])
         if r is None:
@@ -1480,6 +1587,17 @@ async def rollback_migration(guild, actor_id, backup_path):
     restored_channels = 0
     restored_onboarding = False
 
+    # Restore names only if still at the exact planned name; never overwrite a later rename.
+    for item in backup.get('style',()):
+        ch=fresh_channels.get(item['id'])
+        if ch is None or ch.name not in (item['before_name'],item['after_name']):raise ValueError('Název kanálu se mezitím změnil; vyžaduje ruční kontrolu.')
+    for item in reversed(backup.get('style',())):
+        ch=fresh_channels[item['id']]
+        if ch.name==item['before_name']:continue
+        acl=_norm_overwrites(ch)
+        await asyncio.wait_for(ch.edit(name=item['before_name'],reason='CYLAB: vrácení názvu'),timeout=15)
+        check={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+        if check is None or check.name!=item['before_name'] or _norm_overwrites(check)!=acl:raise RuntimeError('Vrácení názvu nebylo potvrzeno.')
     # Restore in reverse order: channels -> role colors -> roles -> onboarding.
     for item in reversed(backup.get('channels', ())):
         ch = fresh_channels.get(item['id'])
