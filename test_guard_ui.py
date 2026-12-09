@@ -14,7 +14,7 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         self.store=MagicMock();self.store.summary.return_value={'counts':{'open':0},'open_limit':2000,'dropped':0};self.store.rules.return_value={k:{'enabled':False,'threshold':v[1],'window':v[2]} for k,v in RULES.items()}
         self.g=SimpleNamespace(id=123,owner_id=99,fetch_member=AsyncMock(),fetch_roles=AsyncMock())
         self.bot.fetch_guild.return_value=self.g
-        self.s=GuardService(self.bot,self.guild,self.audit,self.store,{'Moderator':5},False)
+        self.s=GuardService(self.bot,self.guild,self.audit,self.store,{'Moderator':5,'Community Manager':6},False)
         async def respond(i,text):
             if i.response.is_done():await i.followup.send(text,ephemeral=True)
             else:await i.response.send_message(text,ephemeral=True)
@@ -33,6 +33,10 @@ class GuardUITests(unittest.IsolatedAsyncioTestCase):
         j=self.interaction()
         await cmd(j,app_commands.Choice(name='Flood',value='flood'),True,8,8,True)
         self.store.configure.assert_called_once_with('flood',True,8,8,99)
+    async def test_manager_cannot_change_owner_policy(self):
+        i=self.interaction(10,[6])
+        await self.group.get_command('nastavit').callback(i,app_commands.Choice(name='Flood',value='flood'),True,8,8,True)
+        self.store.configure.assert_not_called();self.g.fetch_member.assert_not_awaited()
     async def test_moderator_cannot_change_policy(self):
         i=self.interaction(10,[5])
         await self.group.get_command('nastavit').callback(i,app_commands.Choice(name='Flood',value='flood'),True,8,8,True)

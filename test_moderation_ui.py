@@ -18,7 +18,9 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         self.gobj=discord.Object(id=123)
         self.default=self.role(123,0)
         self.mod=self.role(111,5,moderate_members=True)
-        self.admin=self.role(112,6,administrator=True)
+        self.admin=self.role(112,7,administrator=True)
+        self.community_manager=self.role(113,6,moderate_members=True)
+        self.supervisor=self.make_member(41,[self.default,self.community_manager])
         self.botrole=self.role(901,9,moderate_members=True)
         self.ordinary=self.role(101,1)
         self.actor=self.make_member(10,[self.default,self.mod])
@@ -26,8 +28,8 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         self.reviewer=self.make_member(30,[self.default,self.mod])
         self.manager=self.make_member(40,[self.default,self.admin])
         self.me=self.make_member(900,[self.default,self.botrole],True)
-        self.all_roles=[self.default,self.mod,self.admin,self.botrole,self.ordinary]
-        self.members={m.id:m for m in [self.actor,self.target,self.reviewer,self.manager,self.me]}
+        self.all_roles=[self.default,self.mod,self.admin,self.community_manager,self.botrole,self.ordinary]
+        self.members={m.id:m for m in [self.actor,self.target,self.reviewer,self.manager,self.supervisor,self.me]}
         self.guild=SimpleNamespace(id=123,owner_id=99,roles=self.all_roles,
             fetch_roles=AsyncMock(return_value=self.all_roles),
             fetch_member=AsyncMock(side_effect=lambda uid:self.members[uid]))
@@ -37,7 +39,7 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         async def respond(i,text):
             if i.response.is_done():await i.followup.send(text,ephemeral=True)
             else:await i.response.send_message(text,ephemeral=True)
-        self.group=register(self.bot,self.gobj,{'Moderator':111,'Administrator':112},self.store,
+        self.group=register(self.bot,self.gobj,{'Moderator':111,'Administrator':112,'Community Manager':113},self.store,
             lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,
             lambda i:i.guild.id==123)
     async def asyncTearDown(self):
@@ -59,6 +61,19 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
     async def prepared(self,i,kind='timeout',minutes=10,target=None):
         await self.cmd('zasah',i,target or self.target,app_commands.Choice(name=kind,value=kind),'Porušení pravidla',minutes)
         return i.response.send_message.call_args.kwargs['view']
+    async def test_manager_can_moderate_ordinary_member_not_staff(self):
+        i=self.interaction(self.supervisor);v=await self.prepared(i,'warning',0)
+        await v.children[0].callback(i)
+        self.assertEqual(self.store.get(1)['actor'],str(self.supervisor.id))
+        j=self.interaction(self.supervisor);v=await self.prepared(j,'warning',0,self.actor)
+        await v.children[0].callback(j)
+        self.assertEqual(len(self.store.listing(queue='all')),1)
+    async def test_manager_revocation_before_confirmation_denies(self):
+        i=self.interaction(self.supervisor);v=await self.prepared(i)
+        self.supervisor._roles=[];self.supervisor.roles=[self.default]
+        await v.children[0].callback(i)
+        self.target.timeout.assert_not_awaited()
+        self.assertEqual(self.store.listing(queue='all'),[])
     async def test_timeout_confirmed_not_before_confirmation(self):
         i=self.interaction(self.actor);v=await self.prepared(i)
         self.target.timeout.assert_not_awaited();self.assertEqual(self.store.listing(queue='all'),[])

@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 from moderation import ACTIONS,STATUS,APPEALS,REMEDIES,Actor,validate,text
 from design import command_links,validate_embed
+from core import MODERATION_STAFF
 
 LOG=logging.getLogger('polygon.moderation')
 EVENT_NAMES={
@@ -27,7 +28,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
     group=app_commands.Group(name='moderace',description='Moderátorské případy, evidence a odvolání')
     none=discord.AllowedMentions.none();lock=asyncio.Lock()
     protected={roles[k] for k in ('Founder','Directorate','Administrator','Moderator','Community Manager','Core Team','Community Staff') if k in roles}
-    staff={roles[k] for k in ('Administrator','Moderator') if k in roles}
+    staff={roles[k] for k in MODERATION_STAFF if k in roles}
     def member(i):return check_guild(i) and not i.user.bot and not i.user.pending
     def permitted(i):
         return member(i) and (i.user.id==i.guild.owner_id or bool(staff & {r.id for r in i.user.roles}) and i.user.guild_permissions.moderate_members)

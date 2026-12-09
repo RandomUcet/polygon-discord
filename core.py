@@ -16,6 +16,8 @@ def connect_sqlite(path,*,foreign_keys=True,secure_delete=False,wal=False,busy_t
     return db
 GUILD = 1579192544305221632
 STAFF = ('Administrator', 'Moderator')
+# Community supervision is distinct from access to pre-existing private ticket ACLs.
+MODERATION_STAFF = ('Administrator', 'Community Manager', 'Moderator')
 PUBLISH = {
     'brief': ('CYLAB / Brief', 0x313131, ('Media & Design','Community Manager','Administrator')),
     'security': ('CYLAB / Security Radar', 0xAB400D, ('Research','Community Manager','Administrator')),
