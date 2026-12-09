@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 import asyncio,io,json,sqlite3
 import discord
 from discord import app_commands
+from core import MODERATION_STAFF
 from intelligence import period
 from design import command_links,validate_embed
 
@@ -23,12 +24,13 @@ WORK_GROUPS={
     'learning':('Vzdělávání a akce',(('events','Koncepty akcí'),('solutions','Řešení k hodnocení'),('opportunities','Aktuální příležitosti ke kontrole'),('lab_requests','Laboratorní žádosti ke kontrole')),'**/akce fronta** · **/vyzvy fronta** · **/vyzvy lab**'),
     'operations':('Provoz a audit',(('voice','Neověřené hlasové rezervace'),('voice_pending','Rozpracované hlasové změny'),('containment','Evidovaná aktivní či neověřená opatření'),('audit_pending','Auditní doručení čekající / probíhající'),('audit_uncertain','Neověřená auditní doručení')),'**/voice diagnostika** · **/guard omezeni** · **/system audit** · **/system centrum**'),
 }
-def register(bot,guild,store,embed,respond,check_guild,roles=None):
-    staff={roles[k] for k in ('Administrator','Moderator') if roles and k in roles}
+def register(bot,guild,store,embed,respond,check_guild,roles=None,*,owner_check_guild=None):
+    staff={roles[k] for k in MODERATION_STAFF if roles and k in roles}
     group=app_commands.Group(name='prehledy',description='Osobní pokrok a provozní souhrny CYLAB')
     none=discord.AllowedMentions.none()
+    owner_guild_ok=owner_check_guild or check_guild
     def eligible(i):return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
-    def owner(i):return eligible(i) and i.user.id==i.guild.owner_id and not i.user.is_timed_out()
+    def owner(i):return owner_guild_ok(i) and bot.installed and not i.user.bot and not i.user.pending and i.user.id==i.guild.owner_id and not i.user.is_timed_out()
     async def verify_owner(i):
         if not owner(i):return False
         try:
@@ -37,7 +39,7 @@ def register(bot,guild,store,embed,respond,check_guild,roles=None):
         except (discord.HTTPException,asyncio.TimeoutError):return False
         return fresh.id==guild.id and fresh.owner_id==i.guild.owner_id==i.user.id==m.id and not m.bot and not m.pending and not m.is_timed_out()
     async def verify_moderator(i):
-        if not eligible(i) or i.user.is_timed_out():return False
+        if not owner_guild_ok(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out():return False
         if owner(i):return await verify_owner(i)
         if not staff or not staff&{r.id for r in i.user.roles}:return False
         try:
@@ -55,7 +57,7 @@ def register(bot,guild,store,embed,respond,check_guild,roles=None):
     def fields(e,labels,values):
         for k,label in labels.items():e.add_field(name=label,value=str(values[k]),inline=True)
     async def report(i,year,month,aggregate=False):
-        if not eligible(i) or (aggregate and not owner(i)):return await respond(i,'Přehled není dostupný.')
+        if (aggregate and not owner(i)) or (not aggregate and not eligible(i)):return await respond(i,'Přehled není dostupný.')
         if aggregate:
             await i.response.defer(ephemeral=True,thinking=True)
             if not await verify_owner(i):return await respond(i,'Oprávnění nelze ověřit.')
@@ -97,7 +99,7 @@ def register(bot,guild,store,embed,respond,check_guild,roles=None):
         await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
     @group.command(name='moderace',description='Neveřejný přehled pracovních front pro moderátory')
     async def moderation(i:discord.Interaction):
-        if not eligible(i) or i.user.is_timed_out() or (not owner(i) and not staff&{r.id for r in i.user.roles}):return await respond(i,'Přehled není dostupný.')
+        if not owner_guild_ok(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out() or (not owner(i) and not staff&{r.id for r in i.user.roles}):return await respond(i,'Přehled není dostupný.')
         await i.response.defer(ephemeral=True,thinking=True)
         if not await verify_moderator(i):return await respond(i,'Oprávnění nelze ověřit.')
         try:values=store.moderation_backlog(i.user.id)

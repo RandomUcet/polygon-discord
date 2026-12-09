@@ -11,7 +11,7 @@ Canonical policy for the 39 retained functional roles. The real owner is an acco
 | Role | Exact global permission contribution | Public access contribution | Publisher write contribution | Named private channels |
 |---|---|---|---|---|
 | Founder | 0 | Existing staff gate exemption | — | — |
-| Directorate | 0 | Existing staff gate exemption | — | — |
+| Directorate | 0 | Existing staff gate exemption | news | — |
 | Administrator | VIEW_AUDIT_LOG, MANAGE_MESSAGES, MANAGE_THREADS, KICK_MEMBERS, BAN_MEMBERS, MODERATE_MEMBERS, MANAGE_NICKNAMES, MUTE_MEMBERS, DEAFEN_MEMBERS, MOVE_MEMBERS, MANAGE_CHANNELS, MANAGE_GUILD, MANAGE_ROLES, MANAGE_WEBHOOKS, MANAGE_GUILD_EXPRESSIONS, MANAGE_EVENTS, CREATE_EVENTS | Existing staff gate exemption | news, brief, security, events, journal, labaccess | staff-chat, staffvoice, editorial, internal-chat, cylab, cyris, excon, beta |
 | Community Manager | VIEW_AUDIT_LOG, MANAGE_MESSAGES, MANAGE_THREADS, KICK_MEMBERS, BAN_MEMBERS, MODERATE_MEMBERS, MANAGE_NICKNAMES, MUTE_MEMBERS, DEAFEN_MEMBERS, MOVE_MEMBERS, MANAGE_EVENTS, CREATE_EVENTS | Existing staff gate exemption | news, brief, security, events | staff-chat, staffvoice, editorial |
 | Moderator | VIEW_AUDIT_LOG, MANAGE_MESSAGES, MANAGE_THREADS, KICK_MEMBERS, BAN_MEMBERS, MODERATE_MEMBERS, MANAGE_NICKNAMES, MUTE_MEMBERS, DEAFEN_MEMBERS, MOVE_MEMBERS | Existing staff gate exemption | — | staff-chat, staffvoice, editorial |

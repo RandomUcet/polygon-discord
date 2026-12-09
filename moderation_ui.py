@@ -35,7 +35,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
     staff={roles[k] for k in MODERATION_STAFF if k in roles}
     def member(i):return check_guild(i) and not i.user.bot and not i.user.pending
     def permitted(i):
-        return member(i) and (i.user.id==i.guild.owner_id or bool(staff & {r.id for r in i.user.roles}) and i.user.guild_permissions.moderate_members)
+        return member(i) and not i.user.is_timed_out() and (i.user.id==i.guild.owner_id or bool(staff & {r.id for r in i.user.roles}) and i.user.guild_permissions.moderate_members)
     def administrator(i):
         return permitted(i) and (i.user.id==i.guild.owner_id or roles.get('Administrator') in {r.id for r in i.user.roles})
     def safe(s,limit=1000):

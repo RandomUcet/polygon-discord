@@ -12,10 +12,28 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         if not check_guild(i) or getattr(i.user,'pending',False) or getattr(i.user,'bot',False):return False
         ch=i.guild.get_channel(channels.get('archive',0))
         return isinstance(ch,discord.ForumChannel) and ch.permissions_for(i.user).view_channel
+    def can_participate(i):
+        return can_read(i) and not getattr(i.user,'is_timed_out',lambda:False)()
     def can_review(i):
-        return can_read(i) and (i.user.id==i.guild.owner_id or bool({r.id for r in i.user.roles}&{roles[n] for n in ('Administrator','Education Team') if n in roles}))
+        return can_participate(i) and (i.user.id==i.guild.owner_id or bool({r.id for r in i.user.roles}&{roles[n] for n in ('Administrator','Education Team') if n in roles}))
     def can_remove(i):
-        return can_review(i) or (can_read(i) and roles.get('Moderator') in {r.id for r in i.user.roles})
+        return can_review(i) or (can_participate(i) and bool({r.id for r in i.user.roles}&{roles[n] for n in ('Moderator','Community Manager') if n in roles}))
+    async def fresh_staff_check(i,*,allow_mod=False):
+        if not (can_remove(i) if allow_mod else can_review(i)):return False
+        if not hasattr(i.guild,'fetch_member'):return True
+        try:
+            m=await asyncio.wait_for(i.guild.fetch_member(i.user.id),timeout=10)
+            if m.id!=i.user.id or m.bot or m.pending or m.is_timed_out():return False
+            raw=getattr(m,'_roles',None)
+            ids=set(raw) if raw is not None else {r.id for r in m.roles}
+            if hasattr(bot,'fetch_guild'):
+                fg=await asyncio.wait_for(bot.fetch_guild(i.guild.id),timeout=10)
+                if fg.id!=guild.id or fg.owner_id!=i.guild.owner_id:return False
+            if m.id==i.guild.owner_id:return True
+            allowed={roles[n] for n in (('Administrator','Education Team','Moderator','Community Manager') if allow_mod else ('Administrator','Education Team')) if n in roles}
+            return bool(ids & allowed)
+        except (discord.HTTPException,asyncio.TimeoutError,AttributeError,ValueError):
+            return False
     async def verify_forum_link(i,url):
         url=public_link(url)
         # Native Discord catalogue references may point only to an existing
@@ -62,7 +80,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 self.heading.default=revision['title'];self.summary.default=revision['summary']
                 self.url.default=revision['url'];self.credit.default=revision['attribution'];self.rights.default=revision['rights']
         async def on_submit(self,i):
-            if i.user.id!=self.user or not can_read(i):return await respond(i,'Formulář už není dostupný.')
+            if i.user.id!=self.user or not can_participate(i):return await respond(i,'Formulář už není dostupný.')
             await i.response.defer(ephemeral=True,thinking=True)
             try:
                 url=await verify_forum_link(i,self.url.value)
@@ -77,7 +95,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             super().__init__(timeout=180);self.user=user;self.args=(topic,language,kind,revision);self.used=False
         @discord.ui.button(label='Souhlasím a vyplním návrh',style=discord.ButtonStyle.primary)
         async def agree(self,i,button):
-            if self.used or i.user.id!=self.user or not can_read(i):return await respond(i,'Tento formulář není dostupný.')
+            if self.used or i.user.id!=self.user or not can_participate(i):return await respond(i,'Tento formulář není dostupný.')
             self.used=True;self.stop();await i.response.send_modal(Intake(self.user,*self.args))
         @discord.ui.button(label='Zrušit',style=discord.ButtonStyle.secondary)
         async def cancel(self,i,button):
@@ -86,7 +104,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @group.command(name='pridat',description='Navrhnout vlastní návod nebo užitečný veřejný zdroj')
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],jazyk=[app_commands.Choice(name=v,value=k) for k,v in LANGUAGES.items()],typ=[app_commands.Choice(name=v,value=k) for k,v in KINDS.items()])
     async def submit(i:discord.Interaction,oblast:app_commands.Choice[str],jazyk:app_commands.Choice[str],typ:app_commands.Choice[str]):
-        if not can_read(i):return await respond(i,'Znalostní katalog není dostupný.')
+        if not can_participate(i):return await respond(i,'Znalostní katalog není dostupný.')
         e=embed('Znalosti patří všem','Navrhni materiál, který pomůže ostatním. Katalog není automatický přepis diskusí.',0x313131,'KNOWLEDGE')
         e.add_field(name='Co zveřejníme',value='Po nezávislém posouzení název, tvoje vlastní shrnutí, veřejný odkaz, vybraný kredit a údaj o licenci. Discord ID autora zůstane neveřejné.',inline=False)
         e.add_field(name='Co neposílat',value='Soukromé zprávy, neveřejné odkazy, osobní údaje, tajné klíče nebo kopie cizích textů bez svolení. U doporučeného zdroje sdílej odkaz a vlastní popis, ne kopii článku.',inline=False)
@@ -94,7 +112,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         await i.response.send_message(embed=e,view=Consent(i.user.id,oblast.value,jazyk.value,typ.value),ephemeral=True,allowed_mentions=none)
     @group.command(name='upravit',description='Opravit vlastní vrácený návrh pod stejným číslem')
     async def revise(i:discord.Interaction,cislo:int):
-        if not can_read(i):return await respond(i,'Znalostní katalog není dostupný.')
+        if not can_participate(i):return await respond(i,'Znalostní katalog není dostupný.')
         try:r=store.get(cislo)
         except ValueError:return await respond(i,'Položka není dostupná.')
         if r['author']!=str(i.user.id) or r['status']!='returned':return await respond(i,'Upravit lze pouze vlastní vrácený návrh.')
@@ -259,17 +277,17 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             super().__init__(timeout=180);self.uid=uid;self.aid=aid;self.action=action;self.note=note;self.revision=revision;self.used=False
         @discord.ui.button(label='Potvrdit rozhodnutí',style=discord.ButtonStyle.primary)
         async def confirm(self,i,button):
-            if self.used or i.user.id!=self.uid or not can_read(i):return await respond(i,'Toto rozhodnutí není dostupné.')
+            if self.used or i.user.id!=self.uid or not can_participate(i):return await respond(i,'Toto rozhodnutí není dostupné.')
             self.used=True;self.stop()
             try:
                 if self.action=='remove':
                     r=store.get(self.aid)
                     own=r['author']==str(i.user.id)
-                    staff=can_remove(i) if r['status']=='published' else can_review(i)
+                    staff=await fresh_staff_check(i,allow_mod=(r['status']=='published'))
                     if not (own or staff):return await respond(i,'Oprávnění už není dostupné.')
                     store.remove(self.aid,i.user.id,staff,self.revision);msg='Záznam byl odstraněn z katalogu.'
                 else:
-                    if not can_review(i):return await respond(i,'Oprávnění už není dostupné.')
+                    if not await fresh_staff_check(i,allow_mod=False):return await respond(i,'Oprávnění už není dostupné.')
                     r=store.get(self.aid)
                     if r['revision']!=self.revision or r['status']!='pending':raise ValueError('Návrh se mezitím změnil.')
                     if self.action=='approve':
@@ -278,7 +296,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                         if urlsplit(r['url']).hostname in ('discord.com','www.discord.com','discordapp.com','www.discordapp.com','canary.discord.com','ptb.discord.com'):
                             await i.response.defer(ephemeral=True,thinking=True)
                             await verify_forum_link(i,r['url'])
-                            if not can_review(i):raise ValueError('Oprávnění už není dostupné.')
+                            if not await fresh_staff_check(i,allow_mod=False):raise ValueError('Oprávnění už není dostupné.')
                     r=store.review(self.aid,i.user.id,self.action=='approve',self.note,self.revision,rights_checked=self.action=='approve');msg=f"Návrh #{self.aid}: {STATES[r['status']]}."
             except ValueError as exc:return await respond(i,str(exc))
             except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Příspěvek ve fóru nelze ověřit.')

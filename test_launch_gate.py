@@ -160,3 +160,15 @@ class ExactPublicPolicyTests(unittest.TestCase):
                         writer=key in PUBLISH and k in PUBLISH[key][2] and key!='labaccess'
                         self.assertEqual(p.send_messages,writer,(key,k,verified))
                     if p.view_channel and key=='general':self.assertTrue(p.send_messages,(key,k,verified))
+
+    def test_directorate_may_write_official_news_only(self):
+        from launch_gate import static_public_rows
+        from role_permissions import GLOBAL_POLICY,EVERYONE_BITS
+        from topology_migration import effective_bits
+        rm={'Community':10,'Directorate':11,'Founder':12}
+        roles={1:S(permissions=discord.Permissions(EVERYONE_BITS)),**{rid:S(permissions=discord.Permissions(GLOBAL_POLICY[k])) for k,rid in rm.items()}}
+        for k in ('news','brief','security','events','journal','labaccess'):
+            rows=static_public_rows(1,rm,k,55,[])
+            p=discord.Permissions(effective_bits(1,{11},roles,rows))
+            self.assertEqual(p.view_channel and p.send_messages,k=='news',k)
+            self.assertFalse(discord.Permissions(effective_bits(1,{12},roles,rows)).send_messages,k)

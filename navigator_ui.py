@@ -1063,7 +1063,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
 
     @group.command(name='panely-obnovit',description='Vlastník: znovu ověřit a připojit spravované vstupní panely bez restartu')
     async def repair_panels(i:discord.Interaction,potvrdit:bool=False):
-        if not check_guild(i) or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+        if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
         if not potvrdit:return await respond(i,'Znovu ověří spravované vstupní panely. Vlastní úpravy a neznámé zprávy zachová. Potvrď potvrdit:true.')
         lvl=await verify_operator(i,owner_only=True)
         if lvl!='owner':return await respond(i,'Oprávnění vlastníka nelze ověřit.')
@@ -1074,7 +1074,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
 
     @group.command(name='inicializovat-panely',description='Vlastník: doplnit chybějící ovládací panely do stávajících kanálů')
     async def initialize_panels(i:discord.Interaction,potvrdit:bool=False):
-        if not check_guild(i) or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+        if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
         if not potvrdit:return await respond(i,'Vytvoří chybějící ovládání bez odstranění původních zpráv. Použij potvrdit:true.')
         lvl=await verify_operator(i,owner_only=True)
         if lvl!='owner':return await respond(i,'Oprávnění vlastníka nelze ověřit.')
