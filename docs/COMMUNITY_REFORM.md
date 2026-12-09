@@ -46,3 +46,6 @@ One guild user context action `Moderace člena` opens a private panel with Warn,
 
 ## Integrated review safety gate
 The read-only inventory uses discord.py `Guild.onboarding()` and raw role/channel IDs (not cache-filtered objects). Missing or unverified onboarding blocks both migration stages. Actual native onboarding writes require an explicit ID- and metadata-preserving adapter; the generic `Guild.edit_onboarding()` is not interchangeable with serialized dictionaries, and the adapter is not yet wired on live Discord. Stage 2 apply is explicitly blocked until verification UI and runtime authorization are active. Synthetic adapter tests do not establish live write compatibility. No production migration is approved by this branch.
+
+## Identity & Presence
+See `docs/IDENTITY.md`. No permission changes, Spark not included.

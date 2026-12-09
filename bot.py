@@ -13,6 +13,8 @@ from guard_containment import Containment,ContainmentService
 from guard_ui import GuardService
 from guard_reactions import Reactions
 from worker_health import WorkerHealth, stop_workers
+from identity import IdentityStore, IdentityService, ProfileCatalog, health_state
+from identity_ui import register as register_identity
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
 from directory_ui import register as register_directory
@@ -98,6 +100,7 @@ class CYLAB(discord.Client):
                     await GUARD.refresh_invites(g)
                     self.installed=True
             if not stats.is_running():stats.start()
+            if not presence_worker.is_running():presence_worker.start()
             if not audit_worker.is_running():audit_worker.start()
             if not retention_worker.is_running():retention_worker.start()
             if not digest_worker.is_running():digest_worker.start()
@@ -112,9 +115,10 @@ class CYLAB(discord.Client):
             await self.close();raise
         LOG.info('CYLAB ONLINE / version %s / guild %s',VERSION,GUILD_ID)
     async def close(self):
-        await stop_workers(WORKERS.values())
+        await stop_workers([*WORKERS.values(),presence_worker])
         await super().close()
     async def on_disconnect(self):
+        IDENTITY.last=None
         VOICE_ROOMS.reset_observations()
         GUARD_STORE.reset()
         GUARD.invites.reset()
@@ -1153,6 +1157,24 @@ for name,interval,enabled in (
     ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+IDENTITY=IdentityService(bot,GUILD_ID,IdentityStore(EVENTS.db,GUILD_ID),
+    ProfileCatalog(Path(__file__).resolve().parent/'assets'/'brand',os.environ.get('CYLAB_IDENTITY_CONFIG')))
+register_identity(bot,GUILD_OBJ,ROLES,IDENTITY,respond,check_guild)
+
+@tasks.loop(seconds=30)
+async def presence_worker():
+    if not bot.is_ready():return
+    try:
+        g=bot.get_guild(GUILD_ID)
+        rows=HEALTH.report({k:w.is_running() for k,w in WORKERS.items() if k!='presence'})
+        health=health_state(IDENTITY.store.policy()['maintenance'],g is not None and not g.unavailable,bot.installed,rows,panels_complete(bot.panel_results))
+        # Gateway member count if available; published future community events only.
+        members=g.member_count if g is not None else None
+        events=EVENTS.db.execute("SELECT COUNT(*) FROM events WHERE status='open' AND starts>?",(int(discord.utils.utcnow().timestamp()),)).fetchone()[0]
+        await IDENTITY.tick(health,members,events)
+    except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError,sqlite3.Error,AttributeError) as exc:
+        LOG.warning('Presence cycle failed: %s',type(exc).__name__)
+
 
 class KnowledgePanel(discord.ui.View):
     def __init__(self):super().__init__(timeout=None)

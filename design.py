@@ -14,9 +14,8 @@ import re
 import discord
 
 # Official CYLAB brand palette (sRGB, Graphic Manual v1.0)
-SIGNAL_ORANGE=0xE15C19
+from identity import ORANGE as SIGNAL_ORANGE, GRAPHITE, WHITE, SIGNATURE
 DARK_ORANGE=0xAB400D
-GRAPHITE=0x313131
 SLATE=0x6B6B66
 LINE_GRAY=0xDCDCD6
 
@@ -73,7 +72,6 @@ BANNERS={
 }
 SEPARATOR_FILE='separator.png'
 
-SIGNATURE='Technologie patří všem.'
 
 def footer(section):
     # Existing seed reconciliation relies on the exact historical footer format.
