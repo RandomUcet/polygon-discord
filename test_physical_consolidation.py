@@ -182,9 +182,10 @@ class PhysicalConsolidationTests(unittest.IsolatedAsyncioTestCase):
                 await client.close()
 
 
-if __name__ == '__main__':
-    unittest.main()
-
     def test_support_uses_community_category_after_consolidation(self):
         self.assertEqual(desk_parent({'commons':1,'feedback':2}),2)
         self.assertEqual(desk_parent({'commons':1}),1)
+
+
+if __name__ == '__main__':
+    unittest.main()
