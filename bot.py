@@ -398,51 +398,57 @@ def legacy_desk_embed():
 
 def desk_embed():
     copy=(
-        'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu pod zprávou.\n\n'
+        'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu v nabídce pod zprávou.\n\n'
         '**Pomoc a dotazy**\n'
-        'Role, přístup do kanálů, orientace na serveru.\n\n'
+        'Role, přístup do kanálů a orientace na serveru.\n\n'
         '**Bezpečnost a moderace**\n'
         'Obtěžování, podvod, porušení pravidel nebo citlivé hlášení.\n\n'
         '**Spolupráce**\n'
         'Školy, přednášející, společné projekty a workshopy.\n\n'
         '**Laboratoř a přístup**\n'
         'Žádost o izolované prostředí nebo pomoc s laboratorním přístupem.\n\n'
-        '━━━━━━━━━━━━━━━━━━━━\n'
-        '*Po odeslání formuláře vznikne soukromý kanál. Uvidíš jej ty, pověření moderátoři, bot a správci; odborný tým pouze po tvém souhlasu. Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.*\n\n'
-        f'Běžné technické otázky: <#{CHANNELS["help"]}>.'
+        f'Běžné technické otázky patří do <#{CHANNELS["help"]}>.\n\n'
+        '-# Po odeslání formuláře vznikne soukromý kanál (vidí jej žadatel, moderátoři, bot a správci; odborný tým pouze po tvém souhlasu). Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.'
     )
-    return validate_embed(embed('Community Desk | Jak ti můžeme pomoci?',copy,ACCENT,'COMMUNITY SERVICES / 01'))
+    e=embed('Community Desk | Jak ti můžeme pomoci?',copy,ACCENT,'COMMUNITY SERVICES / 01')
+    e.set_author(name='CYLAB  /  Community Desk')
+    return validate_embed(e)
 
 def welcome_embed(member):
     name=discord.utils.escape_markdown(member.display_name)
     copy=(
-        f'Ahoj, **{name}**! CYLAB je otevřená technologická komunita pro Česko a Slovensko.\n\n'
-        f'`01`　Přečti si <#{CHANNELS["rules"]}> a projdi <#{CHANNELS["directory"]}>.\n\n'
-        '`02`　Vyber si zájmy v nabídce Kanály a role nebo přes /role.\n\n'
-        f'`03`　Začni v <#{CHANNELS["general"]}> nebo se zeptej v <#{CHANNELS["help"]}>. Výzvy najdeš v rozcestníku.\n\n'
-        '*Představení je dobrovolné. Nemusíš být expert ani sdílet osobní údaje.*'
+        f'Vítej, **{name}**. CYLAB spojuje lidi kolem technologií, bezpečnosti a bezplatného vzdělávání.\n\n'
+        f'`01`　Projdi si <#{CHANNELS["rules"]}> a <#{CHANNELS["directory"]}>.\n'
+        '`02`　Nastav si oblasti zájmu přes tlačítko **Vybrat role** nebo `/role`.\n'
+        f'`03`　Začni diskusí v <#{CHANNELS["general"]}>, dotazem v <#{CHANNELS["help"]}> nebo kurzy v **Otevřít CYLAB**.\n\n'
+        '-# Představení je dobrovolné. Nemusíš být expert ani sdílet osobní údaje.'
     )
     return validate_embed(embed('Vítej v CYLAB',copy,ACCENT,'WELCOME / COMMUNITY'))
 
 def case_embed(cid,kind):
     service=SERVICES[kind];case=CASES.get(cid)
-    e=embed(f'{service.emoji}  {service.title}',service.next_step,service.color,f'CASE / {cid}')
     meta=CASES.meta(cid);phase=CASES.phase(cid)
-    e.add_field(name='Stav',value=STATUS[case['status']] if phase=='open' else PHASES[phase],inline=True)
-    e.add_field(name='Priorita',value=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal'],inline=True)
-    e.add_field(name='Oblast',value=ROUTING[kind],inline=True)
     try:routed=CASES.route(cid,kind,ROLES,allow_pending=True)
     except ValueError:routed=set()
     team_label=(', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')) if routed else 'Moderace'
-    e.add_field(name='Pověřený tým',value=team_label,inline=True)
-    e.add_field(name='Řešitel',value=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato',inline=True)
-    e.add_field(name='Jak pokračovat',value='Doplň relevantní informace v této místnosti. Řešitel může měnit prioritu nebo předat případ. Pro historii, uzavření, znovuotevření a hodnocení použij /desk. Souhlas s odborným týmem můžeš odvolat přes /desk odvolat-souhlas.',inline=False)
-    e.add_field(name='Soukromí',value='Neuváděj přístupové údaje. Místnost vidí žadatel, moderátoři, bot a správci s Administrator. Pokud žadatel souhlasil, také pověřený odborný tým. Uzavření zachová kanál pouze pro čtení. Bot neuchovává vlastní přepis.',inline=False)
-    return e
+    state_label=STATUS[case['status']] if phase=='open' else PHASES[phase]
+    prio_label=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal']
+    owner_label=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato'
+    body=(
+        f'{service.next_step}\n\n'
+        f'**Stav:** {state_label} · **Priorita:** {prio_label}\n'
+        f'**Oblast:** {ROUTING[kind]} · **Tým:** {team_label}\n'
+        f'**Řešitel:** {owner_label}\n\n'
+        'Doplň podklady přímo sem. Historii, uzavření, znovuotevření i hodnocení najdeš pod `/desk`; souhlas s odborným týmem lze odvolat přes `/desk odvolat-souhlas`.\n\n'
+        '-# Neuváděj hesla ani tokeny. Místnost vidí žadatel, moderátoři, bot a správci (a odborný tým jen se souhlasem). Uzavřený kanál zůstává pro čtení; bot nevytváří přepis.'
+    )
+    e=embed(f'Případ #{cid} · {service.title}',body,service.color,f'CASE / {cid}')
+    e.set_author(name='CYLAB  /  Community Desk')
+    return validate_embed(e)
 
 def intake_embed(subject,details):
-    e=embed('Podklady k žádosti',discord.utils.escape_markdown(details),0x6B6B66,'CASE / INTAKE')
-    e.add_field(name='Předmět',value=discord.utils.escape_markdown(subject),inline=False);return e
+    body=f'**{discord.utils.escape_markdown(subject)}**\n\n{discord.utils.escape_markdown(details)}'
+    return validate_embed(embed('Podklady k žádosti',body,0x6B6B66,'CASE / INTAKE'))
 
 async def begin_ticket(i,kind):
     if not check_guild(i) or not bot.installed or kind not in SERVICES:return await respond(i,'Služba není dostupná.')
@@ -1161,22 +1167,21 @@ from culture_ui import SEED_TEXT as IDEAS_SEED
 from challenge_ui import SEED_TEXT as CHALLENGE_SEED
 KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity CYLAB. Použij tlačítka níže.'
 def rules_embed():
-    # Editorial composition: one reading column, stable numbering and meaningful emphasis.
+    # Editorial composition: single reading column, stable numbering, zero Unicode dividers.
     copy=(
-        '*Pro všechny členy serveru, včetně členů týmu.*\n\n'
-        '`01`　**Respektuj ostatní.** Nesouhlas je v pořádku, obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
-        '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního sexuálního obsahu.\n\n'
-        '`03`　**Chraň soukromí.** Bez oprávnění nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace.\n\n'
-        '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří pouze do vlastních nebo výslovně povolených izolovaných prostředí, v dohodnutém rozsahu.\n\n'
-        '`05`　**Pracuj se zdroji.** Respektuj licence a odlišuj ověřené informace od domněnek.\n\n'
-        '`06`　**Nezneužívej jméno CYLAB.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
-        '`07`　Dodržuj **platné právní předpisy** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
-        '`08`　**Citlivá hlášení řeš neveřejně.** K oznámení problému slouží Community Desk, nikoliv veřejný spor v chatu.\n\n'
-        '`09`　Moderátorská opatření musí být **přiměřená okolnostem**. Rozhodnutí lze nechat přezkoumat.\n\n'
-        '━━━━━━━━━━━━━━━━━━━━\n'
-        '*Při porušení pravidel se postupuje podle závažnosti případu; nikoli podle pevného počtu prohřešků.*'
+        '-# Platí pro všechny členy serveru bez výjimky, včetně členů týmu.\n\n'
+        '`01`　**Respektuj ostatní.** Věcný nesouhlas je v pořádku; obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
+        '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního obsahu.\n\n'
+        '`03`　**Chraň soukromí.** Bez svolení nesdílej osobní údaje, soukromé konverzace, přístupy ani neveřejné materiály.\n\n'
+        '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří výhradně do vlastních nebo písemně povolených izolovaných prostředí.\n\n'
+        '`05`　**Pracuj poctivě se zdroji.** Respektuj licence a jasně odlišuj ověřená fakta od vlastních domněnek.\n\n'
+        '`06`　**Nezneužívej jméno CYLAB.** Základní komunitní vzdělávání je zdarma; nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+        '`07`　Dodržuj **platné právo** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
+        '`08`　**Citlivé věci řeš neveřejně.** Hlášení patří do soukromého ticketu přes Community Desk, ne do veřejného sporu.\n\n'
+        '`09`　**Přiměřená moderace a přezkum.** Každé opatření odpovídá okolnostem případu a lze proti němu podat odvolání.\n\n'
+        '-# Postupuje se podle závažnosti konkrétního případu, nikoli mechanicky podle počtu prohřešků.'
     )
-    e=embed('Pravidla serveru',copy,ACCENT,'ENTRY / RULES')
+    e=embed('Pravidla komunity',copy,0xAB400D,'ENTRY / RULES')
     e.set_author(name='CYLAB  /  Community Safety')
     return validate_embed(e)
 
@@ -1190,7 +1195,8 @@ class RulesPanel(discord.ui.View):
         e=embed('Moderování v CYLAB','Cílem je bezpečná komunita a přiměřená reakce na porušení pravidel.',ACCENT,'COMMUNITY / MODERATION')
         e.add_field(name='Jak se postupuje',value='Tým posuzuje okolnosti. Evidované varování nebo dočasný timeout má konkrétní důvod. Závažné porušení může vyžadovat další opatření správců.',inline=False)
         e.add_field(name='Přezkoumání rozhodnutí',value='Vlastní evidované případy najdeš přes **/moderace moje**. V detailu případu můžeš podat odvolání. Přezkoumání provádí oprávněný hodnotitel; při uznání se eviduje náprava.',inline=False)
-        e.add_field(name='Kontakt',value=f'<#{STATE.get("panel")}> · soukromý ticket. Pokud nemáš přístup, kontaktuj vedení dostupným způsobem.',inline=False)
+        desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
+        e.add_field(name='Kontakt',value=f'{desk_ref} · soukromý ticket. Pokud nemáš přístup, kontaktuj vedení dostupným způsobem.',inline=False)
         await i.response.send_message(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
     @discord.ui.button(label='Nahlásit problém',style=discord.ButtonStyle.primary,custom_id='polygon:rules:report:v1')
     async def report(self,i,button):
@@ -1204,43 +1210,42 @@ async def publish_rules(g):
         return status
 
 def public_entry(key):
-    # Each public message is editorial copy with actual destinations, not
-    # a uniform collection of dashboard fields.
+    # Each public message is individually composed for its channel purpose under CYLAB.
     link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
     entries={
         'welcome':('Vítej v CYLAB',
-            'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
-            f'`01`　Přečti si {link("rules")}.\n\n'
-            '`02`　Vyber si témata a oznámení pomocí tlačítka **Vybrat role**.\n\n'
+            'Česko-slovenská technologická komunita, bezplatné vzdělávání a otevřená laboratoř.\n\n'
+            f'`01`　Projdi si {link("rules")} — stručná pravidla a právo na odvolání.\n'
+            '`02`　Nastav si zájmy a oznámení tlačítkem **Vybrat role**.\n'
             f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
-            '*Nemusíš být expert. Začni tím, co tě zajímá.*',ACCENT),
-        'directory':('Kam dál?',
-            f'**Chci se učit**\n{link("archive")} · {link("challenges")}\nKurzy, certifikační příprava, vlastní praktické úlohy.\n\n'
-            f'**Chci vědět, co se děje**\n{link("brief")} · {link("security")} · {link("news")}\n\n'
-            f'**Chci něco tvořit**\n{link("projects")} · {link("labaccess")} · {link("show")}\n\n'
-            f'**Hledám příležitosti**\n{link("opportunities")} · {link("events")} · {link("schools")}\n\n'
-            f'**Potřebuji pomoc**\n{link("help")} · <#{STATE.get("panel")}>\n\n'
-            '**Sleduj CYLAB**\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
-        'ideas':('Co můžeme zlepšit?',
-            'Popiš konkrétní problém, koho ovlivňuje a jak by se dal řešit.\n\n'
-            '**Než přidáš návrh**, prohlédni si existující. Můžeš jej podpořit nebo doplnit. Citlivá hlášení patří do soukromého ticketu.',0x313131),
-        'events':('Akce a workshopy',
-            'Najdi termín, podmínky účasti a přihlášení v přehledu akcí.\n\n'
-            'Chceš uspořádat vlastní workshop? Připrav návrh a předej jej týmu ke schválení.',ACCENT),
-        'challenges':('Výzvy & praktický trénink',
-            '**Vyber zadání. Vyřeš ho. Získej zpětnou vazbu.**\n\n'
-            'Ve studijních trasách najdeš základy i případové studie. Praktický trénink můžeš opakovat s okamžitou kontrolou výsledků.\n\n'
-            '*Pracuj pouze ve vlastním nebo výslovně povoleném izolovaném prostředí. Řešení odevzdávej neveřejně.*',ACCENT),
+            '-# Nemusíš být expert. Základní komunitní vzdělávání je zdarma.',ACCENT),
+        'directory':('Rozcestník CYLAB',
+            f'### Vzdělávání a praxe\n{link("archive")} · {link("challenges")}\nOvěřené bezplatné kurzy, studijní cesty, praktický trénink a výzvy se zpětnou vazbou.\n\n'
+            f'### Aktuality a bezpečnost\n{link("brief")} · {link("security")} · {link("news")}\nTechnologický výběr a ověřená bezpečnostní upozornění ze Security Radaru.\n\n'
+            f'### Laboratoř a projekty\n{link("projects")} · {link("labaccess")} · {link("show")}\nSdílený vývoj, ukázky projektů a žádosti o izolované prostředí Open Lab.\n\n'
+            f'### Akce, příležitosti a podpora\n{link("events")} · {link("opportunities")} · {link("schools")} · {link("help")} · {desk_ref}\n\n'
+            '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
+        'ideas':('Komunitní návrhy',
+            'Máš konkrétní nápad, jak CYLAB zlepšit? Popiš problém, koho se týká a navrhované řešení.\n\n'
+            'Než přidáš nový návrh, projdi si stávající — můžeš je podpořit hlasem nebo doplnit.\n\n'
+            '-# Bezpečnostní a citlivá hlášení patří do soukromého ticketu v Community Desk.',0x313131),
+        'events':('Kalendář akcí',
+            'Bezplatné workshopy, přednášky a komunitní setkání. V přehledu níže najdeš program, kapacitu a soukromou registraci.\n\n'
+            '-# Chceš uspořádat workshop nebo přednášku? Ozvi se přes Community Desk → Spolupráce.',ACCENT),
+        'challenges':('Výzvy a praktický trénink',
+            'Vyber si studijní trasu, procvič klíčové dovednosti s okamžitou kontrolou a odevzdej vlastní řešení ke zpětné vazbě vzdělávacího týmu.\n\n'
+            '-# Testuj pouze vlastní nebo výslovně povolené izolované cíle. Řešení se odevzdávají neveřejně.',ACCENT),
         'knowledge':('Znalostní báze',
-            'Návody a ověřené zdroje k Linuxu, sítím, bezpečnosti, vývoji a kariéře v IT.\n\n'
-            'Hledej podle tématu nebo přidej vlastní materiál ke schválení. Kurzy a certifikační přípravu najdeš v CYLAB Learning.',0x313131),
+            'Praktické české průvodce k Linuxu, sítím, bezpečnosti, Gitu a kariéře v IT, doplněné o ověřené studijní materiály.\n\n'
+            '-# Kurzy a certifikační cesty otevřeš přímo tlačítkem Kurzy a studijní cesty v CYLAB Learning.',0x313131),
         'opportunities':('Příležitosti',
-            'Soutěže, vzdělávací programy, stáže a open-source projekty.\n\n'
-            '**Před přihlášením** si zkontroluj termín, cenu a podmínky pořadatele. Přihlášení probíhá u původního organizátora.',ACCENT),
-        'labaccess':('Open Lab',
-            'Potřebuješ izolované prostředí pro výuku nebo schválený technický projekt?\n\n'
-            'V žádosti popiš účel, požadované zdroje a předpokládanou dobu využití. Tým posoudí kapacitu a bezpečnost.\n\n'
-            '*Žádost sama o sobě neuděluje přístup. Neposílej přihlašovací údaje.*',ACCENT),
+            'Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy pro Česko, Slovensko a Evropu.\n\n'
+            '-# Registrace a podmínky se vždy řídí původním pořadatelem. Podezřelou nabídku můžeš v detailu nahlásit.',ACCENT),
+        'labaccess':('Open Lab · CYLAB',
+            'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
+            'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
+            '-# Samotná žádost ani účast v Discord výzvách neuděluje přístup do CYLAB. Neposílej přihlašovací údaje.',ACCENT),
     }
     title,body,color=entries[key]
     return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
@@ -1306,12 +1311,89 @@ def pre_cylab_entry(key):
     return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
 
 
+def cylab_v1_entry(key):
+    # Exact prior CYLAB integration copy (9f2cdd2) preserved for safe in-place upgrade to banners.
+    link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    entries={
+        'welcome':('Vítej v CYLAB',
+            'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
+            f'`01`　Přečti si {link("rules")}.\n\n'
+            '`02`　Vyber si témata a oznámení pomocí tlačítka **Vybrat role**.\n\n'
+            f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
+            '*Nemusíš být expert. Začni tím, co tě zajímá.*',ACCENT),
+        'directory':('Kam dál?',
+            f'**Chci se učit**\n{link("archive")} · {link("challenges")}\nKurzy, certifikační příprava, vlastní praktické úlohy.\n\n'
+            f'**Chci vědět, co se děje**\n{link("brief")} · {link("security")} · {link("news")}\n\n'
+            f'**Chci něco tvořit**\n{link("projects")} · {link("labaccess")} · {link("show")}\n\n'
+            f'**Hledám příležitosti**\n{link("opportunities")} · {link("events")} · {link("schools")}\n\n'
+            f'**Potřebuji pomoc**\n{link("help")} · <#{STATE.get("panel")}>\n\n'
+            '**Sleduj CYLAB**\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
+        'ideas':('Co můžeme zlepšit?',
+            'Popiš konkrétní problém, koho ovlivňuje a jak by se dal řešit.\n\n'
+            '**Než přidáš návrh**, prohlédni si existující. Můžeš jej podpořit nebo doplnit. Citlivá hlášení patří do soukromého ticketu.',0x313131),
+        'events':('Akce a workshopy',
+            'Najdi termín, podmínky účasti a přihlášení v přehledu akcí.\n\n'
+            'Chceš uspořádat vlastní workshop? Připrav návrh a předej jej týmu ke schválení.',ACCENT),
+        'challenges':('Výzvy & praktický trénink',
+            '**Vyber zadání. Vyřeš ho. Získej zpětnou vazbu.**\n\n'
+            'Ve studijních trasách najdeš základy i případové studie. Praktický trénink můžeš opakovat s okamžitou kontrolou výsledků.\n\n'
+            '*Pracuj pouze ve vlastním nebo výslovně povoleném izolovaném prostředí. Řešení odevzdávej neveřejně.*',ACCENT),
+        'knowledge':('Znalostní báze',
+            'Návody a ověřené zdroje k Linuxu, sítím, bezpečnosti, vývoji a kariéře v IT.\n\n'
+            'Hledej podle tématu nebo přidej vlastní materiál ke schválení. Kurzy a certifikační přípravu najdeš v CYLAB Learning.',0x313131),
+        'opportunities':('Příležitosti',
+            'Soutěže, vzdělávací programy, stáže a open-source projekty.\n\n'
+            '**Před přihlášením** si zkontroluj termín, cenu a podmínky pořadatele. Přihlášení probíhá u původního organizátora.',ACCENT),
+        'labaccess':('Open Lab',
+            'Potřebuješ izolované prostředí pro výuku nebo schválený technický projekt?\n\n'
+            'V žádosti popiš účel, požadované zdroje a předpokládanou dobu využití. Tým posoudí kapacitu a bezpečnost.\n\n'
+            '*Žádost sama o sobě neuděluje přístup. Neposílej přihlašovací údaje.*',ACCENT),
+    }
+    title,body,color=entries[key]
+    return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
+
+
 def old_entry_embeds(key):
-    # Exact shipped copy, including pre-brand palette, for safe in-place refresh.
+    # Exact shipped copy across releases (pre-brand, pre-CYLAB, 9f2cdd2) for safe in-place refresh.
     if key=='desk':
         original=legacy_desk_embed()
         old=original.copy();old.color=discord.Color(0xE6C57C)
-        return [original,old]
+        v2_copy=(
+            'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu pod zprávou.\n\n'
+            '**Pomoc a dotazy**\n'
+            'Role, přístup do kanálů, orientace na serveru.\n\n'
+            '**Bezpečnost a moderace**\n'
+            'Obtěžování, podvod, porušení pravidel nebo citlivé hlášení.\n\n'
+            '**Spolupráce**\n'
+            'Školy, přednášející, společné projekty a workshopy.\n\n'
+            '**Laboratoř a přístup**\n'
+            'Žádost o izolované prostředí nebo pomoc s laboratorním přístupem.\n\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            '*Po odeslání formuláře vznikne soukromý kanál. Uvidíš jej ty, pověření moderátoři, bot a správci; odborný tým pouze po tvém souhlasu. Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.*\n\n'
+            f'Běžné technické otázky: <#{CHANNELS["help"]}>.'
+        )
+        v2=embed('Community Desk | Jak ti můžeme pomoci?',v2_copy,ACCENT,'COMMUNITY SERVICES / 01')
+        return [original,old,v2]
+    if key=='rules':
+        base_rules=(
+            '*Pro všechny členy serveru, včetně členů týmu.*\n\n'
+            '`01`　**Respektuj ostatní.** Nesouhlas je v pořádku, obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
+            '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního sexuálního obsahu.\n\n'
+            '`03`　**Chraň soukromí.** Bez oprávnění nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace.\n\n'
+            '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří pouze do vlastních nebo výslovně povolených izolovaných prostředí, v dohodnutém rozsahu.\n\n'
+            '`05`　**Pracuj se zdroji.** Respektuj licence a odlišuj ověřené informace od domněnek.\n\n'
+            '`06`　**Nezneužívej jméno {brand}.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+            '`07`　Dodržuj **platné právní předpisy** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
+            '`08`　**Citlivá hlášení řeš neveřejně.** K oznámení problému slouží Community Desk, nikoliv veřejný spor v chatu.\n\n'
+            '`09`　Moderátorská opatření musí být **přiměřená okolnostem**. Rozhodnutí lze nechat přezkoumat.\n\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            '*Při porušení pravidel se postupuje podle závažnosti případu; nikoli podle pevného počtu prohřešků.*'
+        )
+        r_cylab=embed('Pravidla serveru',base_rules.format(brand='CYLAB'),ACCENT,'ENTRY / RULES')
+        r_cylab.set_author(name='CYLAB  /  Community Safety')
+        r_poly=embed('Pravidla serveru',base_rules.format(brand='Polygonu'),ACCENT,'ENTRY / RULES')
+        r_poly.set_author(name='POLYGON  /  Community Safety')
+        return [r_cylab,r_poly]
     previous={
         'welcome':('Vítej v Polygonu','Otevřená česko-slovenská technologická komunita, bezplatné vzdělávání, výzvy a otevřená laboratoř. Vyber si další krok níže.',ACCENT),
         'ideas':('Komunitní návrhy','Prohlédni si návrhy, hlasuj a navrhni zlepšení Polygonu.',0x313131),
@@ -1327,10 +1409,10 @@ def old_entry_embeds(key):
         'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
         'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
     }
-    if key=='directory':return [pre_cylab_entry(key)]
+    if key=='directory':return [cylab_v1_entry(key),pre_cylab_entry(key)]
     if key not in previous:return []
     title,body,color=previous[key];section='ENTRY / '+key.upper()
-    result=[embed(title,body,color,section),pre_cylab_entry(key)]
+    result=[embed(title,body,color,section),pre_cylab_entry(key),cylab_v1_entry(key)]
     if key in old:result.append(embed(title,old[key],0xE6C57C,section))
     return result
 
@@ -1340,7 +1422,7 @@ ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
     {'desk':desk_embed,'rules':rules_embed,**{k:(lambda key=k:public_entry(key)) for k in ('welcome','ideas','events','challenges','knowledge','opportunities','labaccess','directory')}},
     {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED,'knowledge':KNOWLEDGE_SEED,
      'opportunities':'Přehled ověřených příležitostí CYLAB.'},
-    brands={'welcome':'symbol','labaccess':'symbol','challenges':'symbol','rules':'symbol','directory':'symbol'},
+    brands={k:'banner:'+k for k in ('welcome','rules','directory','ideas','events','challenges','knowledge','opportunities','labaccess')},
     legacy_embeds=old_entry_embeds)
 CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,
