@@ -267,10 +267,11 @@ class SparkIntelligenceTests(unittest.TestCase):
             sent_views = []
             async def send_msg(*, view, ephemeral, allowed_mentions):
                 sent_views.append(view)
-            inter = SimpleNamespace(guild=guild, user=owner, response=SimpleNamespace(send_message=send_msg))
+            inter = SimpleNamespace(guild=guild, user=owner, response=SimpleNamespace(defer=AsyncMock(),send_message=send_msg),followup=SimpleNamespace(send=send_msg))
 
             # Turning ON via /spark rezim potvrdit:True triggers dynamic worker sync!
             await grp.get_command('rezim').callback(inter, True, True)
+            inter.response.defer.assert_awaited_once_with(ephemeral=True,thinking=True)
             self.assertEqual(sync_calls, [True])
             self.assertTrue(svc.effective_config()['enabled'])
 

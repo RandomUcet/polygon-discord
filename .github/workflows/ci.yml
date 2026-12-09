@@ -8,6 +8,7 @@ jobs:
   bot:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ['3.11', '3.12', '3.13', '3.14']
     steps:
