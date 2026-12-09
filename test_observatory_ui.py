@@ -81,12 +81,15 @@ class PublicationDesignTests(unittest.TestCase):
     def test_security_unknown_severity_and_source(self):
         from observatory_ui import format_auto_embed
         e=format_auto_embed(self.row('security'))
-        self.assertEqual(e.author.name,'CYLAB Security Radar')
+        self.assertEqual(e.author.name,'CYLAB | Security Radar')
         self.assertEqual(e.color.value,0xAB400D)
         fields={f.name:f.value for f in e.fields}
-        self.assertIn('Závažnost podle zdroje',fields)
+        self.assertEqual(fields['Závažnost podle zdroje'],'Neuvedeno zdrojem')
         self.assertIn('https://example.org/article',fields['Zdroj'])
-        self.assertNotIn('Kategorie',{f.name for f in format_auto_embed(self.row('brief')).fields})
+        brief=format_auto_embed(self.row('brief'))
+        self.assertNotIn('Kategorie',{f.name for f in brief.fields})
+        self.assertEqual(brief.fields,[])
+        self.assertIn('https://example.org/article',brief.description)
     def test_digest_no_empty_or_invented_count(self):
         from observatory_ui import format_daily_digest
         self.assertIsNone(format_daily_digest('2026-12-09',[]))

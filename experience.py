@@ -24,11 +24,11 @@ SERVICES={
 STATUS={'open':'Čeká na převzetí','active':'V řešení','waiting':'Čeká na žadatele','review':'Předáno k posouzení'}
 TRANSITIONS={'open':{'active'},'active':{'waiting','review','open'},'waiting':{'active','review','open'},'review':{'active','waiting','open'}}
 EDITORIAL={
- 'news':('Bulletin','Oficiální informace Polygonu, změny komunity a důležitá oznámení.'),
- 'brief':('Polygon Brief','Technologické novinky s vysvětlením, proč jsou důležité.'),
- 'security':('Security Radar','Ověřené bezpečnostní informace, kontext a doporučené obranné kroky.'),
+ 'news':('Directorate','Oficiální oznámení komunity CYLAB, organizační změny a důležitá rozhodnutí.'),
+ 'brief':('Observatory','Technologické novinky z ověřených zdrojů s českým kontextem.'),
+ 'security':('Security Radar','Ověřené bezpečnostní informace, dopad a doporučené obranné kroky.'),
  'journal':('Lab Journal','Technický deník: co jsme postavili, ověřili nebo opravili.'),
- 'events':('Polygon Events','Akce s termínem, podmínkami účasti a odkazem na pořadatele.'),
+ 'events':('Events','Komunitní akce s termínem, kapacitou a podmínkami účasti.'),
  'labaccess':('Open Lab','Podmínky a dostupnost schválených laboratorních aktivit.'),
 }
 

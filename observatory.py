@@ -623,7 +623,7 @@ class Observatory:
             available={r['id']:r for r in self.digest_items(feed,now)}
             if not set(ids)<=available.keys():raise ValueError('Podnět nepatří do vybraného týdne nebo zdroje.')
             rows=[available[k] for k in ids]
-            label='Security Radar' if SOURCES[feed][1]=='security' else 'Polygon Brief'
+            label='Security Radar' if SOURCES[feed][1]=='security' else 'Observatory'
             date=lambda t:dt.datetime.fromtimestamp(t,dt.timezone.utc).strftime('%d.%m.%Y')
             title=f'{label} | Týden {date(start)}–{date(end-1)}'
             lines=[context,'','**Výběr ze zdroje — nikoli úplný soupis**']

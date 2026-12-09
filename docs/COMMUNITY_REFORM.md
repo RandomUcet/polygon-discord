@@ -82,3 +82,6 @@ Antigravity PR #40 converts the existing six administrative tabs and confirmatio
 
 ## Self-role REST checks
 Profile role changes use raw member role IDs and raw channel overwrites from fresh REST responses, including unresolved cached subjects. Unknown roles, missing ACL snapshots, duplicate channels and mismatched identities stop the operation. A timed-out or rejected write is read back once, never blindly retried. No live role or channel changes are performed by development/tests.
+
+## Public publication integration
+Integrates Antigravity PR #41 with the newer role-governance changes. Owner-provided production screenshot on 2026-12-09 confirms previous runtime had all 10 panels attached at last check (not end-to-end testing or new candidate acceptance). Production activation of verification, Administrator removal, live acceptance and Spark remain separate gates. No changes to audit channels or audit webhook policy.
