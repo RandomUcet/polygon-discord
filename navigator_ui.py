@@ -105,8 +105,8 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'events' in visible or 'opportunities' in visible:
                 field('Akce a příležitosti','**/akce prehled** · **/akce prilezitosti** · **/akce discord** · **/akce upozorneni**',link(objects,'events','opportunities'))
             field('Novinky a Security Radar','**/observatory novinky** — technologické aktuality a bezpečnostní přehledy.')
-            if 'suggestions' in visible:
-                field('Nápady komunity','**/napady prehled** · **/napady pridat**',link(objects,'suggestions'))
+            if visible&{'suggestions','general'}:
+                field('Nápady komunity','**/napady prehled** · **/napady pridat**',link(objects,'suggestions') if 'suggestions' in visible else None)
             if visible&{'show','discussion','development','general'}:
                 field('Starboard','**/oceneni prehled** · **/oceneni moje** · kontextové menu *Nominovat do Starboardu*.')
             if active:

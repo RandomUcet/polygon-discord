@@ -6,15 +6,16 @@ fresh REST preflight and typed owner/operator confirmation are mandatory.
 import argparse,asyncio,getpass,logging,os,sys,signal,subprocess,re
 import discord
 from pathlib import Path
-from core import GUILD,snowflake
+from core import GUILD,PUBLISH,snowflake
 from recovery import verify,validate_state,validate_installer,digest,read_json,DATABASES
 from runtime_lock import exclusive_runtime
 from prepare_upgrade import verify_candidate
 
-PUBLISH_KEYS={'brief','security','journal','events','news','labaccess'}
+PUBLISH_KEYS=set(PUBLISH)
 PUBLISH_MISSING={'send_messages','embed_links','attach_files'}
 
-FOUNDATION={'live','members','online','cases','ticketlog','panel','panel_message'}
+# CYLAB LIVE stats channels (live/members/online) are retired in favor of Identity & Presence.
+FOUNDATION={'cases','ticketlog','panel','panel_message'}
 
 def validate_target(guild,confirmation,installer,data,snapshot,rehearsal,service=False):
     guild=snowflake(guild)

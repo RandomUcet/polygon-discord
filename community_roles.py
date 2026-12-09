@@ -1,17 +1,9 @@
 """Conservative self-role policy, independent of Discord transport."""
 from dataclasses import dataclass
 
-# Fixed subset of installer/roles.json: self-assignment of SYSTEM roles is forbidden.
-# Names here are stable installer map keys, not live Discord display names.
-GROUPS={
- 'affiliation':('Kdo jsem',('Student · SŠ','Student · VŠ','Educator','IT Professional','Researcher','Career Starter','Enthusiast')),
- 'security':('Bezpečnost a sítě',('Cybersecurity','Networking','OSINT','DFIR','Red Team','Blue Team','Threat Intelligence','GRC & Compliance','Cryptography','Digital Privacy')),
- 'engineering':('Systémy a vývoj',('Linux','Software Development','DevOps & Cloud','Virtualization','Homelab','Hardware','UI/UX Design','Web Development','Game Development','Data Engineering','System Administration','Telecommunications')),
- 'science':('Data, věda a společnost',('Artificial Intelligence','Machine Learning','Robotics','Electronics & IoT','Data Science','Technology Law','Project Management','Technology Policy','Space Technology')),
- 'notifications':('Odebíraná oznámení',('Notify · Announcements','Notify · Security Alerts','Notify · Tech News','Notify · CTF & Challenges','Notify · Workshops & Talks','Notify · Opportunities','Notify · Community Events','Notify · CzechCybertron','Notify · Open Source','Notify · Lab Updates','Notify · Surveys')),
-}
-ALLOWED=frozenset(name for _,names in GROUPS.values() for name in names)
-# Compact curated subset exposed first in /role (~21 meaningful profile choices; full GROUPS stays available for managing existing roles).
+# Canonical 21-role compact self-role catalog for the physically reduced 39-role topology.
+# Legacy pre-pruning self-roles remain in LEGACY_EXTRA_ALLOWED so existing members on
+# unpruned guilds can still remove them cleanly without failing permission audits on pruned servers.
 COMPACT_GROUPS={
  'affiliation':('Kdo jsem',('Student · SŠ','Student · VŠ','Educator','IT Professional','Enthusiast')),
  'security':('Bezpečnost a sítě',('Cybersecurity','Networking','Red Team','Blue Team','OSINT')),
@@ -19,6 +11,18 @@ COMPACT_GROUPS={
  'notifications':('Oznámení',('Notify · Announcements','Notify · Security Alerts','Notify · Tech News','Notify · CTF & Challenges','Notify · Community Events')),
 }
 COMPACT_ALLOWED=frozenset(name for _,names in COMPACT_GROUPS.values() for name in names)
+LEGACY_GROUPS={
+ 'affiliation':('Kdo jsem',('Student · SŠ','Student · VŠ','Educator','IT Professional','Researcher','Career Starter','Enthusiast')),
+ 'security':('Bezpečnost a sítě',('Cybersecurity','Networking','OSINT','DFIR','Red Team','Blue Team','Threat Intelligence','GRC & Compliance','Cryptography','Digital Privacy')),
+ 'engineering':('Systémy a vývoj',('Linux','Software Development','DevOps & Cloud','Virtualization','Homelab','Hardware','UI/UX Design','Web Development','Game Development','Data Engineering','System Administration','Telecommunications')),
+ 'science':('Data, věda a společnost',('Artificial Intelligence','Machine Learning','Robotics','Electronics & IoT','Data Science','Technology Law','Project Management','Technology Policy','Space Technology')),
+ 'notifications':('Odebíraná oznámení',('Notify · Announcements','Notify · Security Alerts','Notify · Tech News','Notify · CTF & Challenges','Notify · Workshops & Talks','Notify · Opportunities','Notify · Community Events','Notify · CzechCybertron','Notify · Open Source','Notify · Lab Updates','Notify · Surveys')),
+}
+GROUPS=COMPACT_GROUPS
+LEGACY_ALLOWED=frozenset(name for _,names in LEGACY_GROUPS.values() for name in names)
+LEGACY_EXTRA_ALLOWED=LEGACY_ALLOWED-COMPACT_ALLOWED
+ALLOWED=COMPACT_ALLOWED
+ALL_SELF_ROLES=LEGACY_ALLOWED
 LABELS={
  'Educator':'Pedagog','IT Professional':'IT profesionál','Researcher':'Výzkumník','Career Starter':'Na začátku kariéry','Enthusiast':'Nadšenec',
  'Cybersecurity':'Kyberbezpečnost','Networking':'Počítačové sítě','Threat Intelligence':'Threat Intelligence','Digital Privacy':'Digitální soukromí',

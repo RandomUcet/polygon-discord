@@ -599,10 +599,10 @@ class TopologyMigrationTests(unittest.TestCase):
         # Add an unknown live role to verify detection
         guild.roles_by_id[999999999999999999] = FakeRole(999999999999999999, 'Legacy Unmapped', position=2, guild=guild)
         audit = audit_role_catalog(role_map, guild.roles_by_id, guild.channels_by_id)
-        self.assertEqual(audit['catalog_total'], 94)
+        self.assertEqual(audit['catalog_total'], 39)
         self.assertEqual(audit['delete_count'], 0)
-        self.assertEqual(len(audit['decorative_separators']), 8)
-        self.assertIn('Pizza Division', [r['name'] for r in audit['novelty_roles']])
+        self.assertEqual(len(audit['decorative_separators']), 0)
+        self.assertEqual(audit['novelty_roles'], [])
         unmanaged_unknown = [r for r in audit['unknown_live_roles'] if not r['managed']]
         self.assertEqual([r['name'] for r in unmanaged_unknown], ['Legacy Unmapped'])
 

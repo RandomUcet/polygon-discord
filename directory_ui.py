@@ -28,7 +28,7 @@ DIRECTORY_SECTIONS = {
             ('rules', 'Pravidla komunity, bezpečnost laboratoře a právo na odvolání.'),
             ('directory', 'Tento přehled kanálů a rozcestník všech služeb CYLAB.'),
             ('news', 'Oficiální oznámení CYLAB a důležité provozní změny.'),
-            ('general', 'Hlavní komunitní diskuse, představování a každodenní témata.'),
+            ('general', 'Hlavní komunitní diskuse, představování a každodenní témata (návrhy přes /napady).'),
             ('help', 'Technická poradna — fórum pro konkrétní otázky (jeden problém na vlákno).'),
             ('suggestions', 'Komunitní návrhy na zlepšení CYLAB a hlasování členů.'),
             ('lobby', 'Hlavní hlasová místnost a vstupní bod pro Dynamic Voice.'),
@@ -46,11 +46,11 @@ DIRECTORY_SECTIONS = {
         ),
     ),
     'lab': (
-        'Laboratoř a projekty',
-        'Sdílený vývoj, ukázky tvorby, technický deník a izolovaná laboratoř.',
+        'Projekty a laboratoř',
+        'Sdílený vývoj, ukázky tvorby, CzechCybertron a technický deník.',
         SIGNAL_ORANGE,
         (
-            ('projects', 'Fórum projektů — hledání týmu, ukázky (Showcase), vývoj a CzechCybertron.'),
+            ('projects', 'Fórum projektů — hledání týmu, ukázky (Showcase), vývoj, Lab Journal a CzechCybertron.'),
             ('journal', 'Lab Journal — veřejný technický deník infrastruktury, experimentů a poučení.'),
             ('labaccess', 'Open Lab — pravidla a žádosti o izolované výukové prostředí CYLAB.'),
         ),

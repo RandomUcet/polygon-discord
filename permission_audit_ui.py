@@ -62,7 +62,10 @@ async def audit(g,bot_id,mapped,channels,state,desk):
         bits=effective(roles,g.id,assigned,bot_id,acls[cid])
         finding('kanály',key,missing(bits,flags))
     # Parent identity matters: permissions on a relocated managed object are not enough.
-    for child,parent in [('ticketlog','cases'),('members','live'),('online','live'),('voice_entry','voice_category')]:
+    parent_checks=[('ticketlog','cases'),('voice_entry','voice_category')]
+    if any(state.get(k) for k in ('live','members','online')):
+        parent_checks.extend([('members','live'),('online','live')])
+    for child,parent in parent_checks:
         c=by_id.get(state.get(child))
         if c is not None and (not state.get(parent) or c.category_id!=state.get(parent)):
             finding('kanály',child,('nesprávná rodičovská kategorie',))

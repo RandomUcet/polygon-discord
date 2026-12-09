@@ -1,13 +1,14 @@
 """Explicit nominations and consent; no message-content intent or copying."""
 import discord
 from discord import app_commands
-from recognition import SOURCE_KEYS,THRESHOLD,parse_link
+from recognition import SOURCE_KEYS,FORUM_SOURCE_KEYS,LEGACY_SOURCE_KEYS,THRESHOLD,parse_link
 from design import GOLD,validate_embed
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=app_commands.Group(name='oceneni',description='Starboard: hodnotné příspěvky komunity')
     none=discord.AllowedMentions.none()
-    sources={channels[k] for k in SOURCE_KEYS if k in channels}
+    text_sources={channels[k] for k in (*SOURCE_KEYS,*LEGACY_SOURCE_KEYS) if k in channels}
+    forum_sources={channels[k] for k in FORUM_SOURCE_KEYS if k in channels}
     team={roles[k] for k in ('Administrator','Moderator','Community Manager') if k in roles}
     def eligible(i):
         return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending and not i.user.is_timed_out()
@@ -18,14 +19,20 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def ack(i):
         if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
     async def source(i,cid,mid,author=None,cache=None):
-        if cid not in sources:raise ValueError('Nominovat lze jen příspěvky z vybraných veřejných textových kanálů.')
+        if cid not in text_sources and not forum_sources:
+            raise ValueError('Nominovat lze jen příspěvky z vybraných veřejných kanálů a fór.')
         c=cache.get(cid) if cache is not None else None
         if c is None:
             c=await bot.fetch_channel(cid)
             if cache is not None:cache[cid]=c
-        if not isinstance(c,discord.TextChannel) or c.guild.id!=guild.id:raise ValueError('Zdroj není dostupný.')
+        if isinstance(c,discord.TextChannel) and cid in text_sources and c.guild.id==guild.id:
+            perm_target=c
+        elif isinstance(c,discord.Thread) and c.parent_id in forum_sources and c.guild.id==guild.id and not getattr(c,'is_private',lambda:False)():
+            perm_target=c
+        else:
+            raise ValueError('Nominovat lze jen příspěvky z vybraných veřejných kanálů a fór.')
         for who in (i.guild.default_role,i.user,i.guild.me):
-            p=c.permissions_for(who)
+            p=perm_target.permissions_for(who)
             if not p.view_channel or not p.read_message_history:raise ValueError('Zdroj není veřejně přístupný.')
         m=await c.fetch_message(mid)
         if m.author.bot or m.webhook_id is not None or m.type not in (discord.MessageType.default,discord.MessageType.reply):

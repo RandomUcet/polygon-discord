@@ -100,7 +100,7 @@ class CYLAB(discord.Client):
                     if not panels_complete(self.panel_results):LOG.warning('Některé panely nejsou ověřeny nebo byly zachovány na žádost správce. Zkontroluj /stav.')
                     await GUARD.refresh_invites(g)
                     self.installed=True
-            if not stats.is_running():stats.start()
+            if has_legacy_stats() and not stats.is_running():stats.start()
             if not presence_worker.is_running():presence_worker.start()
             if not profile_worker.is_running():profile_worker.start()
             if not audit_worker.is_running():audit_worker.start()
@@ -164,12 +164,13 @@ PUBLISHERS=PublicationHooks(bot,STATE,CHANNELS)
 async def sync_all_panels(g):
     bot.panel_results.clear();bot.panel_checked_at=None
     bot.panel_results['desk']=await setup(g)
-    checks=(
+    checks=[
         ('welcome',lambda:sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView)),
-        ('ideas',lambda:sync_ideas_panel(bot,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)),
         ('events',lambda:sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel)),
         ('challenges',lambda:sync_challenge_panel(bot,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel)),
-    )
+    ]
+    if 'suggestions' in CHANNELS:
+        checks.insert(1,('ideas',lambda:sync_ideas_panel(bot,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)))
     for name,check in checks:
         try:bot.panel_results[name]=await asyncio.wait_for(check(),timeout=30)
         except asyncio.TimeoutError:bot.panel_results[name]='timeout'
@@ -178,6 +179,8 @@ async def sync_all_panels(g):
         # setup() owns panel_message and is the authoritative Community Desk check.
         # Preserve any old entry_desk message without replacing the canonical result.
         if key=='desk':continue
+        mapped_ch=ENTRY_PANELS.CHANNEL_MAP.get(key,key)
+        if mapped_ch not in CHANNELS:continue
         status=await ENTRY_PANELS.existing(g,key)
         if status is not None:bot.panel_results[key]=status
         else:bot.panel_results.setdefault(key,'not-configured')
@@ -246,9 +249,7 @@ async def setup(g):
         if k not in ('feedback',) and not isinstance(g.get_channel(CHANNELS[k]),(discord.TextChannel,discord.ForumChannel)):raise RuntimeError('Chybí viditelný kanál '+k)
     feedback=g.get_channel(CHANNELS['feedback'])
     if not isinstance(feedback,discord.CategoryChannel):raise RuntimeError('Chybí Community Desk')
-    live_name='━━・📊 CYLAB LIVE・━━';live=await ensure(g,'live',discord.CategoryChannel,live_name,lambda:g.create_category(live_name,overwrites=public_ows(g),position=0,reason='CYLAB live'))
-    for key,name in stat_names(None,None).items():
-        await ensure(g,key,discord.VoiceChannel,name,lambda:g.create_voice_channel(name,category=live,overwrites=public_ows(g,True),reason='CYLAB statistics'),live)
+    # CYLAB LIVE stats voice channels are retired in favor of Identity & Presence; never create them.
     private_name='━━・🎫 COMMUNITY CASES・━━';cases=await ensure(g,'cases',discord.CategoryChannel,private_name,lambda:g.create_category(private_name,overwrites=private_ows(g),reason='CYLAB private cases'))
     log_name='「📋」ticket-log';log=await ensure(g,'ticketlog',discord.TextChannel,log_name,lambda:g.create_text_channel(log_name,category=cases,overwrites=private_ows(g),reason='CYLAB case metadata'),cases)
     panel_name='「🎫」otevřít-ticket';panel=await ensure(g,'panel',discord.TextChannel,panel_name,lambda:g.create_text_channel(panel_name,category=feedback,overwrites=public_ows(g),reason='CYLAB support desk'),feedback)
@@ -282,17 +283,22 @@ def verify_private(g,ch,requester=None):
     for target_id in expected-{g.default_role.id}:
         if not all(getattr(actual[target_id],k) is True for k in ('view_channel','send_messages','read_message_history')):raise RuntimeError('Chybí explicitní soukromý přístup')
 
+def has_legacy_stats():
+    return all(STATE.get(k) for k in ('live','members','online'))
+
 @tasks.loop(minutes=10)
 async def stats():
-    if bot.installed and bot.is_ready():await HEALTH.run('stats',update_stats)
+    if bot.installed and bot.is_ready() and has_legacy_stats():await HEALTH.run('stats',update_stats)
 
 async def update_stats():
+    if not has_legacy_stats():return
     g=bot.get_guild(GUILD_ID)
     if g is None or g.unavailable:raise RuntimeError('Guild unavailable')
+    if not isinstance(g.get_channel(STATE.get('live')),discord.CategoryChannel):return
     fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
     for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
         c=g.get_channel(STATE.get(k))
-        if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):raise RuntimeError('Statistics channel unavailable')
+        if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):return
         if c.name!=name:await c.edit(name=name,reason='CYLAB statistics')
 
 async def respond(i,text):
@@ -405,7 +411,7 @@ def legacy_desk_embed():
     for service in SERVICES.values():
         e.add_field(name=f'{service.emoji}  {service.title}',value=f'{service.summary}\n*Příklady:* {service.examples}',inline=False)
     e.add_field(name='01 / Jak to probíhá',value='Výběr služby → formulář → soukromý kanál → převzetí moderátorem → vyřešení a uzavření. Reagujeme podle možností týmu; nejde o nepřetržitou pohotovost.',inline=False)
-    e.add_field(name='02 / Kdy ticket nepoužívat',value=f'Běžné odborné otázky patří do <#{CHANNELS["help"]}>. Veřejné nápady do <#{CHANNELS.get("suggestions",CHANNELS["general"])}>.',inline=False)
+    e.add_field(name='02 / Kdy ticket nepoužívat',value=f'Běžné odborné otázky patří do <#{CHANNELS["help"]}>. Veřejné nápady pošli přes **/napady pridat**'+(f' nebo v <#{CHANNELS["suggestions"]}>.' if 'suggestions' in CHANNELS else '.'),inline=False)
     e.add_field(name='03 / Soukromí a bezpečnost',value='Případ vidí žadatel, pověření moderátoři, bot a správci s oprávněním Administrator. U spolupráce a laboratoře lze výslovně přizvat odborný tým už ve formuláři. Neposílej hesla, tokeny ani citlivé osobní údaje. Při bezprostředním ohrožení kontaktuj příslušnou pomoc. Po uzavření zůstane soukromý kanál pouze pro čtení; lze jej znovu otevřít. Bot nevytváří přepis. Evidence obsahuje stav, důvody a hodnocení.',inline=False)
     return e
 
@@ -1164,7 +1170,7 @@ async def digest_worker():
 HEALTH=WorkerHealth()
 WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
 for name,interval,enabled in (
-    ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
+    ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,has_legacy_stats()),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
     ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
@@ -1269,13 +1275,19 @@ async def publish_rules(g):
 def public_entry(key):
     # Each public message is individually composed for its channel purpose under CYLAB.
     link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    links=lambda *ks:' · '.join(f'<#{CHANNELS[k]}>' for k in ks if k in CHANNELS)
     desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
     lab_open=CHALLENGES.lab_enabled()
+    lab_keys=('projects','journal','labaccess') if lab_open else ('projects','journal')
+    lab_refs=links(*lab_keys) or link('projects')
     lab_dir_line=(
-        f'### Laboratoř a projekty\n{link("projects")} · {link("journal")} · {link("labaccess")}\nSdílený vývoj, ukázky tvorby, technický deník a žádosti o Open Lab.\n\n'
-        if lab_open else
-        f'### Projekty a tvorba\n{link("projects")} · {link("journal")}\nSdílený vývoj, ukázky projektů a technický deník CYLAB.\n\n'
+        f'### Laboratoř a projekty\n{lab_refs}\nSdílený vývoj, ukázky tvorby, technický deník a žádosti o Open Lab.\n\n'
+        if lab_open and 'labaccess' in CHANNELS else
+        f'### Projekty a tvorba\n{lab_refs}\nSdílený vývoj, ukázky tvorby, CzechCybertron a technický deník CYLAB.\n\n'
     )
+    comm_refs=links('general','help','suggestions','lobby')
+    edu_refs=links('archive','challenges','brief','security','news')
+    net_refs=' · '.join(x for x in (links('opportunities','events'),desk_ref) if x)
     lab_body=(
         'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
         'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
@@ -1293,10 +1305,10 @@ def public_entry(key):
             f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
             '-# Nemusíš být expert. Základní komunitní vzdělávání je zdarma.',ACCENT),
         'directory':('Rozcestník CYLAB',
-            f'### Komunita\n{link("general")} · {link("help")} · {link("suggestions")} · {link("lobby")}\nKaždodenní diskuse, technická poradna, návrhy komunity a hlasové místnosti.\n\n'
-            f'### Vzdělávání a zpravodajství\n{link("archive")} · {link("challenges")} · {link("brief")} · {link("security")} · {link("news")}\nBezplatné kurzy, praktické výzvy, technologický výběr a Security Radar.\n\n'
+            f'### Komunita\n{comm_refs}\nKaždodenní diskuse, technická poradna a hlasové místnosti.\n\n'
+            f'### Vzdělávání a zpravodajství\n{edu_refs}\nBezplatné kurzy, praktické výzvy, technologický výběr a Security Radar.\n\n'
             +lab_dir_line+
-            f'### Příležitosti, akce a podpora\n{link("opportunities")} · {link("events")} · {desk_ref}\nInteraktivní přehled všech tobě dostupných kanálů otevřeš příkazem **/rozcestnik**.\n\n'
+            f'### Příležitosti, akce a podpora\n{net_refs}\nInteraktivní přehled všech tobě dostupných kanálů otevřeš příkazem **/rozcestnik**.\n\n'
             '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
         'ideas':('Komunitní návrhy',
             'Máš konkrétní nápad, jak CYLAB zlepšit? Popiš problém, koho se týká a navrhované řešení.\n\n'
