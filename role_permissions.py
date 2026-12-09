@@ -14,7 +14,8 @@ from launch_gate import launch
 
 LOG=logging.getLogger('cylab.role_permissions')
 NONE=discord.AllowedMentions.none()
-ADMIN_BITS=MANAGER_BITS|discord.Permissions(manage_channels=True,manage_guild=True,manage_roles=True,manage_webhooks=True,manage_guild_expressions=True).value
+# Discord API bit 30: MANAGE_GUILD_EXPRESSIONS (discord.py alias varies).
+ADMIN_BITS=MANAGER_BITS|discord.Permissions(manage_channels=True,manage_guild=True,manage_roles=True,manage_webhooks=True).value|(1<<30)
 GLOBAL_POLICY={k:0 for k in (*COMPACT_ALLOWED,'Founder','Directorate','Education Team','Events Team','Infrastructure','Honorary Member','Mentor','Contributor','Community','ACL · Editorial','ACL · Internal','ACL · CYLAB','ACL · CYRIS','ACL · EXCON','ACL · Beta Testing')}
 GLOBAL_POLICY.update(Administrator=ADMIN_BITS,Moderator=MODERATOR_BITS,**{'Community Manager':MANAGER_BITS})
 PRIVATE_ACCESS={
