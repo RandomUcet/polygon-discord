@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import discord
 from community_roles import GROUPS, COMPACT_GROUPS, label, mapped_roles, RoleFacts, validate_change
-from design import command_links,validate_embed
+from design import command_links,validate_embed,v2_text,v2_sep,v2_container,SIGNAL_ORANGE,GRAPHITE
 
 LOG=logging.getLogger('polygon.community')
 COLOR=0x313131
@@ -29,28 +29,60 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
     def current_ids(member):return {r.id for r in member.roles}
 
     def guide(i):
+        """Personal guide; do not suggest actions that the current gate denies."""
+        uid=i.user.id
         def links(*keys):
             visible=[]
             for key in keys:
                 if key not in channels:continue
                 c=i.guild.get_channel(channels[key])
-                if isinstance(c,(discord.TextChannel,discord.ForumChannel)) and c.id==channels[key] and c.guild.id==guild.id and c.permissions_for(i.user).view_channel:
+                if isinstance(c,(discord.TextChannel,discord.ForumChannel,discord.VoiceChannel)) and c.id==channels[key] and c.guild.id==guild.id and c.permissions_for(i.user).view_channel:
                     visible.append(c.mention)
-            return ' · '.join(visible) or '**/cylab**'
-        step5=(
-            f'`05`　Vlastní projekty a laboratorní žádosti: {links("projects","labaccess")}. Testuj jen povolené izolované cíle.\n\n'
-            if is_lab_open() else
-            f'`05`　Sdílené projekty a ukázky tvorby najdeš v {links("projects")}. Testuj jen vlastní nebo povolené cíle.\n\n'
-        )
-        copy=(
-            f'`01`　**Zorientuj se.** Pravidla a rozcestník: {links("rules","directory")}.\n\n'
-            '`02`　Vyber dobrovolné zájmové role přes **/role**. Nepřidělují odbornou kvalifikaci ani interní přístup.\n\n'
-            f'`03`　Zapoj se v {links("general","projects","lobby")}. Představení je dobrovolné.\n\n'
-            f'`04`　Kurzy a praktické úlohy najdeš v {links("archive","challenges")}; s konkrétním problémem pomůže {links("help")}.\n\n'
-            +step5+
-            '*Citlivý problém řeš soukromě přes **/ticket**. Nesdílej osobní údaje ani hesla.*'
-        )
-        return validate_embed(embed('První kroky',command_links(copy,getattr(bot,'command_ids',{})),COLOR,'COMMUNITY / START'))
+            return ' · '.join(visible)
+        def copy(text):return command_links(text,getattr(bot,'command_ids',{}))
+        pending=getattr(i.user,'pending',False)
+        ready=eligible(i)
+        view=discord.ui.LayoutView(timeout=300)
+        items=[v2_text('-# CYLAB / VSTUP\n## '+('Začni v CYLAB' if ready else 'Dokonči vstup do CYLAB'))]
+        rules=links('rules')
+        if rules:items.append(v2_text('**Pravidla**\n'+rules))
+        if pending:
+            items.append(v2_text('Nejdřív dokonči nativní vstupní obrazovku Discordu a přijmi pravidla serveru.'))
+        elif i.user.is_timed_out():
+            items.append(v2_text('Účet má dočasně omezené interakce. Po skončení omezení otevři průvodce znovu.'))
+        elif not ready:
+            welcome=links('welcome')
+            items.append(v2_text('**Ověření přístupu**\n'+('Otevři '+welcome+' a použij ověřovací panel.' if welcome else 'Ověřovací kanál není dostupný. Kontaktuj Community Desk.')))
+        else:
+            items.append(v2_text(copy('**Zorientuj se**\n'+(links('directory','general','help') or 'Otevři **/cylab** pro aktuálně dostupné služby.'))))
+            study=links('archive','challenges')
+            if study:items.append(v2_text('**Vzdělávání a výzvy**\n'+study))
+            projects=links('projects',*(['labaccess'] if is_lab_open() else []),'lobby')
+            if projects:items.append(v2_text('**Projekty a komunita**\n'+projects))
+            if available:items.append(v2_text(copy('**Zájmy a odběry**\nVyber dobrovolné role přes **/role**. Neudělují interní přístup ani kvalifikaci.')))
+        items.extend([v2_sep(),v2_text(copy('**Potřebuješ pomoc?**\nSoukromou žádost otevři přes **/ticket**. Neposílej hesla ani tokeny.'))])
+        buttons=[]
+        if ready and open_navigator:
+            nav=discord.ui.Button(label='Otevřít CYLAB',style=discord.ButtonStyle.primary)
+            async def nav_cb(ev):
+                if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přístup se změnil. Otevři průvodce znovu.')
+                await open_navigator(ev)
+            nav.callback=nav_cb;buttons.append(nav)
+        if ready and available:
+            roles_btn=discord.ui.Button(label='Zájmy a odběry',style=discord.ButtonStyle.secondary)
+            async def roles_cb(ev):
+                if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přístup se změnil. Otevři průvodce znovu.')
+                await open_roles(ev)
+            roles_btn.callback=roles_cb;buttons.append(roles_btn)
+        refresh=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.secondary)
+        async def refresh_cb(ev):
+            if ev.user.id!=uid or not check_guild(ev) or ev.user.bot:return await respond(ev,'Průvodce není dostupný.')
+            await ev.response.edit_message(view=guide(ev),allowed_mentions=none)
+            view.stop()
+        refresh.callback=refresh_cb;buttons.append(refresh)
+        items.append(discord.ui.ActionRow(*buttons))
+        view.add_item(v2_container(*items,accent=SIGNAL_ORANGE if ready else GRAPHITE))
+        return view
 
     def profile(member):
         owned=current_ids(member)
@@ -201,14 +233,6 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
         def __init__(self,uid,show_all=False):
             super().__init__(timeout=180)
             self.add_item(CategorySelect(uid,show_all=show_all))
-            toggle=discord.ui.Button(
-                label='Základní výběr' if show_all else 'Všechny oblasti (rozšířené role)',
-                style=discord.ButtonStyle.secondary,row=1)
-            async def flip(i):
-                if i.user.id!=uid or not eligible(i):return await respond(i,'Tento výběr není dostupný.')
-                self.stop()
-                await i.response.edit_message(content=None,embed=roles_card(),view=CategoryView(uid,show_all=not show_all),allowed_mentions=none)
-            toggle.callback=flip;self.add_item(toggle)
 
     class WelcomeView(discord.ui.View):
         """Public persistent entry point; all personal content is ephemeral."""
@@ -216,19 +240,19 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
         @discord.ui.button(label='Jak začít',style=discord.ButtonStyle.primary,custom_id='polygon:community:start:v1')
         async def start(self,i,button):
             if not check_guild(i) or i.user.bot:return await respond(i,'Pouze na CYLAB.')
-            await i.response.send_message(embed=guide(i),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
+            await i.response.send_message(view=guide(i),ephemeral=True,allowed_mentions=none)
         @discord.ui.button(label='Vybrat role',style=discord.ButtonStyle.secondary,custom_id='polygon:community:roles:v1')
         async def role(self,i,button):await open_roles(i)
         @discord.ui.button(label='Otevřít CYLAB',style=discord.ButtonStyle.secondary,custom_id='polygon:community:navigator:v1')
         async def navigator(self,i,button):
-            if not check_guild(i) or i.user.bot or i.user.pending:return await respond(i,'Rozcestník je dostupný po dokončení vstupu.')
+            if not eligible(i):return await respond(i,'Rozcestník je dostupný po dokončení vstupu.')
             if open_navigator is None:return await respond(i,'Otevři /cylab.')
             await open_navigator(i)
 
     @bot.tree.command(name='zacni',description='Osobní průvodce prvními kroky na CYLAB',guild=guild)
     async def start_command(i:discord.Interaction):
-        if not check_guild(i):return await respond(i,'Pouze na CYLAB.')
-        await i.response.send_message(embed=guide(i),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
+        if not check_guild(i) or i.user.bot:return await respond(i,'Pouze na CYLAB.')
+        await i.response.send_message(view=guide(i),ephemeral=True,allowed_mentions=none)
 
     @bot.tree.command(name='role',description='Vybrat nebo odebrat dobrovolnou profilovou roli',guild=guild)
     async def role_command(i:discord.Interaction):await open_roles(i)

@@ -67,3 +67,6 @@ Preserve the existing audit and moderation category and all 17 individual audit 
 
 ## Verification readiness, read-only
 The owner-only /overeni kontrola command checks actual mapped retained public channels (including suggestions, journal and opportunities), stored Community ACLs, native onboarding protected role bypasses and aggregate member coverage. No audit or archive changes. It does not activate the production gate. The profile/role UI now honors the verification gate even via persistent welcome buttons and rechecks fresh membership before mutation; the entry guide remains accessible.
+
+## First steps UI
+The private /zacni guide and legacy welcome-panel entry button open a native Components V2 guide that distinguishes pending Discord onboarding, timed-out accounts, unverified members and eligible members. It never recommends inaccessible channels or restricted role/dashboard actions. Refresh rechecks the member and is bound to the original requester. The redundant expanded role-catalog toggle is removed because both catalogs are now identical. Existing persistent welcome controls and all audit channels are preserved.

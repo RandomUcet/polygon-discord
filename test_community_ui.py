@@ -76,8 +76,9 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         await self.command('zacni',i)
         args=i.response.send_message.call_args.kwargs
         self.assertTrue(args['ephemeral'])
-        self.assertIn('Zorientuj se',str(args['embed'].to_dict()))
-        self.assertIn('<#200>',str(args['embed'].to_dict()))
+        self.assertIsInstance(args['view'],discord.ui.LayoutView)
+        self.assertIn('Zorientuj se',str(args['view'].to_components()))
+        self.assertIn('<#200>',str(args['view'].to_components()))
 
     async def test_profile_only_voluntary_roles(self):
         i=self.interaction(user=self.make_member(10,[self.default,self.other,self.role(103,8),self.role(104,1)]))
@@ -158,7 +159,10 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
             i=self.interaction();await self.command(cmd,i)
             self.assertNotIn('view',i.response.send_message.call_args.kwargs)
         i=self.interaction();await self.command('zacni',i)
-        self.assertIn('embed',i.response.send_message.call_args.kwargs)
+        view=i.response.send_message.call_args.kwargs['view']
+        self.assertIn('Ověření přístupu',str(view.to_components()))
+        self.assertNotIn('Otevřít CYLAB',str(view.to_components()))
+        self.assertNotIn('**/role**',str(view.to_components()))
     async def test_verification_revoked_after_role_preview(self):
         i=self.interaction();view=await self.confirm_view(i)
         self.verified=False
@@ -210,7 +214,7 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         self.channels[200].permissions_for.return_value=discord.Permissions.none()
         self.bot.command_ids={'role':100000000000000001}
         i=self.interaction();await self.command('zacni',i)
-        card=str(i.response.send_message.call_args.kwargs['embed'].to_dict())
+        card=str(i.response.send_message.call_args.kwargs['view'].to_components())
         self.assertNotIn('<#200>',card);self.assertIn('<#201>',card)
         self.assertIn('</role:100000000000000001>',card)
     async def test_welcome_navigator_private_entry_and_pending_denial(self):
@@ -218,6 +222,18 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         i=self.interaction();await button.callback(i);self.nav.assert_awaited_once_with(i)
         j=self.interaction(user=self.make_member(10,[],pending=True));await button.callback(j)
         self.nav.assert_awaited_once()
+    async def test_guide_refresh_rechecks_gate_and_owner(self):
+        i=self.interaction();await self.command('zacni',i)
+        v=i.response.send_message.call_args.kwargs['view']
+        refresh=next(x for x in v.walk_children() if isinstance(x,discord.ui.Button) and x.label=='Obnovit')
+        j=self.interaction(user=self.make_member(11,[]));await refresh.callback(j)
+        j.response.edit_message.assert_not_awaited()
+        self.verified=False
+        k=self.interaction();await refresh.callback(k)
+        self.assertNotIn('Otevřít CYLAB',str(k.response.edit_message.call_args.kwargs['view'].to_components()))
+    async def test_no_duplicate_expanded_role_catalog(self):
+        i=self.interaction();await self.command('role',i)
+        self.assertEqual(len(i.response.send_message.call_args.kwargs['view'].children),1)
     async def test_role_picker_back_and_cancel(self):
         i=self.interaction()
         await self.command('role',i)
