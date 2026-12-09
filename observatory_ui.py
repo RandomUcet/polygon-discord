@@ -11,6 +11,7 @@ from design import (
     safe_text,validate_embed,v2_container,v2_text,v2_sep,v2_section,
 )
 from publication_hooks import PublicationHooks
+from spark_ui import format_enriched_observatory_embed
 
 LOG=logging.getLogger('polygon.observatory')
 
@@ -39,10 +40,11 @@ def link_view(url,label='Číst u zdroje'):
     return v
 
 class ObservatoryService:
-    def __init__(self,bot,guild,store,embed,respond,check_guild,target,enabled,channels=None,publishers=None):
+    def __init__(self,bot,guild,store,embed,respond,check_guild,target,enabled,channels=None,publishers=None,spark=None):
         self.bot,self.guild,self.store=bot,guild,store
         self.embed,self.respond,self.check_guild,self.target=embed,respond,check_guild,target
         self.enabled=enabled;self.channels=channels or {};self.lock=asyncio.Lock();self.publishers=publishers
+        self.spark=spark
         self.none=discord.AllowedMentions.none()
         self.store.recover_sending()
 
@@ -87,7 +89,9 @@ class ObservatoryService:
             for r in self.store.due_auto_publish(service):
                 if not self.store.claim_auto(r['id']):continue
                 try:
-                    m=await asyncio.wait_for(PublicationHooks.send(ch,hook,content=content,embed=format_auto_embed(r),allowed_mentions=allowed),timeout=20)
+                    cached_enr=self.spark.get_cached_enrichment(r) if self.spark is not None else None
+                    out_embed=format_enriched_observatory_embed(r,cached_enr) if cached_enr is not None else format_auto_embed(r)
+                    m=await asyncio.wait_for(PublicationHooks.send(ch,hook,content=content,embed=out_embed,allowed_mentions=allowed),timeout=20)
                     self.store.finish_auto(r['id'],m.id)
                     sent+=1
                 except Exception as exc:
