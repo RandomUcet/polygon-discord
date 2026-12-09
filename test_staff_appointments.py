@@ -10,6 +10,11 @@ class AppointmentPolicyTests(unittest.TestCase):
         self.assertEqual(plan_role({'Community Manager':2},'Community Manager',self.roles,{3},1,set()).id,2)
         self.assertNotIn('Community',POSITIONS)
         self.assertNotIn('Administrator',POSITIONS)
+    def test_existing_styled_role_name_preserves_id_binding(self):
+        self.roles[2].name='◆ Community Manager'
+        self.assertEqual(plan_role({'Community Manager':2},'Community Manager',self.roles,{3},1,set()).id,2)
+        self.roles[2].name='◆ Moderator'
+        with self.assertRaises(ValueError):plan_role({'Community Manager':2},'Community Manager',self.roles,{3},1,set())
     def test_privilege_and_hierarchy(self):
         self.roles[2].permissions=discord.Permissions(administrator=True)
         with self.assertRaises(ValueError):plan_role({'Community Manager':2},'Community Manager',self.roles,{3},1,set())

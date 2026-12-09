@@ -3,6 +3,7 @@ import asyncio
 import io
 import discord
 from discord import app_commands
+from role_names import matches_role_name
 
 # Coherent reduced organizational positions (zero redundant legacy team roles).
 POSITIONS=('Founder','Directorate','Community Manager','Moderator','Education Team','Events Team','Infrastructure',
@@ -21,7 +22,7 @@ def plan_role(role_map,position,roles,bot_ids,gid,target_ids):
     if position not in POSITIONS or not rid or rid==gid or list(role_map.values()).count(rid)!=1:
         raise ValueError('Funkce není dostupná.')
     role=roles.get(rid)
-    if role is None or role.managed or role.name!=position or role.position<=0 or role.permissions.value&~ROLE_CEILINGS.get(position,0):
+    if role is None or role.managed or not matches_role_name(position,role.name) or role.position<=0 or role.permissions.value&~ROLE_CEILINGS.get(position,0):
         raise ValueError('Role má neočekávanou identitu nebo privilegia.')
     if not (set(bot_ids)|set(target_ids)|{gid})<=roles.keys():raise ValueError('Role člena nelze ověřit.')
     rank=lambda r:(r.position,-r.id)

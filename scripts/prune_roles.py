@@ -6,6 +6,7 @@ import argparse,asyncio,getpass,json,os,sys
 from pathlib import Path
 import discord
 from core import GUILD,load_install,ROLE_KEYS
+from role_names import matches_role_name
 from production import validate_target,verify_revision,blocking_findings
 from preflight import inspect,ReadOnlyDesk,lab_is_paused
 from recovery import read_json
@@ -79,7 +80,7 @@ async def snapshot(guild,bot_id,rm,cm,state,rows,allow_assigned_separators):
         if r is None:
             result.append({'key':key,'id':rid,'status':'absent','findings':issues});continue
         count=members['counts'].get(rid,0)
-        if r.name!=row['name'] or r.name!=key:issues.append('identity_changed')
+        if r.name!=row['name'] or not matches_role_name(key,r.name):issues.append('identity_changed')
         if r.managed or r.permissions.value or getattr(r,'tags',None) is not None or rid==guild.id or rid in ids:
             issues.append('protected_or_privileged')
         if rank(r)>=rank(top):issues.append('above_bot')
