@@ -14,8 +14,9 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
     async def test_rotation_health_override_and_restore(self):
         await self.service.tick('Operational',21,3,now=0)
         self.assertIn('21',self.service.last.text)
-        await self.service.tick('Operational',21,3,now=30)
+        await self.service.tick('Operational',22,4,now=30)
         self.assertEqual(self.bot.change_presence.await_count,1)
+        self.assertIn('21',self.service.last.text)
         await self.service.tick('Operational',21,3,now=300)
         self.assertEqual(self.service.last.kind,'listening')
         self.store.manual(9,'playing','Vlastní aktivita')
@@ -35,6 +36,9 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('12345',self.service.last.text)
         await self.service.tick('Operational',12345,98765,now=900)
         self.assertNotIn('98765',self.service.last.text)
+        self.store.manual(9,'custom','Private guild text')
+        await self.service.tick('Operational',12345,98765,now=930)
+        self.assertNotIn('Private guild text',self.service.last.text)
     def test_health_and_brand(self):
         good={'x':{'state':'completed','last_success':1}}
         self.assertEqual(health_state(False,True,True,good,True),'Operational')
@@ -53,6 +57,8 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(c.desired(1,'manual','standard',datetime.date(2026,12,25))[0],'standard')
             self.assertEqual(c.desired(1,'auto',day=datetime.date(2027,2,1))[0],'standard')
             with self.assertRaises(ValueError):c.png('../outside.png')
+            cfg.unlink()
+            with self.assertRaises(ValueError):c.desired(1,'auto')
     async def test_profile_only_self_member_and_no_duplicate_write(self):
         image=S(key='approved-hash')
         calls=[]
@@ -70,6 +76,19 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.policy()['profile_fingerprint'],'fingerprint')
         self.assertEqual(guild.fetch_member.await_count,2)
         self.assertEqual(self.bot.fetch_guild.await_args.args,(1,))
+    async def test_slow_profile_does_not_block_health_presence(self):
+        started=asyncio.Event();release=asyncio.Event()
+        async def profile(p):
+            started.set();await release.wait()
+        self.store.update(8,'profile_policy','manual',profile_mode='manual',profile_key='standard')
+        self.service.profile=profile
+        task=asyncio.create_task(self.service.sync_profile())
+        await started.wait()
+        try:
+            await asyncio.wait_for(self.service.tick('Maintenance',0,0,now=0),timeout=1)
+            self.assertEqual(self.service.last.health,'Maintenance')
+        finally:
+            release.set();await task
     def test_manual_policy_persists_and_audits(self):
         self.store.manual(9,'custom','CYLAB test')
         self.assertEqual(IdentityStore(self.db,1).policy()['activity_text'],'CYLAB test')

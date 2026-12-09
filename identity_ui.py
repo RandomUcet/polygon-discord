@@ -2,7 +2,7 @@
 import asyncio
 import discord
 from discord import app_commands
-from identity import KINDS
+from identity import KINDS,GRAPHITE
 NONE=discord.AllowedMentions.none()
 
 def register(bot,guild,roles,service,respond,check_guild):
@@ -27,11 +27,22 @@ def register(bot,guild,roles,service,respond,check_guild):
     async def status(i:discord.Interaction):
         if not await guarded(i):return
         p=service.store.policy();last=service.last
-        e=discord.Embed(title='CYLAB | Identity & Presence',color=0x313131)
+        e=discord.Embed(title='CYLAB | Identity & Presence',color=GRAPHITE)
         e.add_field(name='Provozní stav',value=last.health if last else 'Dosud nezobrazen',inline=True)
         e.add_field(name='Aktivita',value=last.text if last else 'Čeká na první cyklus',inline=False)
         e.add_field(name='Režim profilu',value=p['profile_mode'],inline=True)
         e.add_field(name='Rotace',value='300 sekund · zdravotní stav má přednost',inline=False)
+        e.add_field(name='Profilové zápisy',value='Poslední požadavek <t:'+str(p['profile_attempt'])+':R>' if p['profile_attempt'] else 'Dosud žádný',inline=False)
+        await i.followup.send(embed=e,ephemeral=True,allowed_mentions=NONE)
+    @group.command(name='audit',description='Poslední změny identity a provozního stavu')
+    async def audit(i:discord.Interaction):
+        if not await guarded(i):return
+        rows=service.store.db.execute('SELECT actor,action,detail,created FROM identity_audit WHERE guild=? ORDER BY id DESC LIMIT 10',(service.store.guild,)).fetchall()
+        e=discord.Embed(title='CYLAB | Audit identity',color=GRAPHITE)
+        e.description='Posledních deset evidovaných změn a výsledků synchronizace.' if rows else 'Zatím žádné záznamy.'
+        for row in rows:
+            actor='Systém' if row['actor']=='system' else 'Účet '+str(row['actor'])
+            e.add_field(name=discord.utils.escape_markdown(row['action'])[:256],value=f"<t:{row['created']}:R> · {actor}\n{discord.utils.escape_markdown(row['detail'])}",inline=False)
         await i.followup.send(embed=e,ephemeral=True,allowed_mentions=NONE)
     @group.command(name='aktivita',description='Nastavit dočasnou aktivitu nebo obnovit automatiku')
     @app_commands.choices(typ=[app_commands.Choice(name=k.title(),value=k) for k in KINDS]+[app_commands.Choice(name='Automaticky',value='auto')])
@@ -54,9 +65,9 @@ def register(bot,guild,roles,service,respond,check_guild):
         if not await guarded(i):return
         if not potvrdit:return await respond(i,'Zopakuj s potvrdit:True. Změní se pouze profil tohoto bota na CYLAB, nikoli role či globální profil.')
         try:
-            async with service.lock:
+            async with service.profile_lock:
                 if rezim.value!='off':service.catalog.desired(guild.id,rezim.value,varianta)
                 service.store.update(i.user.id,'profile_policy',rezim.value,profile_mode=rezim.value,profile_key=varianta if rezim.value=='manual' else None,profile_fingerprint=None)
         except (ValueError,OSError,TypeError) as exc:return await respond(i,'Profil nebo schválený asset není dostupný.')
-        await respond(i,'Režim uložen. Profil se synchronizuje v nejbližším vhodném cyklu; mezi zápisy je nejméně 15 minut. Vypnutí zachová poslední profil.')
+        await respond(i,'Režim uložen. Profil se synchronizuje v nejbližším pětiminutovém cyklu; mezi zápisy je nejméně 15 minut. Vypnutí zachová poslední profil.')
     bot.tree.add_command(group,guild=guild)

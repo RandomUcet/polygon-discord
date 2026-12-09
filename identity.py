@@ -106,7 +106,8 @@ class ProfileCatalog:
         self.config=Path(config) if config else None
     def load(self,guild_id):
         default={'avatar':'CYLAB_avatar_1080.png','banner':None,'bio':DEFAULT_BIO,'seasons':{}}
-        if self.config is None or not self.config.is_file():return default
+        if self.config is None:return default
+        if not self.config.is_file():raise ValueError('Schválená konfigurace profilu není dostupná.')
         raw=json.loads(self.config.read_text(encoding='utf-8'))
         p=raw.get('guilds',{}).get(str(guild_id),{})
         if not isinstance(p,dict) or not p.keys()<={'avatar','banner','bio','seasons'}:raise ValueError('Neplatný profil.')
@@ -147,29 +148,44 @@ class IdentityService:
     def __init__(self,bot,guild_id,store,catalog):
         self.bot,self.guild_id,self.store,self.catalog=bot,guild_id,store,catalog
         self.lock=asyncio.Lock();self.last=None;self.last_health=None;self.last_send=-1e9
-        self.rotation_start=None;self.profile_checked=-1e9
+        self.rotation_start=None;self.last_key=None;self.profile_lock=asyncio.Lock()
     async def tick(self,health,members,events,*,now=None):
         async with self.lock:
             now=time.monotonic() if now is None else now
             p=self.store.policy()
             manual=(p['activity_kind'],p['activity_text']) if p['activity_kind'] in KINDS and (p['activity_until'] or 0)>time.time() else None
+            single=len(self.bot.guilds)==1 and self.bot.guilds[0].id==self.guild_id
+            if not single:
+                members=events=None
+                # A guild admin's free-text override must not affect other guilds.
+                manual=None
             if self.rotation_start is None or (self.last_health and self.last_health!='Operational' and health=='Operational'):
                 self.rotation_start=now
-            # Public account presence is global; do not expose specific guild statistics elsewhere.
-            if len(self.bot.guilds)!=1 or self.bot.guilds[0].id!=self.guild_id:members=events=None
-            chosen=choose_presence(health,int((now-self.rotation_start)//ROTATION_SECONDS),members,events,manual)
-            if chosen!=self.last and now-self.last_send>=POLL_SECONDS:
+            slot=int((now-self.rotation_start)//ROTATION_SECONDS)
+            # Counts are sampled on entry to a rotation slot, not on every poll.
+            # A change in guild scope is an exception to avoid disclosing counts.
+            key=(health,manual,slot if health=='Operational' and manual is None else None,single)
+            if self.last is not None and key==self.last_key:return
+            chosen=choose_presence(health,slot,members,events,manual)
+            if now-self.last_send<POLL_SECONDS:return
+            if chosen!=self.last:
                 self.last_send=now
-                await self.bot.change_presence(activity=activity(chosen),status=getattr(discord.Status,chosen.status))
+                await asyncio.wait_for(self.bot.change_presence(activity=activity(chosen),status=getattr(discord.Status,chosen.status)),timeout=10)
                 self.last=chosen
                 if health!=self.last_health:self.store.record('system','health_presence',health)
                 self.last_health=health
-            if p['profile_mode']!='off' and now-self.profile_checked>=300:
-                self.profile_checked=now
-                try:await self.profile(p)
-                except (ValueError,TypeError,AttributeError,discord.HTTPException,asyncio.TimeoutError,OSError) as exc:
-                    LOG.warning('Guild profile not verified: %s',type(exc).__name__)
-                    self.store.record('system','profile_unverified',type(exc).__name__)
+            self.last_key=key
+
+    async def sync_profile(self):
+        # REST profile writes are not part of the 30s presence loop.
+        async with self.profile_lock:
+            p=self.store.policy()
+            if p['profile_mode']=='off':return
+            try:await self.profile(p)
+            except (ValueError,TypeError,AttributeError,discord.HTTPException,asyncio.TimeoutError,OSError) as exc:
+                LOG.warning('Guild profile not verified: %s',type(exc).__name__)
+                self.store.record('system','profile_unverified',type(exc).__name__)
+
     async def profile(self,p):
         variant,fields,fingerprint=self.catalog.desired(self.guild_id,p['profile_mode'],p['profile_key'])
         if fingerprint==p['profile_fingerprint'] or time.time()-p['profile_attempt']<PROFILE_COOLDOWN:return
@@ -177,6 +193,8 @@ class IdentityService:
         m=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=10)
         if g.id!=self.guild_id or m.id!=self.bot.user.id or not m.bot:raise ValueError('Identita bota nesouhlasí.')
         if not fields.keys()<=inspect.signature(m.edit).parameters.keys():raise ValueError('discord.py nepodporuje profilové parametry.')
+        current=self.store.policy()
+        if any(current[k]!=p[k] for k in ('profile_mode','profile_key','profile_fingerprint','profile_attempt')):return
         self.store.update('system','profile_attempt',variant,profile_attempt=int(time.time()))
         edited=await asyncio.wait_for(m.edit(**fields,reason='CYLAB: schválená identita serveru'),timeout=30)
         fresh=await asyncio.wait_for(g.fetch_member(m.id),timeout=10)
@@ -186,4 +204,8 @@ class IdentityService:
                 actual=getattr(fresh,'guild_'+k,None);returned=getattr(edited,'guild_'+k,None)
                 if actual is None or returned is None or actual.key!=returned.key:raise ValueError('Profilový obrázek nebyl ověřen.')
         # Discord Member does not expose a separately readable bio in every library version.
+        current=self.store.policy()
+        if (current['profile_mode'],current['profile_key'])!=(p['profile_mode'],p['profile_key']):
+            self.store.record('system','profile_accepted_previous_policy',variant)
+            return
         self.store.update('system','profile_accepted',variant+'; avatar/banner readback; bio API accepted',profile_fingerprint=fingerprint)

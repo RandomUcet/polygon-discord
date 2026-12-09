@@ -101,6 +101,7 @@ class CYLAB(discord.Client):
                     self.installed=True
             if not stats.is_running():stats.start()
             if not presence_worker.is_running():presence_worker.start()
+            if not profile_worker.is_running():profile_worker.start()
             if not audit_worker.is_running():audit_worker.start()
             if not retention_worker.is_running():retention_worker.start()
             if not digest_worker.is_running():digest_worker.start()
@@ -115,7 +116,7 @@ class CYLAB(discord.Client):
             await self.close();raise
         LOG.info('CYLAB ONLINE / version %s / guild %s',VERSION,GUILD_ID)
     async def close(self):
-        await stop_workers([*WORKERS.values(),presence_worker])
+        await stop_workers([*WORKERS.values(),presence_worker,profile_worker])
         await super().close()
     async def on_disconnect(self):
         IDENTITY.last=None
@@ -659,6 +660,7 @@ async def status_command(i:discord.Interaction):
     e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
     e.add_field(name='Platforma',value=f'CYLAB 3.0 · jádro {VERSION}',inline=True)
     e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
+    e.add_field(name='Provozní stav',value=IDENTITY.last.health if IDENTITY.last else 'Dosud neověřen',inline=True)
     e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
     if bot.panel_checked_at:
         e.add_field(name='Čas kontroly',value=f"<t:{int(bot.panel_checked_at.timestamp())}:R> · {'Všechny panely připojeny při kontrole' if panels_complete(bot.panel_results) else 'Některé panely vyžadují kontrolu'}; nejde o průběžný audit.",inline=False)
@@ -1174,6 +1176,11 @@ async def presence_worker():
         await IDENTITY.tick(health,members,events)
     except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError,sqlite3.Error,AttributeError) as exc:
         LOG.warning('Presence cycle failed: %s',type(exc).__name__)
+
+@tasks.loop(seconds=300)
+async def profile_worker():
+    if bot.is_ready() and bot.installed:
+        await IDENTITY.sync_profile()
 
 
 class KnowledgePanel(discord.ui.View):

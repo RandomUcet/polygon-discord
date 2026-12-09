@@ -18,7 +18,7 @@ def register(bot,guild,health,workers,embed,respond,check_guild):
         try:m=await i.guild.fetch_member(i.user.id)
         except discord.HTTPException:return await respond(i,'Oprávnění nelze ověřit.')
         if m.id!=i.guild.owner_id or m.bot or m.pending or m.is_timed_out():return await respond(i,'Oprávnění již není dostupné.')
-        e=embed('Polygon | Stav pracovních smyček','Dokončený cyklus neznamená úspěch každé dílčí operace. Podrobnosti jsou v diagnostice jednotlivých modulů. Údaje se obnovují po restartu.',0xE15C19,'OPERATIONS / WORKERS')
+        e=embed('CYLAB | Stav pracovních smyček','Dokončený cyklus neznamená úspěch každé dílčí operace. Podrobnosti jsou v diagnostice jednotlivých modulů. Údaje se obnovují po restartu.',0xE15C19,'OPERATIONS / WORKERS')
         rows=health.report({k:w.is_running() for k,w in workers.items()})
         for key,r in rows.items():
             lines=[STATES[r['state']]]
