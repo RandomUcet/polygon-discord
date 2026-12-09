@@ -138,3 +138,25 @@ class ExactPublicPolicyTests(unittest.TestCase):
         self.assertEqual(next(x for x in rows if x['id']==1)['deny'],PUBLIC_USAGE)
         self.assertEqual(next(x for x in rows if x['id']==78)['deny'],VIEW)
         self.assertEqual(rows,static_public_rows(1,rm,'news',55,rows))
+
+    def test_all_39_roles_against_all_static_public_channels(self):
+        from role_permissions import GLOBAL_POLICY,EVERYONE_BITS
+        from launch_gate import static_public_rows,READ_ONLY,PUBLIC_USAGE
+        from core import MODERATION_STAFF,PUBLISH
+        from topology_migration import effective_bits
+        rm={k:10+n for n,k in enumerate(sorted(GLOBAL_POLICY))}
+        roles={1:S(permissions=discord.Permissions(EVERYONE_BITS))}
+        roles.update({rid:S(permissions=discord.Permissions(GLOBAL_POLICY[k])) for k,rid in rm.items()})
+        staff={*MODERATION_STAFF,'Founder','Directorate'}
+        for key in sorted(KEEP|{'panel'}):
+            rows=static_public_rows(1,rm,key,99,[])
+            for k,rid in rm.items():
+                for verified in (False,True):
+                    ids={rid}|({rm['Community']} if verified else set())
+                    p=discord.Permissions(effective_bits(1,ids,roles,rows))
+                    member=verified or k=='Community';expected=(key in ('rules','panel') or (key=='welcome' and (not member or k in staff)) or (key not in ('welcome','rules','panel','labaccess') and (member or k in staff)) or (key=='labaccess' and k=='Administrator'))
+                    self.assertEqual(p.view_channel,expected,(key,k,verified))
+                    if p.view_channel and key in READ_ONLY|{'rules','panel','welcome'}:
+                        writer=key in PUBLISH and k in PUBLISH[key][2] and key!='labaccess'
+                        self.assertEqual(p.send_messages,writer,(key,k,verified))
+                    if p.view_channel and key=='general':self.assertTrue(p.send_messages,(key,k,verified))

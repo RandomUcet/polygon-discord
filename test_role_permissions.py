@@ -46,3 +46,34 @@ class RolePermissionTests(unittest.TestCase):
         self.assertEqual({x['id'] for x in rows},{1,2,3,8,9})
         self.assertEqual(next(x for x in rows if x['id']==8)['deny'],VIEW)
         self.assertEqual(len(notes),2)
+
+    def test_default_baseline_matches_installer_and_protects_unmapped_channels(self):
+        from role_permissions import EVERYONE_BITS,default_role_plan
+        from installer.permissions import mask
+        catalog=json.loads((Path(__file__).parent/'installer'/'roles.json').read_text())
+        self.assertEqual(EVERYONE_BITS,mask(catalog['everyone_permissions']))
+        roles={1:S(id=1,name='@everyone',position=0,managed=False,permissions=discord.Permissions.none()),99:S(id=99,name='bot',position=99,managed=True,permissions=discord.Permissions(administrator=True))}
+        hidden=S(id=20,name='protected',_overwrites=[])
+        plan,note=default_role_plan(1,roles,{99},{20:hidden},set())
+        self.assertIsNone(plan);self.assertIn('zpřístupnila',note)
+        hidden._overwrites=[S(id=1,allow=0,deny=VIEW,is_role=lambda:True,is_member=lambda:False)]
+        plan,note=default_role_plan(1,roles,{99},{20:hidden},set())
+        self.assertIsNone(note);self.assertEqual(plan[3],EVERYONE_BITS)
+    def test_matrix_has_every_role_channel_pair_and_protected_scope(self):
+        import csv
+        from role_permissions import matrix_report
+        roles={1:S(id=1,name='@everyone',position=0,managed=False,permissions=discord.Permissions.none()),2:S(id=2,name='Community',position=1,managed=False,permissions=discord.Permissions.none()),3:S(id=3,name='=unsafe spreadsheet title',position=2,managed=False,permissions=discord.Permissions.none())}
+        live={20:S(id=20,name='general',_overwrites=[]),21:S(id=21,name='audit',_overwrites=[])}
+        report=matrix_report(1,{'Community':2},{'general':20},live,roles,{},55,gate_enabled=True,lab_enabled=False)
+        try:rows=list(csv.DictReader(report.fp.read().decode('utf-8-sig').splitlines()))
+        finally:report.close()
+        self.assertEqual(len(rows),6)
+        self.assertTrue(all(r['scope']=='protected-or-unmanaged/read-only' for r in rows if r['channel']=='audit'))
+        self.assertTrue(all(r['role'].startswith("'=") for r in rows if r['role_id']=='3'))
+        verified=next(r for r in rows if r['role_id']=='2' and r['channel']=='general')
+        self.assertIn('send',verified['target_role_only'])
+    def test_known_legacy_roles_have_no_global_grants(self):
+        from role_permissions import global_target
+        target=global_target({'Core Team':5,'Lab Builder':6,'Unrelated Integration':7})
+        self.assertEqual(target['Core Team'],0);self.assertEqual(target['Lab Builder'],0)
+        self.assertNotIn('Unrelated Integration',target)

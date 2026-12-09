@@ -140,7 +140,7 @@ async def ensure_panel(s,ch):
     s.state.put('verification_panel',m.id)
     return m
 
-async def launch(s,i):
+async def launch(s,i,*,reconcile=False):
     g=await s.bot.fetch_guild(s.guild_id)
     if g.id!=s.guild_id or g.owner_id!=i.user.id:raise ValueError('Nesouhlasí vlastník serveru.')
     owner=await g.fetch_member(i.user.id)
@@ -167,7 +167,10 @@ async def launch(s,i):
         prompt['options']=[o for o in prompt['options'] if o['role_ids'] or o['channel_ids']]
     desired['prompts']=[p for p in desired['prompts'] if p['options']]
     old_mode=s.store.state();old_policy=s.store.load_policy()
-    await ensure_panel(s,channels[s.channels['welcome']])
+    if reconcile:
+        if not old_mode['enabled'] or old_policy is None:raise ValueError('Aktivní ověřovací politika chybí.')
+        if desired!=original:raise ValueError('Nativní onboarding se změnil. Použij /overeni spustit.')
+    else:await ensure_panel(s,channels[s.channels['welcome']])
     applied=[];onboarding_changed=False
     try:
         if desired!=original:
@@ -191,7 +194,7 @@ async def launch(s,i):
             if id not in fresh or tuple(discord.Permissions(effective_bits(g.id,ids,roles,_norm_overwrites(fresh[id]))).view_channel for ids in (set(),{policy.role_id}))!=pair:
                 raise ValueError('Přístup nebyl potvrzen: '+str(id))
         s.store.save_policy(policy,i.user.id)
-        s.store.set_mode(i.user.id,enabled=True,enforce_commands=True)
+        s.store.set_mode(i.user.id,enabled=True,enforce_commands=bool(old_mode['enforce_commands']) if reconcile else True)
     except Exception:
         # Keep the existing mode and restore known changes only. Do not retry uncertain writes.
         failures=[]
