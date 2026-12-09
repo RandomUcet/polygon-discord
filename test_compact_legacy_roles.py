@@ -15,3 +15,15 @@ class CompactLegacyTests(unittest.TestCase):
         self.assertEqual(eligible_dependencies([row],{'complete':True,'objects':[dep]})[0],[row])
         dep['maps'].append({'file':'runtime','path':'objects.example'})
         self.assertEqual(eligible_dependencies([row],{'complete':True,'objects':[dep]})[0],[])
+
+    def test_partial_resume_only_original_remaining_roles(self):
+        from scripts.compact_legacy_roles import review_previous
+        rows=[{'key':'Alumni','id':2},{'key':'Cryptography','id':3}]
+        j={'plan':{'guild':GUILD,'scope':'unassigned-legacy-role-retirement-v1','rows':rows},
+           'original_map':{'Alumni':'2','Cryptography':'3','Other':'4'},
+           'steps':[{'key':'Alumni','id':2,'status':'reconciled'},{'key':'Cryptography','id':3,'status':'pending'}]}
+        report={'guild':GUILD,'read_only':True,'membership_complete':True,'roles':[{'id':3},{'id':4}]}
+        self.assertEqual(review_previous(j,report,{'Cryptography':3,'Other':4}),({3},['Alumni']))
+        with self.assertRaises(ValueError):review_previous(j,{**report,'roles':[{'id':4}]},{'Cryptography':3,'Other':4})
+        with self.assertRaises(ValueError):review_previous(j,report,{'Cryptography':3,'Other':5})
+        with self.assertRaises(ValueError):review_previous(j,{**report,'roles':[{'id':2},{'id':3}]},{'Cryptography':3,'Other':4})

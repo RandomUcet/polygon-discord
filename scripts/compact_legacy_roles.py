@@ -42,6 +42,42 @@ def eligible_dependencies(rows,report):
         else:ready.append(row)
     return ready,skipped
 
+def review_previous(journal,inventory,current):
+    """Only continue the exact original approved candidate set after verified progress.
+    Never repair a stale map or assume the pending delete failed.
+    """
+    plan=journal['plan']
+    if plan.get('guild')!=GUILD or plan.get('scope')!='unassigned-legacy-role-retirement-v1':
+        raise ValueError('Nesouhlasí původní journal.')
+    prior=plan['rows']
+    bykey={r['key']:r for r in prior}
+    if len(bykey)!=len(prior):raise ValueError('Duplicitní původní plán.')
+    before={k:int(v) for k,v in journal['original_map'].items()}
+    live={r['id']:r for r in inventory['roles']}
+    if inventory.get('guild')!=GUILD or inventory.get('read_only') is not True or inventory.get('membership_complete') is not True:
+        raise ValueError('Nová inventura není úplná.')
+    done=[]
+    for n,step in enumerate(journal['steps']):
+        if n>=len(prior) or (step['key'],step['id'])!=(prior[n]['key'],prior[n]['id']):
+            raise ValueError('Nesouhlasí pořadí původního journalu.')
+        key,rid=step['key'],step['id']
+        if before.get(key)!=rid:raise ValueError('Původní mapa neodpovídá journalu.')
+        if step['status']=='reconciled':
+            if rid in live or key in current:raise ValueError('Již dokončená role se znovu objevila: '+key)
+            before.pop(key);done.append(key)
+        elif step['status'] in ('pending','verified_absent'):
+            if n!=len(journal['steps'])-1:raise ValueError('Neúplný krok není poslední.')
+            if rid not in live:
+                raise ValueError('Neúplný krok: role již na Discordu chybí, je nutná samostatná kontrola mapy: '+key)
+            if step['status']=='verified_absent':raise ValueError('Rozpor s ověřeným smazáním: '+key)
+            if current.get(key)!=rid:raise ValueError('Neúplný krok má změněnou mapu: '+key)
+        else:raise ValueError('Neznámý stav původního journalu.')
+    if before!=current:raise ValueError('Instalační mapa se mimo dokončené kroky změnila.')
+    for row in prior[len(done):]:
+        if row['id'] not in live or current.get(row['key'])!=row['id']:
+            raise ValueError('Nevysvětlená změna zbývající role: '+row['key'])
+    return {r['id'] for r in prior[len(done):]},done
+
 async def run(a,token):
     rm,cm=load_install(a.installer,GUILD)
     role_path=a.installer/'state'/f'{GUILD}.json'
@@ -49,7 +85,13 @@ async def run(a,token):
     local=read_json(a.data/'state.json')
     if local['guild']!=GUILD:raise ValueError('Nesouhlasí runtime.')
     state={k:int(v) for k,v in local['objects'].items()}
-    rows,skipped=candidates(read_json(a.inventory),rm)
+    inventory=read_json(a.inventory)
+    rows,skipped=candidates(inventory,rm)
+    previous_done=[]
+    if a.previous_journal:
+        remaining,previous_done=review_previous(read_json(a.previous_journal),inventory,rm)
+        rows=[r for r in rows if r['id'] in remaining]
+        print('DŘÍVE DOKONČENO: '+str(len(previous_done)),flush=True)
     deps=build(a.data,a.installer,{'guild':GUILD,'read_only':True,'channel_candidates':[],'role_candidates':rows})
     rows,extra=eligible_dependencies(rows,deps);skipped+=extra
     prospective={k:v for k,v in rm.items() if k not in {r['key'] for r in rows}}
@@ -73,27 +115,40 @@ async def run(a,token):
         current=dict(original)
         for row in ready:
             key=row['key'];rid=row['id']
-            step={'key':key,'id':rid,'status':'pending'}
+            step={'key':key,'id':rid,'status':'pending','phase':'check_local_state'}
             journal['steps'].append(step);_write_private(a.journal,journal)
             try:
                 if read_json(role_path)!=current or read_json(a.data/'state.json')!=local:
                     raise ValueError('Lokální mapy změněny.')
+                step['phase']='check_live_dependencies';_write_private(a.journal,journal)
                 expected=next(r for r in rows if r['key']==key)
                 fresh=await snapshot(guild,client.user.id,prospective,cm,state,[expected],False)
                 normalize=lambda r:{k:v for k,v in r.items() if k!='position'}
-                if len(fresh)!=1 or normalize(fresh[0])!=normalize(row):raise ValueError('Role se změnila.')
+                if len(fresh)!=1 or normalize(fresh[0])!=normalize(row):
+                    step['live_findings']=fresh[0].get('findings',[]) if len(fresh)==1 else ['unexpected_snapshot_size']
+                    raise ValueError('Role se změnila.')
+                step['phase']='check_role_identity';_write_private(a.journal,journal)
                 role=next((r for r in await bounded(guild.fetch_roles()) if r.id==rid),None)
                 if role is None or role.name!=row['name'] or role.managed or role.permissions.value or role.tags is not None:
                     raise ValueError('Role se změnila.')
+                step['phase']='delete_requested';_write_private(a.journal,journal)
                 await asyncio.wait_for(role.delete(reason='CYLAB: schválené odstranění prázdné původní role'),WRITE)
+                step['phase']='verify_absence';_write_private(a.journal,journal)
                 if any(r.id==rid for r in await bounded(guild.fetch_roles())):raise ValueError('Smazání neověřeno.')
-                step['status']='verified_absent';_write_private(a.journal,journal)
+                step['status']='verified_absent';step['phase']='reconcile_map';_write_private(a.journal,journal)
                 if read_json(role_path)!=current:raise ValueError('Mapa změněna po smazání.')
                 current.pop(key);_write_private(role_path,current)
-                step['status']='reconciled';_write_private(a.journal,journal)
+                step['status']='reconciled';step['phase']='complete';_write_private(a.journal,journal)
                 print('HOTOVO '+key,flush=True)
             except Exception as exc:
-                step['error_type']=type(exc).__name__;_write_private(a.journal,journal)
+                step['error_type']=type(exc).__name__
+                if isinstance(exc,ValueError) and str(exc) in (
+                    'Lokální mapy změněny.','Role se změnila.','Smazání neověřeno.',
+                    'Mapa změněna po smazání.','Aktuální členství nelze úplně ověřit.',
+                    'Onboarding nelze ověřit.','Role bota nelze ověřit.',
+                    'Identita bota není ověřená.','Bot nemá správu rolí.'):
+                    step['diagnostic']=str(exc)
+                _write_private(a.journal,journal)
                 return {'status':'partial_failure','journal':str(a.journal),'last_step':step}
         load_install(a.installer,GUILD)
         return {'status':'applied','deleted':len(ready),'journal':str(a.journal),'requires_fresh_rehearsal':True}
@@ -103,6 +158,7 @@ def main():
     for name in ('installer','data','inventory'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--owner-id',type=int,required=True)
     p.add_argument('--apply',action='store_true')
+    p.add_argument('--previous-journal',type=Path,help='Původní částečně dokončená migrace; pouze ověření, žádné automatické opravy.')
     p.add_argument('--approved-commit')
     for key in ('backup','snapshot','rehearsal'):p.add_argument('--'+key,type=Path)
     p.add_argument('--confirm-hash')
