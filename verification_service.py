@@ -28,7 +28,7 @@ from design import DARK_ORANGE, GRAPHITE, SIGNAL_ORANGE, safe_text, validate_emb
 from topology_migration import (build_grant_policy, KEEP, _norm_overwrites, effective_bits,
                                 _fetch_onboarding_safe, _plan_onboarding)
 from verification import ChallengeBook
-from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl
+from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl, VIEW, raw_ids
 from verification_ui import VerificationUI
 
 LOG = logging.getLogger('cylab.verification')
@@ -183,6 +183,7 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
     else:
         try:check_channel_acl(channels.values(),policy)
         except (ValueError,TypeError,AttributeError):findings.append('Skutečná ACL role Community neodpovídají uložené politice.')
+    staff_ids={role_map[k] for k in MODERATION_STAFF if k in role_map}
     targets={k:channel_map.get(k) for k in sorted(KEEP)}
     targets['panel']=state_map.get('panel')
     for key,cid in targets.items():
@@ -200,7 +201,32 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
         expected=(True,False) if key=='welcome' else (True,True) if key in ('rules','panel') else (False,False) if key=='labaccess' and not lab_enabled else (False,True)
         if (before,after)!=expected:
             findings.append(f'{key}: nový člen / Community = {int(before)}/{int(after)}, očekáváno {int(expected[0])}/{int(expected[1])}.')
+        # Additional role/member allows can defeat the entry deny or bypass the gate.
+        # This is deliberately conservative, not a proof of effective permissions.
+        if key not in ('rules','panel'):
+            conflicts=[o for o in ow if o['allow']&VIEW and (
+                o['type']=='member' or (o['type']=='role' and o['id'] not in {guild_id,community_id} and o['id'] not in staff_ids))]
+            if conflicts:findings.append(f'{key}: další role nebo člen má přímé VIEW_CHANNEL ({len(conflicts)}).')
+        else:
+            conflicts=[o for o in ow if o['deny']&VIEW and o['type']=='member']
+            if conflicts:findings.append(f'{key}: individuální zákaz přístupu ({len(conflicts)}).')
+
     return findings
+
+def bot_grant_findings(guild_id,role_map,roles,member,bot_id):
+    role=roles.get(role_map.get('Community'))
+    try:
+        if member.id!=bot_id or not member.bot or role is None:raise ValueError('Identita bota nesouhlasí.')
+        ids=raw_ids(member,roles,guild_id)
+        top=max((roles[rid] for rid in ids),key=lambda r:(r.position,-r.id))
+        bits=0
+        for rid in ids:bits|=roles[rid].permissions.value
+        p=discord.Permissions(bits)
+        if not (p.manage_roles or p.administrator) or (role.position,-role.id)>=(top.position,-top.id):
+            return ['Bot nemá potřebné oprávnění nebo hierarchii pro Community.']
+        return []
+    except (ValueError,TypeError,AttributeError,KeyError):
+        return ['Oprávnění nebo identitu bota nelze ověřit.']
 
 async def member_coverage(guild,roles,role_map,limit=20000):
     """Full REST enumeration; only aggregate counts, no IDs retained or returned."""
@@ -403,6 +429,8 @@ class VerificationService:
                 policy=self.store.load_policy()
                 findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=lab_aktivni)
                 if policy and policy.owner_id!=g.owner_id:findings.append('Uložená politika má jiného vlastníka.')
+                me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=20)
+                findings.extend(bot_grant_findings(g.id,self.roles,roles,me,self.bot.user.id))
                 ob=_plan_onboarding(await _fetch_onboarding_safe(g,timeout=90),self.roles,self.channels,smap)
                 if not ob['available']:findings.append('Discord Onboarding nelze ověřit.')
                 elif ob['protected_role_bypasses'] or ob['community_bypass_detected']:findings.append('Nativní onboarding umožňuje přidělit chráněnou roli.')
@@ -417,7 +445,8 @@ class VerificationService:
             view.add_item(v2_container(
                 v2_text('-# CYLAB / OVĚŘENÍ\n## Kontrola připravenosti\n'+('Nálezy vyžadující revizi' if findings else 'Kontrolované podmínky bez nálezu')),
                 v2_sep(),v2_text('**Členství**\n'+summary),v2_sep(),
-                v2_text('\n'.join('• '+x for x in findings) or 'Bez nálezu v této kontrole.'),
+                *[v2_text('\n'.join('• '+x for x in findings[n:n+8])) for n in range(0,len(findings),8)],
+                *([v2_text('Bez nálezu v této kontrole.')] if not findings else []),
                 v2_text('-# Pouze čtení. Nejde o povolení aktivace ani úplný test individuálních oprávnění. Auditní kanály se nemění.'),
                 accent=DARK_ORANGE if findings else GRAPHITE))
             await i.followup.send(view=view,ephemeral=True,allowed_mentions=NONE)

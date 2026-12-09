@@ -191,3 +191,26 @@ class VerificationPanelAccessTests(unittest.IsolatedAsyncioTestCase):
         i.channel_id=100
         await btn.callback(i)
         self.assertIn('sou kromý'.replace(' ',''),response.send_message.call_args.args[0])
+
+class VerificationReadinessPermissionTests(unittest.TestCase):
+    def role(self,id,position,**bits):
+        return SimpleNamespace(id=id,position=position,managed=False,permissions=discord.Permissions(**bits))
+    def test_bot_hierarchy_and_permissions(self):
+        from verification_service import bot_grant_findings
+        roles={1:self.role(1,0),10:self.role(10,2),11:self.role(11,5,manage_roles=True)}
+        member=SimpleNamespace(id=20,bot=True,_roles=[11])
+        self.assertEqual(bot_grant_findings(1,{'Community':10},roles,member,20),[])
+        roles[11].position=1
+        self.assertTrue(bot_grant_findings(1,{'Community':10},roles,member,20))
+        roles[11].position=5;roles[11].permissions=discord.Permissions.none()
+        self.assertTrue(bot_grant_findings(1,{'Community':10},roles,member,20))
+    def test_additional_allow_detected_even_when_base_scenarios_pass(self):
+        from verification_service import gate_findings
+        from verification_grant import VIEW
+        roles={1:self.role(1,0),10:self.role(10,2),11:self.role(11,3)}
+        def ow(id,allow,deny,kind='role'):
+            return SimpleNamespace(id=id,allow=allow,deny=deny,is_role=lambda:kind=='role',is_member=lambda:kind=='member')
+        ch=SimpleNamespace(id=20,_overwrites=[ow(1,0,VIEW),ow(10,VIEW,0),ow(11,VIEW,0)])
+        findings=gate_findings(1,{'Community':10},{'general':20},{},roles,{20:ch},None)
+        self.assertTrue(any(x.startswith('general: další role') for x in findings))
+        self.assertFalse(any(x.startswith('general: nový člen') for x in findings))
