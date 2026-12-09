@@ -7,7 +7,7 @@ from pathlib import Path
 import discord
 from core import GUILD,load_install
 from production import validate_target,verify_revision,blocking_findings
-from preflight import inspect,ReadOnlyDesk
+from preflight import inspect,ReadOnlyDesk,lab_is_paused
 from recovery import read_json
 from runtime_lock import exclusive_runtime
 from topology_migration import _plan_hash,_write_private,_norm_overwrites,_fetch_onboarding_safe,_plan_onboarding
@@ -110,13 +110,13 @@ async def run(a,token):
     for obj in dependencies['objects']:
         if obj['id'] in ids and (obj['maps'] or obj['db_reference_locations']):
             raise ValueError('Aktivní mapa nebo databázový odkaz na rušený kanál: '+obj['key'])
-    desk=ReadOnlyDesk(a.data/'cases.sqlite3')
+    desk=ReadOnlyDesk(a.data/'cases.sqlite3',immutable=False)
     async with discord.Client(intents=discord.Intents.none()) as client:
         await bounded(client.login(token))
         guild=await bounded(client.fetch_guild(GUILD))
         if guild.id!=GUILD or guild.owner_id!=a.owner_id or not client.user.bot:
             raise ValueError('Nesouhlasí identita serveru, vlastníka nebo bota.')
-        report=await asyncio.wait_for(inspect(client,GUILD,rm,cm,state,desk),timeout=300)
+        report=await asyncio.wait_for(inspect(client,GUILD,rm,cm,state,desk,lab_paused=lab_is_paused(a.data)),timeout=300)
         blockers=blocking_findings(report)
         if blockers:raise ValueError('Aktuální runtime preflight má blokátory: '+json.dumps(blockers,ensure_ascii=False))
         plan_rows=await snapshot(guild,rm,cm,state,rows)

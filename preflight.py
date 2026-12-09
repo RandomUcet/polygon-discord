@@ -40,6 +40,17 @@ class ReadOnlyDesk:
         if key not in self.ids:return 'unknown'
         return self.rows.get(key,(None,None,'open'))[2]
 
+def lab_is_paused(data,*,immutable=False):
+    """Only explicit persisted disabled policy qualifies; missing policy is active."""
+    path=Path(data)/'challenges.sqlite3'
+    if not path.is_file():return False
+    db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro'+('&immutable=1' if immutable else ''),uri=True)
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_service_policy'").fetchone():return False
+        row=db.execute('SELECT enabled FROM lab_service_policy WHERE id=1').fetchone()
+        return row is not None and type(row[0]) is int and row[0]==0
+    finally:db.close()
+
 class GuildSnapshot:
     """One bounded REST snapshot reused by the existing projection."""
     def __init__(self,g,roles,channels,member):
@@ -51,7 +62,7 @@ class GuildSnapshot:
         if uid!=self.member.id:raise ValueError('Unexpected member request.')
         return self.member
 
-async def inspect(client,guild,mapped,channels,state,desk):
+async def inspect(client,guild,mapped,channels,state,desk,*,lab_paused=False):
     if not client.user or not client.user.bot:raise ValueError('Bot account required.')
     g=await client.fetch_guild(guild)
     if g.id!=guild:raise ValueError('Guild identity mismatch.')
@@ -108,7 +119,7 @@ async def inspect(client,guild,mapped,channels,state,desk):
     report.update({'guild':guild,'bot_id':me.id,'checked_at':datetime.now(timezone.utc).isoformat(),
                    'read_only':True,'gateway_connected':False,'production_ready':False,
                    'mapped_roles':len(mapped),'mapped_channels':len(channels),
-                   'live_workflows_verified':False})
+                   'live_workflows_verified':False,'lab_paused':lab_paused is True})
     return report
 
 async def check(root,guild,token,client_factory=discord.Client):
@@ -119,7 +130,7 @@ async def check(root,guild,token,client_factory=discord.Client):
     desk=ReadOnlyDesk(root/'runtime'/'cases.sqlite3')
     async with client_factory(intents=discord.Intents.none()) as client:
         await asyncio.wait_for(client.login(token),timeout=20)
-        report=await asyncio.wait_for(inspect(client,guild,mapped,channels,state,desk),timeout=180)
+        report=await asyncio.wait_for(inspect(client,guild,mapped,channels,state,desk,lab_paused=lab_is_paused(root/'runtime',immutable=True)),timeout=180)
     if verify(root,guild)!=before:raise ValueError('Snapshot changed during check.')
     report['snapshot_created']=before['created']
     return report
@@ -139,7 +150,7 @@ async def check_runtime(installer,data,guild,token,client_factory=discord.Client
     desk=ReadOnlyDesk(data/'cases.sqlite3',immutable=False)
     async with client_factory(intents=discord.Intents.none()) as client:
         await asyncio.wait_for(client.login(token),timeout=20)
-        report=await asyncio.wait_for(inspect(client,guild,mapped,channels,state,desk),timeout=180)
+        report=await asyncio.wait_for(inspect(client,guild,mapped,channels,state,desk,lab_paused=lab_is_paused(data)),timeout=180)
     if digest(data/'state.json')!=before:raise ValueError('Runtime se během kontroly změnil.')
     return report
 

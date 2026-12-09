@@ -41,3 +41,30 @@ class ProductionAcceptanceTests(unittest.TestCase):
             verify_revision(sha)
         with patch('production.subprocess.run',side_effect=[SimpleNamespace(stdout=sha+'\n'),SimpleNamespace(stdout=' M bot.py\n')]):
             with self.assertRaises(ValueError):verify_revision(sha)
+
+
+class PausedLabPreflightTests(unittest.TestCase):
+    def test_only_explicit_pause_exempts_lab_delivery_permissions(self):
+        from production import blocking_findings
+        finding={'area':'kanály','object':'labaccess','issues':['view_channel','send_messages','read_message_history','embed_links','attach_files']}
+        self.assertEqual(blocking_findings({'findings':[finding],'lab_paused':True}),[])
+        self.assertEqual(blocking_findings({'findings':[finding],'lab_paused':False}),[finding])
+        wrong={**finding,'object':'security'}
+        missing={**finding,'issues':['chybí nebo nesprávný typ']}
+        self.assertEqual(blocking_findings({'findings':[wrong,missing],'lab_paused':True}),[wrong,missing])
+    def test_policy_is_read_from_database(self):
+        import tempfile
+        from pathlib import Path
+        from challenges import Challenges
+        from preflight import lab_is_paused
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.assertFalse(lab_is_paused(root))
+            store=Challenges(root/'challenges.sqlite3')
+            try:
+                self.assertFalse(lab_is_paused(root))
+                store.set_lab_enabled(False,494422309503893514)
+                self.assertTrue(lab_is_paused(root))
+                store.set_lab_enabled(True,494422309503893514)
+                self.assertFalse(lab_is_paused(root))
+            finally:store.db.close()

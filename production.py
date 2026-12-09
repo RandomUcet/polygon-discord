@@ -13,6 +13,7 @@ from prepare_upgrade import verify_candidate
 
 PUBLISH_KEYS=set(PUBLISH)
 PUBLISH_MISSING={'send_messages','embed_links','attach_files'}
+PAUSED_LAB_MISSING={'view_channel','send_messages','read_message_history','embed_links','attach_files'}
 
 # CYLAB LIVE stats channels (live/members/online) are retired in favor of Identity & Presence.
 FOUNDATION={'cases','ticketlog','panel','panel_message'}
@@ -54,6 +55,7 @@ def blocking_findings(report):
         allowed=(
             (admin and area=='globální práva' and key=='Základní provoz' and issues=={'create_private_threads'})
             or (admin and area=='kanály' and key in PUBLISH_KEYS and bool(issues) and issues<=PUBLISH_MISSING)
+            or (report.get('lab_paused') is True and area=='kanály' and key=='labaccess' and bool(issues) and issues<=PAUSED_LAB_MISSING)
             or (area=='panel' and key=='ticket' and issues=={'vlastní obsah nebo neznámý formát; zachovat při migraci'})
             or (area=='globální práva' and key=='Administrator' and issues=={'stále přidělen; neodebírat bez živého testu'})
             or (area=='volitelná služba' and key=='audit' and issues=={'dosud neaktivováno; doručování neověřeno'})
