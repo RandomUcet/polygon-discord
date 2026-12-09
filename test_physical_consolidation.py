@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 
 from community_roles import ALLOWED, COMPACT_ALLOWED
-from core import CHANNEL_KEYS, OPTIONAL_PUBLISH, PUBLISH, REQUIRED_PUBLISH, ROLE_KEYS, load_install
+from core import CHANNEL_KEYS, OPTIONAL_PUBLISH, PUBLISH, REQUIRED_PUBLISH, ROLE_KEYS, load_install,desk_parent
 from culture import Culture
 from culture_ui import register as register_culture
 from desk import SPECIALISTS, route_ids
@@ -56,7 +56,8 @@ class PhysicalConsolidationTests(unittest.IsolatedAsyncioTestCase):
         private_ch = [c['key'] for _, _, access, cs in inst_cfg.CATEGORIES if access != 'public' for c in cs]
         self.assertEqual(len(public_ch), 14)
         self.assertEqual(len(private_ch), 10)
-        self.assertTrue(CHANNEL_KEYS <= set(cat_keys) | set(public_ch))
+        self.assertTrue(((CHANNEL_KEYS-{'feedback'})|{'commons'}) <= (set(cat_keys) | set(public_ch)))
+        self.assertNotIn('feedback',cat_keys)
         for retired_ch in ('intro', 'discussion', 'off', 'show', 'after', 'talks', 'development', 'workroom', 'schools', 'cct', 'support', 'suggestions', 'journal', 'labaccess'):
             self.assertNotIn(retired_ch, public_ch)
             self.assertNotIn(retired_ch, CHANNEL_KEYS)
@@ -183,3 +184,7 @@ class PhysicalConsolidationTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_support_uses_community_category_after_consolidation(self):
+        self.assertEqual(desk_parent({'commons':1,'feedback':2}),2)
+        self.assertEqual(desk_parent({'commons':1}),1)

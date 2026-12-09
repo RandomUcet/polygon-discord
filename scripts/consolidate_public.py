@@ -148,13 +148,14 @@ async def run(a,token):
         moves,removals,skipped=await plan(g,rm,cm,state,server,a.data,client.user.id)
         # Exclude content from stdout; store only private backup.
         new_server,new_state=update_maps(server,state,removals)
-        assert_unreferenced(a.data,{x['before']['id'] for x in removals},new_server,new_state)
+        retired_ids={x['before']['id'] for x in removals}|{m['id'] for x in removals for m in x.get('messages',[])}|{wid for x in removals for wid in x.get('webhooks',[])}
+        assert_unreferenced(a.data,retired_ids,new_server,new_state)
         for x in moves:print('PŘESUN '+x['key']+' → '+str(x['after']['parent']),flush=True)
         for x in removals:print('SMAZÁNÍ '+x['before']['name']+(' (evidovaný panel a webhook)' if x['kind']=='service' else ''),flush=True)
         for x in skipped:print('ZACHOVÁNO '+x['key']+': '+', '.join(x['reasons']),flush=True)
         if not moves and not removals:return {'status':'nothing_to_do','skipped':skipped}
         if input('Potvrď výše uvedené nevratné změny (napiš UKLID CYLAB): ').strip()!='UKLID CYLAB':return {'status':'cancelled'}
-        journal={'guild':GUILD,'original_server':server,'original_state':local,'moves':moves,'removals':removals,'steps':[]}
+        journal={'guild':GUILD,'original_server':server,'original_state':local,'moves':moves,'removals':removals,'steps':[],'planned_server':new_server,'planned_state':{**local,'objects':new_state}}
         _write_private(a.journal,journal,initial=True)
         for x in moves:
             old,new=x['before'],x['after'];c=await bounded(g.fetch_channel(old['id']))
@@ -203,8 +204,13 @@ def main():
     a=p.parse_args()
     for path in (a.journal,a.snapshot,a.rehearsal):
         if path.exists():p.error('Zvol nový soubor/adresář.')
-    with exclusive_runtime(a.data):
-        result=asyncio.run(run(a,os.environ.get('DISCORD_TOKEN') or getpass.getpass('Bot token (hidden): ')))
+    try:
+        with exclusive_runtime(a.data):
+            result=asyncio.run(run(a,os.environ.get('DISCORD_TOKEN') or getpass.getpass('Bot token (hidden): ')))
+    except (ValueError,RuntimeError,discord.DiscordException,asyncio.TimeoutError,OSError) as exc:
+        if a.journal.exists():
+            print(json.dumps({'status':'partial_failure','error_type':type(exc).__name__,'journal':str(a.journal),'instruction':'Do not restart or retry blindly.'},ensure_ascii=False,indent=2));return
+        raise
     if result['status']=='applied':
         backup(a.data,a.installer,GUILD,a.snapshot);prepare(a.snapshot,a.rehearsal,GUILD)
     print(json.dumps(result,ensure_ascii=False,indent=2))
