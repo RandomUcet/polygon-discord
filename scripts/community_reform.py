@@ -84,7 +84,12 @@ async def collect(gid,installer,data,token,*,stage='stage1',reconcile_backup=Non
         if reconcile_backup is not None:
             return await reconcile_migration(g,reconcile_backup)
         onboarding=await _fetch_onboarding_safe(g)
-        bot_top=max((roles[r.id].position for r in getattr(member,'roles',()) if r.id in roles),default=0)
+        # REST member role IDs are authoritative; cache-resolved roles can omit IDs.
+        raw=getattr(member,'_roles',None)
+        if raw is None:raise ValueError('Role bota nelze ověřit.')
+        bot_ids=set(raw)|{gid}
+        if not bot_ids<=roles.keys():raise ValueError('Role bota chybí v aktuálním snímku.')
+        bot_top=max(roles[rid].position for rid in bot_ids)
         catalog_path=installer/'roles.json' if (installer/'roles.json').is_file() else None
         migration=plan_migration(
             gid,bot_top,mapped,channel_ids,state,roles,channels,onboarding,

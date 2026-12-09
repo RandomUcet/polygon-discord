@@ -26,10 +26,10 @@ From the candidate checkout with dependencies installed, use the same local `DIS
 ```sh
 umask 077
 mkdir -p "$HOME/cylab-reports"
-python -m scripts.community_reform \\
-  --installer "$HOME/polygon-discord/installer" \\
-  --data "$HOME/polygon-discord/data" \\
-  --include-role-colors --format text
+python -m scripts.community_reform \
+  --installer "$HOME/polygon-discord/installer" \
+  --data "$HOME/polygon-discord/data" \
+  --include-role-colors --format json > "$HOME/cylab-reports/topology-$(date +%Y%m%d-%H%M%S).json"
 ```
 
 This is a proposal, not the migration itself. Member review, native onboarding write compatibility and verification activation remain separate gates. Do not apply a stage-2 gate before the integrated migration is approved.
