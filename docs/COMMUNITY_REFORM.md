@@ -31,3 +31,6 @@ Owner-only `/jmenovat clen:<member> funkce:<position>` previews the exact mapped
 
 ## Compact launch refinement
 Owner requests a smaller member-facing layout (~9–12 primary channels, not a hard cap), verification-only entry hidden once Community is granted, rules/support remain reachable, Open Lab paused and hidden until ready, and fewer visible role choices. Retain mapped service endpoints until delivery/navigation dependencies are reconciled. The GrantPolicy now accepts an exact `(entry_channel_id, 0, VIEW_CHANNEL)` overwrite for a verification-only entry; other Community role grants retain the original constraints. A full ACL audit must verify that other roles and member overwrites do not defeat the hide/gate. The owner appointment command does not currently grant role bundles. No production changes.
+
+## Moderation usability
+Direct `/moderace mute`, `/moderace warn`, `/moderace kick`, `/moderace ban`, `/moderace centrum`. Legacy `/moderace zasah` retains warning/timeout. Kick/ban use existing durable sanctions evidence and fresh role/permission checks; explicit confirmation, no message deletion, REST readback, no repeated write on uncertain results. Kick/ban reversal and final remedy reconciliation still require separate implementation; manual Discord actions remain available. No automated sanctions or AI authority.

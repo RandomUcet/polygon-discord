@@ -74,6 +74,23 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         await v.children[0].callback(i)
         self.target.timeout.assert_not_awaited()
         self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_ban_requires_specific_permission_and_confirms_readback(self):
+        self.mod.permissions=discord.Permissions(moderate_members=True,ban_members=True)
+        self.botrole.permissions=discord.Permissions(moderate_members=True,ban_members=True)
+        self.target.ban=AsyncMock()
+        self.guild.fetch_ban=AsyncMock(return_value=SimpleNamespace(user=SimpleNamespace(id=self.target.id)))
+        i=self.interaction(self.actor);await self.cmd('ban',i,self.target,'Porušení pravidla')
+        self.target.ban.assert_not_awaited()
+        await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
+        self.target.ban.assert_awaited_once_with(reason='CYLAB case #1',delete_message_seconds=0)
+        self.assertEqual(self.store.get(1)['kind'],'ban')
+        self.assertEqual(self.store.get(1)['status'],'applied')
+    async def test_ban_without_permission_is_denied(self):
+        self.target.ban=AsyncMock()
+        i=self.interaction(self.actor);await self.cmd('ban',i,self.target,'Porušení pravidla')
+        await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
+        self.target.ban.assert_not_awaited()
+        self.assertEqual(self.store.listing(queue='all'),[])
     async def test_direct_mute_preserves_confirmation_and_evidence(self):
         i=self.interaction(self.actor);await self.cmd('mute',i,self.target,10,'Porušení pravidla')
         self.target.timeout.assert_not_awaited()
