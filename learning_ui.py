@@ -21,6 +21,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
     def state_tag(st):
         return {'saved':' · Uloženo','in_progress':' · Studuji','completed':' · Dokončeno'}.get(st,'')
 
+    def current_resource(rid):
+        try:r=store.get(rid)
+        except ValueError:return None
+        return r if r['status']=='published' else None
+
     class ResourceLayout(discord.ui.LayoutView):
         def __init__(self,uid,r,cur_state,back_cb=None):
             super().__init__(timeout=300);self.uid=uid;self.r=r;self.back_cb=back_cb
@@ -60,7 +65,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
                 rm=discord.ui.Button(label='Odebrat',style=discord.ButtonStyle.secondary)
                 async def rm_cb(ev):
                     if ev.user.id!=self.uid or not eligible(ev):return await respond(ev,'Tato akce není dostupná.')
-                    store.set_progress(ev.user.id,self.r['id'],None)
+                    try:store.set_progress(ev.user.id,self.r['id'],None)
+                    except ValueError as exc:return await respond(ev,str(exc))
                     self.stop()
                     await ev.response.edit_message(view=ResourceLayout(self.uid,self.r,None,self.back_cb),allowed_mentions=none)
                 rm.callback=rm_cb;row_items.append(rm)
@@ -108,6 +114,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
                 det=discord.ui.Button(label='Detail',style=discord.ButtonStyle.secondary)
                 async def opened(ev,res=r):
                     if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Katalog není dostupný.')
+                    res=current_resource(res['id'])
+                    if res is None:return await respond(ev,'Kurz již není zveřejněn.')
                     st_now=store.progress_map(uid).get(res['id'])
                     view.stop()
                     async def go_back(bev):
@@ -202,6 +210,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
                 det=discord.ui.Button(label='Detail',style=discord.ButtonStyle.secondary)
                 async def opened(ev,res=r):
                     if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')
+                    res=current_resource(res['id'])
+                    if res is None:return await respond(ev,'Kurz již není zveřejněn.')
                     st_now=store.progress_map(uid).get(res['id'])
                     view.stop()
                     async def go_back(bev):
@@ -253,15 +263,19 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
         view.add_item(v2_container(*items,accent=SIGNAL_ORANGE))
         return view
 
-    def render_mine(uid,state=None):
+    def render_mine(uid,state=None,page=1):
         s=store.progress_summary(uid)
-        rows=store.member_items(uid,state=state,page=1,page_size=6)
+        total=s[state] if state else sum(s.values())
+        pages=max(1,(total+5)//6)
+        page=max(1,min(page,pages))
+        rows=store.member_items(uid,state=state,page=page,page_size=6)
         view=discord.ui.LayoutView(timeout=300)
         items=[
             v2_text(
                 f"-# CYLAB LEARNING · VLASTNÍ EVIDENCE\n"
                 f"## Můj studijní postup\n"
                 f"Uloženo: **{s['saved']}** · Studuji: **{s['in_progress']}** · Dokončeno: **{s['completed']}**\n"
+                f"-# {PROGRESS_STATES[state] if state else 'Všechny stavy'} · {total} položek · strana {page}/{pages}\n"
                 f"-# Externí kurzy si eviduješ soukromě; CYLAB jejich dokončení nezávisle neověřuje."
             ),
             v2_sep(),
@@ -272,16 +286,37 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
                 det=discord.ui.Button(label='Detail',style=discord.ButtonStyle.secondary)
                 async def opened(ev,res=r):
                     if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')
+                    res=current_resource(res['id'])
+                    if res is None:return await respond(ev,'Kurz již není zveřejněn.')
                     st_now=store.progress_map(uid).get(res['id'])
                     view.stop()
                     async def go_back(bev):
-                        await bev.response.edit_message(view=render_mine(uid,state),allowed_mentions=none)
+                        await bev.response.edit_message(view=render_mine(uid,state,page),allowed_mentions=none)
                     await ev.response.edit_message(view=ResourceLayout(uid,res,st_now,go_back),allowed_mentions=none)
                 det.callback=opened
                 items.append(v2_section(line,det))
         else:
-            items.append(v2_text('Zatím bez uložených kurzů. Otevři katalog nebo vyber studijní cestu.'))
+            items.append(v2_text('V tomto stavu nemáš žádné kurzy.' if state else 'Zatím bez uložených kurzů. Otevři katalog nebo vyber studijní cestu.'))
         items.append(v2_sep())
+        status_sel=discord.ui.Select(placeholder='Filtrovat studijní postup…',options=[
+            discord.SelectOption(label='Všechny stavy',value='_all',default=state is None),
+            *[discord.SelectOption(label=label,value=key,default=state==key) for key,label in PROGRESS_STATES.items()],
+        ])
+        async def status_cb(ev):
+            if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')
+            val=None if status_sel.values[0]=='_all' else status_sel.values[0]
+            view.stop();await ev.response.edit_message(view=render_mine(uid,val),allowed_mentions=none)
+        status_sel.callback=status_cb
+        items.append(discord.ui.ActionRow(status_sel))
+        nav=[]
+        for label,target in (('Předchozí',page-1),('Další strana',page+1)):
+            if not 1<=target<=pages:continue
+            b=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary)
+            async def page_cb(ev,dest=target):
+                if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')
+                view.stop();await ev.response.edit_message(view=render_mine(uid,state,dest),allowed_mentions=none)
+            b.callback=page_cb;nav.append(b)
+        if nav:items.append(discord.ui.ActionRow(*nav))
         back=discord.ui.Button(label='Otevřít katalog',style=discord.ButtonStyle.primary)
         async def b_cb(ev):
             if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')
@@ -310,6 +345,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
                 det=discord.ui.Button(label='Detail',style=discord.ButtonStyle.secondary)
                 async def opened(ev,res=r):
                     if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Přehled není dostupný.')
+                    res=current_resource(res['id'])
+                    if res is None:return await respond(ev,'Kurz již není zveřejněn.')
                     st_now=store.progress_map(uid).get(res['id'])
                     view.stop()
                     async def go_back(bev):
