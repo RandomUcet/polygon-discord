@@ -85,3 +85,7 @@ Profile role changes use raw member role IDs and raw channel overwrites from fre
 
 ## Public publication integration
 Integrates Antigravity PR #41 with the newer role-governance changes. Owner-provided production screenshot on 2026-12-09 confirms previous runtime had all 10 panels attached at last check (not end-to-end testing or new candidate acceptance). Production activation of verification, Administrator removal, live acceptance and Spark remain separate gates. No changes to audit channels or audit webhook policy.
+
+## Exact RBAC reconciliation
+
+`/system role-prava` previews a CSV of every live role × guild channel (actual and target global/explicit ACL masks and representative effective rights alone and with Community). `potvrdit:True` reconciles the 39 canonical roles and exact static ACL of the explicitly mapped public and private services; historical and individual **allow** overrides on these managed channels are removed, individual deny overrides retained. The owner is not represented by the role-only projection. Audit channels, ticket instances, other categories and dynamic room-specific settings are not silently rewritten. The CSV includes their observed ACL for review only. Global baseline @everyone and historical role masks are reported but not automatically edited in this operation. Founder/Directorate retain existing verified-command exemption without owner powers. No team role grants cross-project access; project access is explicit ACL. Open Lab remains paused unless its existing setting is enabled.

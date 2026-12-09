@@ -33,3 +33,16 @@ class RolePermissionTests(unittest.TestCase):
         self.assertEqual({x['id'] for x in rows if x['allow']&VIEW},{2,3,9})
         self.assertTrue(next(x for x in rows if x['id']==1)['deny']&VIEW)
         with self.assertRaises(ValueError):private_plan(1,rm,{'cyris':21},live,roles,{'audit_category':21},9)
+
+    def test_private_legacy_allow_removed_but_member_deny_preserved(self):
+        roles={i:S(id=i) for i in range(1,10)}
+        rm={'Administrator':2,'ACL · CYRIS':3}
+        for k,rid in rm.items():roles[rid].name=k;roles[rid].managed=False
+        c=MagicMock(spec=discord.TextChannel);c.id=20;c.guild=S(id=1)
+        def ow(id,role,allow,deny):return S(id=id,allow=allow,deny=deny,is_role=lambda:role,is_member=lambda:not role)
+        c._overwrites=[ow(6,True,VIEW,0),ow(7,False,VIEW,0),ow(8,False,0,VIEW)]
+        changes,notes=private_plan(1,rm,{'cyris':20},{20:c},roles,{},9)
+        rows=changes[0][3]
+        self.assertEqual({x['id'] for x in rows},{1,2,3,8,9})
+        self.assertEqual(next(x for x in rows if x['id']==8)['deny'],VIEW)
+        self.assertEqual(len(notes),2)

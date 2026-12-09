@@ -2,7 +2,7 @@
 import asyncio,copy
 import discord
 from core import MODERATION_STAFF,PUBLISH
-from community_roles import COMPACT_ALLOWED
+from role_names import matches_role_name
 from topology_migration import KEEP,_norm_overwrites,_build_discord_overwrites,effective_bits,_fetch_onboarding_safe,_plan_onboarding,_edit_onboarding,PROTECTED_ROLES
 from verification_grant import GrantPolicy,VIEW,MEMBER_BITS,check_channel_acl,raw_ids
 
@@ -15,11 +15,58 @@ VOICE_MEMBER=discord.Permissions(view_channel=True,connect=True,speak=True,strea
 READ_ONLY={'directory',*PUBLISH}
 PUBLISH_WRITE=discord.Permissions(send_messages=True,embed_links=True,attach_files=True,send_messages_in_threads=True,create_public_threads=True,create_private_threads=True,add_reactions=True).value
 
+# Only these channel-level member operations are available on managed public
+# surfaces. Administrative global permissions remain separately role-scoped.
+PUBLIC_USAGE=MEMBER_BITS|discord.Permissions(create_private_threads=True,create_instant_invite=True).value
+VOICE_BOT=discord.Permissions(view_channel=True,connect=True,move_members=True,manage_channels=True).value
+
+def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
+    """Exact static role ACLs. Preserve explicit individual DENIES, never hidden grants."""
+    cid=rm['Community']
+    staff={rm[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in rm}
+    entry=key=='welcome';always=key in ('rules','panel');paused=key=='labaccess' and not lab_enabled
+    def row(typ,id,allow=0,deny=0):return dict(type=typ,id=id,allow=allow,deny=deny)
+    if key in ('voice_category','voice_entry'):
+        # Match DynamicVoice.base_acl exactly: CONNECT is controlled by room
+        # mode using the guild member baseline, not a Community allow.
+        if any(x['id'] not in {gid,cid,bot_id} for x in before):
+            raise ValueError('Dynamic Voice obsahuje vlastní ACL; nejprve ověř konfiguraci vstupu.')
+        rows=[row('role',gid,deny=VIEW),row('role',cid,allow=VIEW),row('member',bot_id,allow=VOICE_BOT)]
+        return sorted(rows,key=lambda x:(x['type'],x['id']))
+    readonly=key in READ_ONLY or entry or always
+    use=VIEW|READ if readonly else VOICE_MEMBER if key=='lobby' else TEXT_MEMBER
+    baseline=VIEW|READ if entry or always else 0
+    rows=[row('role',gid,allow=baseline,deny=PUBLIC_USAGE&~baseline)]
+    if entry:rows.append(row('role',cid,deny=VIEW))
+    elif not always and not paused:rows.append(row('role',cid,allow=use))
+    # Staff exemption matches member_verified. It is not owner authorization.
+    role_allows={}
+    if paused:
+        if 'Administrator' in rm:role_allows[rm['Administrator']]=VIEW|READ
+    else:
+        for rid in staff:role_allows[rid]=use
+        if key in PUBLISH:
+            for role in PUBLISH[key][2]:
+                if role in rm:
+                    rid=rm[role]
+                    role_allows[rid]=role_allows.get(rid,0)|(PUBLISH_BOT&~VIEW)
+        rows.append(row('member',bot_id,allow=(PUBLISH_BOT|READ|(VOICE_MEMBER if key=='lobby' else 0))))
+    for rid,bits in role_allows.items():
+        if rid not in (gid,cid):rows.append(row('role',rid,allow=bits))
+    for x in before:
+        if x['type']=='member' and x['id']!=bot_id and x['deny']:
+            rows.append(row('member',x['id'],deny=x['deny']))
+    return sorted(rows,key=lambda x:(x['type'],x['id']))
+
 def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False):
     cid=rm.get('Community')
     role=roles.get(cid)
     if not role or role.managed or role.permissions.value or role.position<=0 or gid not in roles or roles[gid].permissions.administrator:
         raise ValueError('Role Community nebo @everyone není bezpečná.')
+    if len(set(rm.values()))!=len(rm) or gid in rm.values():raise ValueError('Nejednoznačná mapa rolí.')
+    policy_keys={'Community',*MODERATION_STAFF,'Founder','Directorate',*(k for v in PUBLISH.values() for k in v[2])}
+    for key in policy_keys:
+        if key in rm and (rm[key] not in roles or getattr(roles[rm[key]],'managed',False) or (hasattr(roles[rm[key]],'name') and not matches_role_name(key,roles[rm[key]].name))):raise ValueError('Neplatná role veřejné brány: '+key)
     targets={k:cm.get(k) for k in sorted(KEEP)}
     targets['panel']=sm.get('panel')
     vc,ve=sm.get('voice_category'),sm.get('voice_entry')
@@ -36,9 +83,6 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         raise ValueError('Mapa veřejného kanálu nesmí odkazovat na kategorii.')
     # Never edit audit, internal or ticket channels (nor public categories other than the managed voice category).
     known=set(targets.values())
-    staff={rm[k] for k in MODERATION_STAFF if k in rm}
-    staff|={rm[k] for k in ('Founder','Directorate') if k in rm}
-    profile_ids={rm[k] for k in COMPACT_ALLOWED if k in rm}
     changes=[];acl=[];expected={}
     def row_change(rows,typ,id,allow=0,deny=0,clear=VIEW):
         row=next((x for x in rows if x['type']==typ and x['id']==id),None)
@@ -47,45 +91,9 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         row['allow']=(row['allow']&~clear)|allow
         row['deny']=(row['deny']&~clear)|deny
     for key,id in targets.items():
-        ch=channels[id];before=_norm_overwrites(ch);after=copy.deepcopy(before)
-        # Profile and notification roles must never carry channel privileges.
-        after=[x for x in after if not (x['type']=='role' and x['id'] in profile_ids)]
+        ch=channels[id];before=_norm_overwrites(ch)
+        after=static_public_rows(gid,rm,key,bot_id,before,lab_enabled=lab_enabled)
         entry=key=='welcome';always=key in ('rules','panel');paused=key=='labaccess' and not lab_enabled
-        voice=key in ('voice_category','voice_entry')
-        # Preserve non-visibility permissions, especially read-only publishers and voice controls.
-        row_change(after,'role',gid,allow=(VIEW|READ) if entry or always else 0,deny=0 if entry or always else VIEW,clear=(VIEW|READ) if entry or always else VIEW)
-        if entry or always:row_change(after,'role',gid,deny=ENTRY_WRITE,clear=ENTRY_WRITE)
-        after=[x for x in after if not (x['type']=='role' and x['id']==cid)]
-        if entry:row_change(after,'role',cid,deny=VIEW)
-        elif not always and not paused:
-            member_allow=VIEW if voice else VOICE_MEMBER if key=='lobby' else VIEW|READ if key in READ_ONLY else TEXT_MEMBER
-            row_change(after,'role',cid,allow=member_allow,clear=MEMBER_BITS)
-        if not voice:
-            for x in after:
-                if x['type']=='role' and x['id'] in (gid,cid):continue
-                if x['type']=='role' and x['id'] in staff:
-                    x['allow']|=VIEW;x['deny']&=~VIEW
-                elif x['type']=='member' and x['id']==bot_id:pass
-                else:
-                    # No side role or individual override may bypass public entry.
-                    x['allow']&=~VIEW;x['deny']&=~VIEW
-            if not always and not paused:
-                for sid in staff:row_change(after,'role',sid,allow=VIEW)
-            if key in READ_ONLY:
-                # Readers use the Community role, publication roles only gain write
-                # permission (not VIEW), and cannot bypass verification by themselves.
-                writers={rm[k] for k in PUBLISH[key][2] if k in rm} if key in PUBLISH and not paused else set()
-                row_change(after,'role',gid,deny=PUBLISH_WRITE,clear=PUBLISH_WRITE)
-                for x in after:
-                    if x['type']=='role' and x['id'] not in {gid,cid} and x['id'] not in writers:
-                        x['allow']&=~PUBLISH_WRITE
-                    elif x['type']=='member' and x['id']!=bot_id:x['allow']&=~PUBLISH_WRITE
-                for rid in writers:row_change(after,'role',rid,allow=PUBLISH_BOT&~VIEW,clear=PUBLISH_BOT&~VIEW)
-                if not paused:row_change(after,'member',bot_id,allow=PUBLISH_BOT,clear=PUBLISH_BOT)
-        else:
-            # DynamicVoice's managed shape deliberately contains only bot/everyone/Community.
-            if any(x['id'] not in {gid,cid,bot_id} for x in after):raise ValueError('Dynamic Voice obsahuje vlastní ACL; nejprve ukonči vlastní konfiguraci vstupu.')
-        after=sorted([x for x in after if x['allow'] or x['deny']],key=lambda x:(x['type'],x['id']))
         expected[id]=(entry or always,always or (not entry and not paused))
         if before!=after:changes.append((id,before,after))
         for x in after:
@@ -177,6 +185,8 @@ async def launch(s,i):
             await current.edit(overwrites=_build_discord_overwrites(g,after,roles,g.id),reason='CYLAB: komunitní ověření')
         fresh={c.id:c for c in await g.fetch_channels()}
         check_channel_acl(fresh.values(),policy)
+        for id,before,after in changes:
+            if id not in fresh or _norm_overwrites(fresh[id])!=after:raise ValueError('ACL nebyla potvrzena: '+str(id))
         for id,pair in expected.items():
             if id not in fresh or tuple(discord.Permissions(effective_bits(g.id,ids,roles,_norm_overwrites(fresh[id]))).view_channel for ids in (set(),{policy.role_id}))!=pair:
                 raise ValueError('Přístup nebyl potvrzen: '+str(id))

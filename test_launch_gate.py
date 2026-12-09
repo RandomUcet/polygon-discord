@@ -126,3 +126,15 @@ class CommunityRightsTests(unittest.TestCase):
         _,changes,_=public_plan(1,99,{'Community':10,'Moderator':11,'Linux':12},cm,sm,roles,channels,55)
         rows={cid:after for cid,before,after in changes}
         self.assertFalse(any(x['id']==12 for x in rows[cm['general']]))
+
+class ExactPublicPolicyTests(unittest.TestCase):
+    def test_exact_static_rows_remove_legacy_grants_preserve_member_denials(self):
+        from launch_gate import static_public_rows,PUBLIC_USAGE
+        rm={'Community':10,'Moderator':11,'ACL · Editorial':12,'Linux':13}
+        before=[dict(type='role',id=13,allow=VIEW,deny=0),dict(type='role',id=14,allow=VIEW,deny=0),dict(type='member',id=77,allow=VIEW,deny=0),dict(type='member',id=78,allow=0,deny=VIEW)]
+        rows=static_public_rows(1,rm,'news',55,before)
+        self.assertEqual({x['id'] for x in rows},{1,10,11,12,55,78})
+        self.assertFalse(next(x for x in rows if x['id']==12)['allow']&VIEW)
+        self.assertEqual(next(x for x in rows if x['id']==1)['deny'],PUBLIC_USAGE)
+        self.assertEqual(next(x for x in rows if x['id']==78)['deny'],VIEW)
+        self.assertEqual(rows,static_public_rows(1,rm,'news',55,rows))
