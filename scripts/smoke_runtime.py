@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
         group=bot.bot.tree.get_command('znalosti',guild=bot.GUILD_OBJ)
         assert {c.name for c in group.commands}=={'pridat','upravit','hledat','detail','moje','fronta','posoudit','odstranit'}
         mod=bot.bot.tree.get_command('moderace',guild=bot.GUILD_OBJ)
-        assert {c.name for c in mod.commands}=={'zasah','moje','fronta','detail','historie','odvolani','posoudit','naprava','overit','mute','warn','centrum','kick','ban'}
+        assert {c.name for c in mod.commands}=={'zasah','moje','fronta','detail','historie','odvolani','posoudit','naprava','overit','mute','warn','centrum','kick','ban','unmute','unban'}
         assert {p.name for p in mod.get_command('fronta').parameters}=={'typ','strana','pred'}
         assert {p.name for p in mod.get_command('moje').parameters}=={'strana','pred'}
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)

@@ -426,7 +426,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     e=embed('Bezpečnost | Interní vazby','Pouze moderace. Vazby nejsou důkazem viny a nejsou viditelné žadateli ani dotčenému členovi.',0xAB400D,'OPERATIONS / CASE LINKS')
                     for cid in rows:
                         r=moderation.get(cid)
-                        e.add_field(name=f'Případ #{cid}',value='Evidovaný zásah · '+('varování' if r['kind']=='warning' else 'timeout'),inline=False)
+                        e.add_field(name=f'Případ #{cid}',value='Evidovaný zásah · '+{'warning':'varování','timeout':'timeout','kick':'kick','ban':'ban'}.get(r['kind'],'jiný evidovaný zásah'),inline=False)
                     if not rows:e.add_field(name='Vazby',value='Žádné propojené případy.',inline=False)
                     return await i.followup.send(embed=e,ephemeral=True,allowed_mentions=none)
                 moderation.ticket_link_check(pripad,c.id,checked.id,requester.id,odpojit)

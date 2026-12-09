@@ -34,3 +34,6 @@ Owner requests a smaller member-facing layout (~9–12 primary channels, not a h
 
 ## Moderation usability
 Direct `/moderace mute`, `/moderace warn`, `/moderace kick`, `/moderace ban`, `/moderace centrum`. Legacy `/moderace zasah` retains warning/timeout. Kick/ban use existing durable sanctions evidence and fresh role/permission checks; explicit confirmation, no message deletion, REST readback, no repeated write on uncertain results. Kick/ban reversal and final remedy reconciliation still require separate implementation; manual Discord actions remain available. No automated sanctions or AI authority.
+
+## Moderation reversals
+`/moderace unmute` binds exact current timeout to confirmation, `/moderace unban` takes Discord user ID, validates current ban and exact reason, requires Ban Members and fresh staff authorization; only owner can reverse external/unrecorded bans. Both use durable operation records, explicit confirmation and REST readback. Reversal records cannot be appealed or linked as sanctions; existing kick/ban appeal closure still requires independent manual workflow. No message deletion or automatic rejoin.

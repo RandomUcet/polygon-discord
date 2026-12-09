@@ -91,6 +91,47 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
         self.target.ban.assert_not_awaited()
         self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_unmute_exact_active_timeout(self):
+        import datetime
+        self.target.timed_out_until=discord.utils.utcnow()+datetime.timedelta(minutes=5)
+        self.target.is_timed_out=lambda:self.target.timed_out_until is not None
+        i=self.interaction(self.actor);await self.cmd('unmute',i,self.target,'Omezení již není nutné')
+        self.target.timeout.assert_not_awaited()
+        await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
+        self.target.timeout.assert_awaited_once_with(None,reason='CYLAB case #1')
+        self.assertEqual(self.store.get(1)['kind'],'unmute')
+        self.assertEqual(self.store.get(1)['status'],'applied')
+    async def test_unmute_rejects_changed_timeout(self):
+        import datetime
+        self.target.timed_out_until=discord.utils.utcnow()+datetime.timedelta(minutes=5)
+        i=self.interaction(self.actor);await self.cmd('unmute',i,self.target,'Omezení již není nutné')
+        self.target.timed_out_until+=datetime.timedelta(minutes=5)
+        await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
+        self.target.timeout.assert_not_awaited()
+        self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_unban_uses_recorded_ban_and_readback(self):
+        uid=100000000000000020
+        row=self.store.create(uid,self.actor.id,'ban',0,'Pravidlo');self.store.finish(row['id'],True)
+        self.mod.permissions=discord.Permissions(moderate_members=True,ban_members=True)
+        self.botrole.permissions=discord.Permissions(moderate_members=True,ban_members=True)
+        entry=SimpleNamespace(user=SimpleNamespace(id=uid,bot=False),reason='CYLAB case #1')
+        self.guild.fetch_ban=AsyncMock(side_effect=[entry,entry,discord.NotFound(SimpleNamespace(status=404,reason='Not Found'),{'code':10026,'message':'Unknown Ban'})])
+        self.guild.unban=AsyncMock()
+        i=self.interaction(self.actor);await self.cmd('unban',i,str(uid),'Povolit návrat')
+        self.guild.unban.assert_not_awaited()
+        await i.followup.send.call_args.kwargs['view'].children[0].callback(i)
+        self.guild.unban.assert_awaited_once()
+        self.assertEqual(self.store.get(2)['kind'],'unban')
+        self.assertEqual(self.store.get(2)['status'],'applied')
+    async def test_unban_external_ban_denied_to_moderator(self):
+        uid=100000000000000020
+        self.mod.permissions=discord.Permissions(moderate_members=True,ban_members=True)
+        self.botrole.permissions=discord.Permissions(moderate_members=True,ban_members=True)
+        self.guild.fetch_ban=AsyncMock(return_value=SimpleNamespace(user=SimpleNamespace(id=uid,bot=False),reason='External ban'))
+        self.guild.unban=AsyncMock()
+        i=self.interaction(self.actor);await self.cmd('unban',i,str(uid),'Povolit návrat')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.guild.unban.assert_not_awaited()
     async def test_direct_mute_preserves_confirmation_and_evidence(self):
         i=self.interaction(self.actor);await self.cmd('mute',i,self.target,10,'Porušení pravidla')
         self.target.timeout.assert_not_awaited()
