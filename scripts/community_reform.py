@@ -13,7 +13,7 @@ from community_roles import ALLOWED
 from topology_migration import (
     PUBLIC_LAYOUT,REDIRECTS,PRIVATE_KEYS,BASE_MOD,MANAGER,NEVER_MANAGER,KEEP,
     plan_migration,apply_migration,reconcile_migration,rollback_migration,
-    format_plan_summary,_fetch_onboarding_safe,permission_projection,_norm_overwrites,
+    format_plan_summary,_fetch_onboarding_safe,permission_projection,_norm_overwrites,presentation_plan,
 )
 
 async def member_coverage(guild,role_map,role_ids,*,max_members=20000,page_size=1000):
@@ -114,10 +114,11 @@ async def collect(
     action='preview',stage='stage1',reconcile_backup=None,
     compact=True,hide_secondary=False,lab_enabled=False,include_role_colors=False,include_channel_style=False,
     confirm_hash=None,owner_id=None,backup_path=None,
-    existing_members_reviewed=False,verification_active=False,confirm_rollback=False,check_members=False,
+    existing_members_reviewed=False,verification_active=False,confirm_rollback=False,check_members=False,presentation_only=False,
 ):
-    if gid==GUILD and action in ('apply','rollback'):
-        raise ValueError('Produkční zápisy zatím blokovány: vyžadují dokončenou živou akceptaci migrace.')
+    if gid==GUILD and action in ('apply','rollback') and (not presentation_only or stage!='stage1' or not compact):
+        raise ValueError('Produkční zápisy povoleny pouze v omezeném režimu --presentation-only, fáze 1.')
+    if presentation_only and (stage!='stage1' or not compact):raise ValueError('Prezentace vyžaduje kompaktní fázi 1.')
     mapped,channel_ids=load_install(installer,gid)
     state=json.loads((data/'state.json').read_text())
     if state['guild']!=gid:raise ValueError('Runtime guild mismatch.')
@@ -133,6 +134,7 @@ async def collect(
         if action=='rollback':
             if not confirm_rollback or not backup_path or not owner_id:
                 raise ValueError('Rollback vyžaduje --backup, --owner-id a --confirm-rollback.')
+            if presentation_only and not json.loads(backup_path.read_text()) .get('presentation_only'):raise ValueError('Záloha nepatří omezené migraci prezentace.')
             return await rollback_migration(g,owner_id,backup_path)
         if action=='apply':
             if not confirm_hash or not owner_id or not backup_path:
@@ -150,7 +152,7 @@ async def collect(
                 verification_active=verification_active,
                 catalog_path=catalog_path,lab_enabled=lab_enabled,
                 compact=compact,hide_secondary=hide_secondary,
-                include_role_colors=include_role_colors,include_channel_style=include_channel_style,
+                include_role_colors=include_role_colors,include_channel_style=include_channel_style,presentation_only=presentation_only,
             )
         roles={r.id:r for r in await asyncio.wait_for(g.fetch_roles(),timeout=20)}
         channels={c.id:c for c in await asyncio.wait_for(g.fetch_channels(),timeout=20)}
@@ -171,7 +173,8 @@ async def collect(
             lab_enabled=lab_enabled,compact=compact,hide_secondary=hide_secondary,
             include_role_colors=include_role_colors,include_channel_style=include_channel_style,owner_id=g.owner_id,
         )
-        return {'guild':gid,'read_only':True,'approved_for_apply':False,'role_count':len(roles),
+        if presentation_only:migration=presentation_plan(migration,gid,mapped,channel_ids,state,roles,channels)
+        return {'guild':gid,'owner_id':g.owner_id,'read_only':True,'approved_for_apply':False,'role_count':len(roles),
                 'channel_count':len(channels),'roles':role_plan(mapped,roles,channels),
                 'channels':channel_plan(channel_ids,state,channels),
                 'member_coverage':coverage,'migration_plan':migration,
@@ -194,6 +197,7 @@ def main():
     p.add_argument('--lab-enabled',action='store_true',help='Preview with Open Lab active instead of paused/hidden.')
     p.add_argument('--include-role-colors',action='store_true',help='Include organizational role color diff in preview/apply.')
     p.add_argument('--include-channel-style',action='store_true',help='Include exact-ID channel and category name changes; no moves/deletes.')
+    p.add_argument('--presentation-only',action='store_true',help='Only reversible Stage 1 role permissions/colors, names, archive ACLs. No onboarding or forum tags.')
     p.add_argument('--member-coverage',action='store_true',help='Read-only aggregate scan of existing Community coverage; requires Discord member-list entitlement.')
     p.add_argument('--existing-members-reviewed',action='store_true',help='Owner confirmation that existing members were reviewed for Community coverage.')
     p.add_argument('--verification-active',action='store_true',help='Confirm runtime verification panel/policy is ready for Stage 2.')
@@ -213,7 +217,7 @@ def main():
         lab_enabled=args.lab_enabled,include_role_colors=args.include_role_colors,include_channel_style=args.include_channel_style,
         confirm_hash=args.confirm_hash,owner_id=args.owner_id,backup_path=args.backup,
         existing_members_reviewed=args.existing_members_reviewed,
-        verification_active=args.verification_active,confirm_rollback=args.confirm_rollback,check_members=args.member_coverage,
+        verification_active=args.verification_active,confirm_rollback=args.confirm_rollback,check_members=args.member_coverage,presentation_only=args.presentation_only,
     ))
     if args.action in ('apply','rollback'):
         with exclusive_runtime(args.data):result=execute()
@@ -223,6 +227,7 @@ def main():
         with os.fdopen(fd,'w',encoding='utf-8') as out:json.dump(result,out,ensure_ascii=False,indent=2)
     if args.format=='text' and 'migration_plan' in result:
         print(format_plan_summary(result['migration_plan']))
+        print('Vlastník serveru: '+str(result['owner_id']))
         projection=result.get('permission_projection',{})
         print('Projekce oprávnění: '+json.dumps(projection.get('findings',[]),ensure_ascii=False))
         if result.get('member_coverage') is not None:print('Pokrytí členů: '+json.dumps(result['member_coverage'],ensure_ascii=False))

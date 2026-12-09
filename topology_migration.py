@@ -1179,12 +1179,71 @@ def plan_migration(
     }
 
 
+def presentation_plan(plan, guild_id, role_map, channel_map, state_map, roles, channels):
+    """Production-safe scope: only reversible role permissions/colors, names and archive ACLs.
+    Never mutate onboarding, forum tags, verification, role membership, or category parents.
+    """
+    import copy
+    p=copy.deepcopy(plan)
+    if p['stage']!='stage1' or not p['compact']:
+        raise ValueError('Prezentace vyžaduje kompaktní fázi 1.')
+    p['presentation_only']=True
+    p['deferred_tags']=p['tag_changes']
+    p['tag_changes']=[]
+    ob=p['onboarding']
+    hidden={channel_map[k] for k in REDIRECTS if k in channel_map}
+    if not p['lab_enabled'] and 'labaccess' in channel_map:hidden.add(channel_map['labaccess'])
+    hidden.update(x['id'] for x in p['channel_changes'] if x['kind']=='secondary_hidden')
+    if ob['available'] and ob['before']['enabled']:
+        before=ob['before']
+        refs=set(before['default_channel_ids'])
+        for prompt in before['prompts']:
+            for opt in prompt['options']:refs.update(opt['channel_ids'])
+        if refs&hidden:p['blockers'].append('active_onboarding_references_hidden_channels')
+        if any(x['role_name']!='Community' for x in ob['protected_role_bypasses']):
+            p['blockers'].append('active_onboarding_privileged_role_bypass')
+    # Preserve the actual Moderator's existing pin/slowmode capabilities, and
+    # inherit those same specific capabilities in Community Manager.
+    optional=_perm_mask(('pin_messages','bypass_slowmode'))
+    moderator=roles.get(role_map.get('Moderator'))
+    keep=(moderator.permissions.value&optional) if moderator else 0
+    by_role={x['role']:x for x in p['role_changes']}
+    revised=[]
+    for name in ('Community Manager','Moderator'):
+        role=roles.get(role_map.get(name))
+        if role is None:continue
+        desired=_perm_mask(MANAGER if name=='Community Manager' else BASE_MOD)|keep
+        before=role.permissions.value
+        if before==desired:continue
+        if name not in by_role:
+            # Base plan did not check a newly-required edit's hierarchy.
+            p['blockers'].append('additional_role_edit_requires_review:'+name)
+            continue
+        row=by_role[name]
+        row.update(after_mask=desired,add=sorted(set(_perm_names(desired))-set(_perm_names(before))),
+                   remove=sorted(set(_perm_names(before))-set(_perm_names(desired))))
+        revised.append(row)
+    p['role_changes']=revised
+    p['deferred_onboarding']=ob['changes']
+    ob['changes']=[];ob['after']=ob['before']
+    projection=permission_projection(guild_id,role_map,channel_map,state_map,roles,channels,p)
+    if not projection['available'] or any(not row['available'] for row in projection['rows']) or projection['findings']:
+        p['blockers'].append('presentation_permission_projection_requires_review')
+    if any(x['kind'] not in ('archive_hidden','secondary_hidden','pause_hide_open_lab') for x in p['channel_changes']):
+        p['blockers'].append('unexpected_acl_operation')
+    p['changes_count']=sum(len(p[k]) for k in ('role_changes','role_color_changes','channel_changes','style_changes'))
+    p['status']='blocked' if p['blockers'] else 'ready' if p['changes_count'] else 'already_current'
+    p['plan_hash']=_plan_hash({'scope':'presentation-v1','guild':guild_id,'original_plan':plan['plan_hash'],
+        'roles':p['role_changes'],'colors':p['role_color_changes'],'channels':p['channel_changes'],'names':p['style_changes']})
+    return p
+
+
 def _build_discord_overwrites(guild, raw_list, roles, guild_id):
     out = {}
     for item in raw_list:
         tid = int(item['id'])
         if item['type'] == 'role':
-            target = guild.default_role if tid == guild_id else roles.get(tid, discord.Object(id=tid, type=discord.Role))
+            target = roles.get(tid, discord.Object(id=tid, type=discord.Role))
         else:
             target = discord.Object(id=tid, type=discord.Member)
         ow = discord.PermissionOverwrite.from_pair(
@@ -1327,6 +1386,7 @@ async def apply_migration(
     hide_secondary=False,
     include_role_colors=False,
     include_channel_style=False,
+    presentation_only=False,
 ):
     """Owner-only, fresh-state validated, backup-first migration executor with readback verification."""
     # Stage 2 requires explicit verification runtime activation AND existing-member review!
@@ -1350,6 +1410,17 @@ async def apply_migration(
         compact=compact, hide_secondary=hide_secondary,
         include_role_colors=include_role_colors, include_channel_style=include_channel_style, owner_id=guild.owner_id,
     )
+    if presentation_only:
+        if stage!='stage1' or not compact:raise ValueError('Neplatný režim prezentace.')
+        if not me.bot or me.id!=bot_id:raise ValueError('Identita bota nesouhlasí.')
+        raw=getattr(me,'_roles',None)
+        ids=set(raw if raw is not None else bot_role_ids)|{guild.id}
+        if not ids<=fresh_roles.keys():raise ValueError('Role bota nelze ověřit.')
+        bits=0
+        for rid in ids:bits|=fresh_roles[rid].permissions.value
+        perms=discord.Permissions(bits)
+        if not (perms.administrator or (perms.manage_roles and perms.manage_channels)):raise ValueError('Chybí oprávnění bota ke správě rolí a kanálů.')
+        plan=presentation_plan(plan,guild.id,role_map,channel_map,state_map,fresh_roles,fresh_channels)
     if plan['blockers']:
         raise ValueError('Migrace je blokována: ' + '; '.join(plan['blockers']))
     if plan['onboarding']['changes'] and (not apply_onboarding or not _has_exact_onboarding_writer(guild)):
@@ -1362,6 +1433,7 @@ async def apply_migration(
     # 2. Persist atomic 0o600 pre-change backup BEFORE any Discord mutation.
     backup = {
         'version': 2,
+        'presentation_only':bool(presentation_only),
         'guild': guild.id,
         'stage': stage,
         'compact': bool(compact),
@@ -1407,6 +1479,9 @@ async def apply_migration(
             backup['steps'].append(step)
             _write_private(backup_path, backup)
             r = fresh_roles[item['id']]
+            if presentation_only:
+                r={x.id:x for x in await asyncio.wait_for(guild.fetch_roles(),timeout=15)}.get(item['id'])
+                if r is None or r.managed or r.position>=bot_top or r.permissions.value!=item['before_mask']:raise ValueError('Oprávnění nebo hierarchie role se změnily.')
             await asyncio.wait_for(
                 r.edit(permissions=discord.Permissions(item['after_mask']), reason='CYLAB 3.0.1: sjednocení oprávnění rolí'),
                 timeout=15,
@@ -1426,6 +1501,9 @@ async def apply_migration(
             backup['steps'].append(step)
             _write_private(backup_path, backup)
             r = fresh_roles[item['id']]
+            if presentation_only:
+                r={x.id:x for x in await asyncio.wait_for(guild.fetch_roles(),timeout=15)}.get(item['id'])
+                if r is None or r.managed or r.position>=bot_top or r.color.value!=item['before_color']:raise ValueError('Barva nebo hierarchie role se změnila.')
             await asyncio.wait_for(
                 r.edit(color=discord.Color(item['after_color']), reason='CYLAB 3.0.1: sjednocení barev organizačních rolí'),
                 timeout=15,
@@ -1464,6 +1542,9 @@ async def apply_migration(
             backup['steps'].append(step)
             _write_private(backup_path, backup)
             ch = fresh_channels[item['id']]
+            if presentation_only:
+                ch={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+                if ch is None or _norm_overwrites(ch)!=item['before_overwrites']:raise ValueError('ACL kanálu se mezitím změnilo.')
             ows = _build_discord_overwrites(guild, item['after_overwrites'], fresh_roles, guild.id)
             await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: konsolidace kanálů'), timeout=15)
             after_channels = {x.id: x for x in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
@@ -1582,6 +1663,11 @@ async def rollback_migration(guild, actor_id, backup_path):
 
     if backup.get('onboarding') and backup['onboarding'].get('before') and not _has_exact_onboarding_writer(guild):
         raise ValueError('Vrácení onboardingu vyžaduje ověřený adaptér; žádné změny nebyly provedeny.')
+    if backup.get('presentation_only'):
+        report=await reconcile_migration(guild,backup_path)
+        if any(x['state'] not in ('applied','still_original') for k in ('roles','role_colors','channels','style') for x in report[k]):
+            raise ValueError('Některý objekt chybí nebo se od migrace změnil; automatický rollback zastaven.')
+        if backup.get('onboarding') or backup.get('tags'):raise ValueError('Záloha neodpovídá omezenému rozsahu prezentace.')
     restored_roles = 0
     restored_role_colors = 0
     restored_channels = 0
@@ -1605,6 +1691,9 @@ async def rollback_migration(guild, actor_id, backup_path):
             continue
         ows = _build_discord_overwrites(guild, item['before_overwrites'], fresh_roles, guild.id)
         await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: vrácení migrace ze zálohy'), timeout=15)
+        if backup.get('presentation_only'):
+            check={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            if check is None or _norm_overwrites(check)!=item['before_overwrites']:raise RuntimeError('Vrácení ACL nebylo potvrzeno.')
         restored_channels += 1
 
     for item in reversed(backup.get('role_colors', ())):
@@ -1635,6 +1724,9 @@ async def rollback_migration(guild, actor_id, backup_path):
             raise RuntimeError('Readback vrácení onboardingu nepotvrdil původní stav.')
         restored_onboarding = True
 
+    if backup.get('presentation_only'):
+        report=await reconcile_migration(guild,backup_path)
+        if any(x['state']!='still_original' for k in ('roles','role_colors','channels','style') for x in report[k]):raise RuntimeError('Rollback nebyl kompletně potvrzen.')
     return {
         'status': 'rolled_back',
         'restored_roles': restored_roles,
@@ -1677,6 +1769,12 @@ def format_plan_summary(plan):
         lines.append('Štítky fór (pouze doplnění):')
         for tc in plan['tag_changes']:
             lines.append(f"  - {tc['key']}: +{', '.join(tc['add_tags'])}")
+    if plan.get('style_changes'):
+        lines.append('Názvy kanálů a kategorií:')
+        for item in plan['style_changes']:lines.append(f"  - {item['key']}: {item['before_name']} -> {item['after_name']}")
+    if plan.get('presentation_only'):
+        lines.append('Rozsah: pouze vratná prezentace. Štítky fór, onboarding a ověřování se nemění.')
+        lines.append('Úplný hash: '+plan['plan_hash'])
     if plan.get('grant_policy_preview'):
         gp = plan['grant_policy_preview']
         lines.append(f"GrantPolicy náhled: entry_channels={gp['entry_channels']} · community_acl={gp['community_acl_count']} záznamů")

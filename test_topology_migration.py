@@ -835,3 +835,20 @@ class CompactPresentationTests(unittest.TestCase):
         chans={1:FakeChannel(1,'atrium'),2:FakeChannel(2,'ticket-panel'),3:FakeChannel(3,'unknown'),4:FakeChannel(4,'secret')}
         result=style_plan({'general':1,'cyris':4},{'panel':2},chans)
         self.assertEqual([(x['id'],x['after_name']) for x in result],[(1,'komunita'),(2,'community-desk')])
+
+class PresentationRolloutTests(unittest.TestCase):
+    def test_presentation_preserves_mod_extras_and_defers_tags_onboarding(self):
+        from topology_migration import presentation_plan
+        guild,rm,cm,sm,_=build_realistic_fixture()
+        guild.roles_by_id[guild.id].permissions=discord.Permissions(view_channel=True,send_messages=True)
+        guild.roles_by_id[rm['Moderator']].permissions=discord.Permissions(_perm_mask(BASE_MOD|{'pin_messages','bypass_slowmode'}))
+        guild.onboarding_data['enabled']=False
+        p=plan_migration(guild.id,130,rm,cm,sm,guild.roles_by_id,guild.channels_by_id,guild.onboarding_data,compact=True,include_role_colors=True,include_channel_style=True)
+        q=presentation_plan(p,guild.id,rm,cm,sm,guild.roles_by_id,guild.channels_by_id)
+        self.assertNotEqual(p['plan_hash'],q['plan_hash'])
+        self.assertEqual(q['tag_changes'],[])
+        self.assertEqual(q['onboarding']['changes'],[])
+        self.assertNotIn('Moderator',[x['role'] for x in q['role_changes']])
+        manager=next(x for x in q['role_changes'] if x['role']=='Community Manager')
+        self.assertTrue(discord.Permissions(manager['after_mask']).pin_messages)
+        self.assertTrue(discord.Permissions(manager['after_mask']).bypass_slowmode)
