@@ -266,7 +266,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
               '**/moderace warn** — evidované varování\n\n'
               '**Případy a odvolání**\n**/moderace historie** — historie konkrétního člena\n'
               '**/moderace fronta** — otevřít přehled a posoudit případy\n\n'
-              '**/moderace kick** — vyloučit člena\n**/moderace ban** — zakázat vstup\n**/moderace unmute** — zrušit timeout\n**/moderace unban** — zrušit ban podle ID')
+              '**/moderace kick** — vyloučit člena\n**/moderace ban** — zakázat vstup\n**/moderace unmute** — zrušit timeout\n**/moderace unban** — zrušit ban podle ID\n\nPravé tlačítko na člena → Aplikace → Moderace člena.')
         e=embed('CYLAB | Moderace',command_links(copy,getattr(bot,'command_ids',{})),0xAB400D,'OPERATIONS / MODERATION')
         await send_private(i,embed=validate_embed(e))
     QUEUES={'all':'Všechny cizí případy','appeals':'Odvolání k nezávislému posouzení','uncertain':'Zásahy k ověření','remedies':'Uznaná odvolání – náprava'}
@@ -516,5 +516,48 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             await fresh_staff(j,True);store.reconcile(cislo,j.user.id,provedeno,note)
             return 'Ruční ověření uloženo. Bot neposlal nový zásah.'
         await send_private(i,'Ověř audit Discordu a skutečný stav člena. Potvrzení pouze změní evidenci, neprovede nový timeout.',embed=case_card(r,True),view=Confirm(i.user.id,operation))
+    async def member_menu(i:discord.Interaction,clen:discord.Member):
+        if not await verified(i):return await respond(i,'Moderátorské centrum není dostupné.')
+        uid=i.user.id;target_id=clen.id
+        view=discord.ui.View(timeout=180)
+        for label,kind,style in (
+            ('Warn','warn',discord.ButtonStyle.secondary),
+            ('Mute','mute',discord.ButtonStyle.secondary),
+            ('Unmute','unmute',discord.ButtonStyle.secondary),
+            ('Kick','kick',discord.ButtonStyle.danger),
+            ('Ban','ban',discord.ButtonStyle.danger),
+        ):
+            button=discord.ui.Button(label=label,style=style,row=0)
+            async def begin(j,action=kind,title=label):
+                if j.user.id!=uid or not permitted(j):return await respond(j,'Tato akce není dostupná.')
+                modal=discord.ui.Modal(title='CYLAB | '+title,timeout=180)
+                reason_in=discord.ui.TextInput(label='Důvod (viditelný členovi)',min_length=1,max_length=500,style=discord.TextStyle.paragraph)
+                modal.add_item(reason_in)
+                minutes_in=None
+                if action=='mute':
+                    minutes_in=discord.ui.TextInput(label='Délka v minutách (1–1440)',default='60',min_length=1,max_length=4)
+                    modal.add_item(minutes_in)
+                async def submit(k):
+                    if k.user.id!=uid or not permitted(k):return await respond(k,'Tato akce není dostupná.')
+                    if k.guild.id!=guild.id or target_id!=clen.id:return await respond(k,'Identita člena nesouhlasí.')
+                    if action=='mute':
+                        try:
+                            duration=int(minutes_in.value)
+                            if not 1<=duration<=1440:raise ValueError()
+                        except ValueError:return await respond(k,'Zadej 1–1440 minut.')
+                        await mute.callback(k,clen,duration,reason_in.value)
+                    else:
+                        await {'warn':warn,'unmute':unmute,'kick':kick,'ban':ban}[action].callback(k,clen,reason_in.value)
+                modal.on_submit=submit
+                await j.response.send_modal(modal)
+            button.callback=begin;view.add_item(button)
+        history_button=discord.ui.Button(label='Historie člena',style=discord.ButtonStyle.primary,row=1)
+        async def open_history(j):
+            if j.user.id!=uid or not permitted(j):return await respond(j,'Tento přehled není dostupný.')
+            await member_history_cmd.callback(j,clen,1,None)
+        history_button.callback=open_history;view.add_item(history_button)
+        e=embed('CYLAB | Moderace člena',f'<@{target_id}>\nVyber akci. Zásahy vyžadují důvod, potvrzení a novou kontrolu oprávnění.',0xAB400D,'OPERATIONS / MODERATION')
+        await send_private(i,embed=validate_embed(e),view=view)
     bot.tree.add_command(group,guild=guild)
+    bot.tree.add_command(app_commands.ContextMenu(name='Moderace člena',callback=member_menu),guild=guild)
     return group

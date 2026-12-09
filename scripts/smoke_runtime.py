@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for field in e.fields: assert len(field.name)<=256 and len(field.value)<=1024
         group=bot.bot.tree.get_command('znalosti',guild=bot.GUILD_OBJ)
         assert {c.name for c in group.commands}=={'pridat','upravit','hledat','detail','moje','fronta','posoudit','odstranit'}
+        assert bot.bot.tree.get_command('Moderace člena',guild=bot.GUILD_OBJ,type=bot.discord.AppCommandType.user) is not None
         mod=bot.bot.tree.get_command('moderace',guild=bot.GUILD_OBJ)
         assert {c.name for c in mod.commands}=={'zasah','moje','fronta','detail','historie','odvolani','posoudit','naprava','overit','mute','warn','centrum','kick','ban','unmute','unban'}
         assert {p.name for p in mod.get_command('fronta').parameters}=={'typ','strana','pred'}

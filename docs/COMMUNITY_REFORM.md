@@ -37,3 +37,6 @@ Direct `/moderace mute`, `/moderace warn`, `/moderace kick`, `/moderace ban`, `/
 
 ## Moderation reversals
 `/moderace unmute` binds exact current timeout to confirmation, `/moderace unban` takes Discord user ID, validates current ban and exact reason, requires Ban Members and fresh staff authorization; only owner can reverse external/unrecorded bans. Both use durable operation records, explicit confirmation and REST readback. Reversal records cannot be appealed or linked as sanctions; existing kick/ban appeal closure still requires independent manual workflow. No message deletion or automatic rejoin.
+
+## Member context menu
+One guild user context action `Moderace člena` opens a private panel with Warn, Mute, Unmute, Kick, Ban and member history. The same existing command callbacks are reused; the modal does not perform sanctions and confirmation rechecks live authorization. No additional context-menu slots used for individual sanctions.

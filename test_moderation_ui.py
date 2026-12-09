@@ -54,7 +54,7 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(id=id,roles=roles,_roles=[r.id for r in roles if r.id!=123],bot=bot,pending=False,guild_permissions=p,
             is_timed_out=lambda:False,timeout=AsyncMock(),timed_out_until=None)
     def interaction(self,user):
-        response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock())
+        response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock(),send_modal=AsyncMock())
         response.is_done=lambda:bool(response.defer.await_count or response.send_message.await_count)
         return SimpleNamespace(guild=self.guild,user=user,response=response,followup=SimpleNamespace(send=AsyncMock()))
     async def cmd(self,name,i,*args):await self.group.get_command(name).callback(i,*args)
@@ -91,6 +91,24 @@ class ModerationUITests(unittest.IsolatedAsyncioTestCase):
         await i.response.send_message.call_args.kwargs['view'].children[0].callback(i)
         self.target.ban.assert_not_awaited()
         self.assertEqual(self.store.listing(queue='all'),[])
+    async def test_context_menu_mute_uses_existing_confirmation(self):
+        menu=self.tree.get_command('Moderace člena',guild=self.gobj,type=discord.AppCommandType.user)
+        i=self.interaction(self.actor);await menu.callback(i,self.target)
+        v=i.followup.send.call_args.kwargs['view']
+        j=self.interaction(self.actor);await v.children[1].callback(j)
+        modal=j.response.send_modal.call_args.args[0]
+        modal.children[0]._value='Porušení pravidla'
+        modal.children[1]._value='10'
+        k=self.interaction(self.actor);await modal.on_submit(k)
+        self.target.timeout.assert_not_awaited()
+        confirm=k.response.send_message.call_args.kwargs['view']
+        await confirm.children[0].callback(k)
+        self.target.timeout.assert_awaited_once()
+        self.assertEqual(self.store.get(1)['kind'],'timeout')
+    async def test_context_menu_denies_nonstaff(self):
+        menu=self.tree.get_command('Moderace člena',guild=self.gobj,type=discord.AppCommandType.user)
+        i=self.interaction(self.target);await menu.callback(i,self.actor)
+        self.assertNotIn('view',i.response.send_message.call_args.kwargs)
     async def test_unmute_exact_active_timeout(self):
         import datetime
         self.target.timed_out_until=discord.utils.utcnow()+datetime.timedelta(minutes=5)
