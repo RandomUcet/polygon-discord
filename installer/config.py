@@ -22,7 +22,6 @@ CATEGORIES=[
   forum('projects','projekty','Sdílené projekty, ukázky tvorby, vývoj, Lab Journal a CzechCybertron.',['Hledám tým','Showcase','Vývoj','Open source','Hardware','Výzkum','CzechCybertron','Lab Journal','Dokončeno']),
   ch('events','events','Termíny bezplatných workshopů, přednášek a komunitních akcí.','read'),
   forum('opportunities','příležitosti','Soutěže, stáže, studentské programy a školní spolupráce.',['Soutěž','Stáž','Práce','Konference','Workshop','Školy a spolupráce'])]),
- ('feedback','04 / PODPORA','public',[]),
  ('staff','90 / OPERATIONS','staff',[
   ch('staff-chat','staff-room','Moderování a provoz komunity.','staff'),
   ch('modlog','automod-log','Soukromá upozornění AutoMod.','staff'),

@@ -8,9 +8,9 @@ from config import CATEGORIES, SEEDS
 ROOT=Path(__file__).resolve().parent
 BITS.update(CREATE_PRIVATE_THREADS=36,USE_EMBEDDED_ACTIVITIES=39,SEND_VOICE_MESSAGES=46,SEND_POLLS=49,USE_EXTERNAL_APPS=50,PIN_MESSAGES=51,BYPASS_SLOWMODE=52,MENTION_EVERYONE=17,SEND_TTS_MESSAGES=12)
 # Keep all IDs, role names and channel types. No deletion, no new channels, no new roles.
-CAT=[('info','00 ━ CYLAB'),('commons','01 ━ KOMUNITA'),('knowledge','02 ━ VZDĚLÁVÁNÍ'),('lab','03 ━ PROJEKTY & AKCE'),('feedback','04 ━ PODPORA'),('staff','90 ━ PROVOZ'),('internal','91 ━ PROJEKTY')]
+CAT=[('info','00 ━ CYLAB'),('commons','01 ━ KOMUNITA'),('knowledge','02 ━ VZDĚLÁVÁNÍ'),('lab','03 ━ PROJEKTY & AKCE'),('staff','90 ━ PROVOZ'),('internal','91 ━ PROJEKTY')]
 # Ordered keys within each category. Reuse channel IDs, no loss of history.
-ORDER={ 'info':['welcome','rules','directory','news'], 'commons':['general','help','lobby'], 'knowledge':['archive','challenges','brief','security'], 'lab':['projects','events','opportunities'], 'feedback':[], 'staff':['staff-chat','modlog','discordupdates','editorial','staffvoice'], 'internal':['internal-chat','cylab','cyris','excon','beta'] }
+ORDER={ 'info':['welcome','rules','directory','news'], 'commons':['general','help','lobby'], 'knowledge':['archive','challenges','brief','security'], 'lab':['projects','events','opportunities'], 'staff':['staff-chat','modlog','discordupdates','editorial','staffvoice'], 'internal':['internal-chat','cylab','cyris','excon','beta'] }
 NAMES=dict(welcome='start-here',rules='pravidla',directory='rozcestník',news='oznámení',general='atrium',help='technická-poradna',lobby='Atrium',archive='knowledge-base',challenges='challenges',brief='cylab-brief',security='security-radar',projects='projekty',events='events',opportunities='příležitosti',**{'staff-chat':'koordinace','modlog':'moderace-log','discordupdates':'discord-updates','editorial':'redakce','staffvoice':'Operations','internal-chat':'cylab-team','cylab':'cylab','cyris':'cyris','excon':'czechcybertron-excon','beta':'beta-testing'})
 CHANNELS={c['key']:c for _,_,_,cs in CATEGORIES for c in cs}
 READ=set(['VIEW_CHANNEL','READ_MESSAGE_HISTORY'])

@@ -245,9 +245,9 @@ async def setup(g):
     for k in ROLE_KEYS:
         r=g.get_role(ROLES[k]);
         if r is None or r.is_default():raise RuntimeError('Chybí role '+k)
-    for k in CHANNEL_KEYS:
+    for k in CHANNEL_KEYS-{'feedback'}:
         if k not in ('feedback',) and not isinstance(g.get_channel(CHANNELS[k]),(discord.TextChannel,discord.ForumChannel)):raise RuntimeError('Chybí viditelný kanál '+k)
-    feedback=g.get_channel(CHANNELS['feedback'])
+    feedback=g.get_channel(desk_parent(CHANNELS))
     if not isinstance(feedback,discord.CategoryChannel):raise RuntimeError('Chybí Community Desk')
     # CYLAB LIVE stats voice channels are retired in favor of Identity & Presence; never create them.
     private_name='━━・🎫 COMMUNITY CASES・━━';cases=await ensure(g,'cases',discord.CategoryChannel,private_name,lambda:g.create_category(private_name,overwrites=private_ows(g),reason='CYLAB private cases'))
@@ -574,7 +574,7 @@ async def ticket_close(i:discord.Interaction):
     await close_ticket(i)
 
 @bot.tree.command(name='publikovat',description='Připravit příspěvek k nezávislému redakčnímu schválení',guild=GUILD_OBJ)
-@app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items()])
+@app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str,zdroj:str=''):
     if not check_guild(i) or not bot.installed:return await respond(i,'Služba není dostupná.')
     key=kanal.value
@@ -640,7 +640,7 @@ class ArticleForm(discord.ui.Modal):
     async def on_error(self,i,error):LOG.error('Article form: %s',type(error).__name__);await respond(i,'Náhled se nepodařilo vytvořit.')
 
 @bot.tree.command(name='redakce',description='Vytvořit článek přes formulář a zobrazit náhled',guild=GUILD_OBJ)
-@app_commands.choices(sluzba=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items()])
+@app_commands.choices(sluzba=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def editorial(i:discord.Interaction,sluzba:app_commands.Choice[str]):
     key=sluzba.value
     if not check_guild(i) or not bot.installed or key not in PUBLISH or not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Tato redakční služba není pro tvou roli dostupná.')
@@ -731,7 +731,7 @@ async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,4]=1,stav:
 # Editorial workflow: all bot publication paths pass independent review.
 def editorial_services(i):
     if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out():return []
-    return [k for k,p in PUBLISH.items() if authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2])]
+    return [k for k,p in PUBLISH.items() if k in CHANNELS and authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2])]
 
 ARTICLE_STATUS={'pending':'Čeká na posouzení','approved':'Schváleno / naplánováno','rejected':'Vráceno','sending':'Odesílá se','published':'Publikováno','blocked':'Pozastaveno — nutná kontrola','withdrawn':'Staženo'}
 

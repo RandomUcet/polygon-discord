@@ -2,7 +2,7 @@
 import io,json,logging,asyncio
 import discord
 from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,CASE,VOICE,audit_private_issues
-from core import STAFF,parse_ticket
+from core import STAFF,parse_ticket,desk_parent
 from community_roles import ALLOWED
 
 LOG=logging.getLogger('polygon.permissions')
@@ -70,7 +70,7 @@ async def audit(g,bot_id,mapped,channels,state,desk):
         if c is not None and (not state.get(parent) or c.category_id!=state.get(parent)):
             finding('kanály',child,('nesprávná rodičovská kategorie',))
     panel=by_id.get(state.get('panel'))
-    if panel is not None and panel.category_id!=channels.get('feedback'):
+    if panel is not None and panel.category_id!=desk_parent(channels):
         finding('kanály','panel',('nesprávná rodičovská kategorie',))
     if state.get('voice_category'):
         for c in fresh_channels:

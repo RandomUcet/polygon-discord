@@ -39,11 +39,15 @@ def snowflake(x):
     if not re.fullmatch(r'[0-9]{17,22}', str(x)): raise ValueError('Neplatné Discord ID')
     return int(x)
 
+def desk_parent(channels):
+    return channels.get('feedback') or channels.get('commons')
+
 def load_install(root, guild):
     root=Path(root)/'state'; guild=snowflake(guild)
     roles=json.loads((root/f'{guild}.json').read_text())
     channels=json.loads((root/f'{guild}-server.json').read_text())['channels']
-    for needed, data in [(ROLE_KEYS, roles),(CHANNEL_KEYS, channels)]:
+    required=CHANNEL_KEYS if 'feedback' in channels else (CHANNEL_KEYS-{'feedback'})|{'commons'}
+    for needed, data in [(ROLE_KEYS, roles),(required, channels)]:
         if needed-set(data): raise ValueError('Chybí ID: '+', '.join(sorted(needed-set(data))))
         ids=[snowflake(v) for v in data.values()]
         if len(set(ids))!=len(ids) or guild in ids: raise ValueError('Neplatná mapa ID')
