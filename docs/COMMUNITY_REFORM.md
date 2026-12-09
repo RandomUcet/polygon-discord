@@ -70,3 +70,6 @@ The owner-only /overeni kontrola command checks actual mapped retained public ch
 
 ## First steps UI
 The private /zacni guide and legacy welcome-panel entry button open a native Components V2 guide that distinguishes pending Discord onboarding, timed-out accounts, unverified members and eligible members. It never recommends inaccessible channels or restricted role/dashboard actions. Refresh rechecks the member and is bound to the original requester. The redundant expanded role-catalog toggle is removed because both catalogs are now identical. Existing persistent welcome controls and all audit channels are preserved.
+
+## Personal profile and role selection
+`/profil` and `/role` now use private native V2 views across selection, single-role confirmation, result, profile and return navigation. No new permissions or bulk assignments. Persistent public welcome IDs remain unchanged. Live visual testing is pending.
