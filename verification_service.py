@@ -1,0 +1,408 @@
+"""CYLAB 3.0.1 — Runtime Verification Integration, Accessible Manual Verification & Command Gate.
+
+Integrates the isolated verification primitives without modifying them:
+- `verification.py` (ChallengeBook)
+- `verification_ui.py` (VerificationUI / VerificationModal)
+- `verification_grant.py` (GrantPolicy / CommunityGrant)
+
+Design guarantees:
+- Disabled by default (`enabled=0`, `enforce_commands=0`).
+- Persists owner-approved `GrantPolicy` and bounded verification audit inside shared `moderation.sqlite3`
+  (classified in `recovery.py` INVENTORY — automatically covered by backup/restore/rollback).
+- Never treats the randomized code challenge as proof of human identity (explicit anti-spam friction only).
+- Provides accessible manual verification (`/overeni rucne`) reusing the exact fail-closed `CommunityGrant`
+  fresh-REST safety checks (onboarding bypass check, raw ACL check, role hierarchy, REST readback).
+- Keeps rules, Community Desk support (`/ticket`), `/zacni`, `/napoveda`, and staff tools reachable even
+  when the verified-member command gate is active.
+"""
+import asyncio
+import json
+import logging
+import time
+from types import SimpleNamespace
+import discord
+from discord import app_commands
+
+from core import GUILD, MODERATION_STAFF, STAFF
+from design import DARK_ORANGE, GRAPHITE, SIGNAL_ORANGE, safe_text, validate_embed, v2_container, v2_sep, v2_text
+from topology_migration import build_grant_policy
+from verification import ChallengeBook
+from verification_grant import CommunityGrant, GrantPolicy
+from verification_ui import VerificationUI
+
+LOG = logging.getLogger('cylab.verification')
+NONE = discord.AllowedMentions.none()
+
+
+class VerificationStore:
+    """SQLite persistence for owner-approved GrantPolicy, gate toggles, and bounded verification audit."""
+
+    def __init__(self, target):
+        if hasattr(target, 'db'):
+            self.db = target.db
+            self._owns_db = False
+        else:
+            import sqlite3
+            from pathlib import Path
+            p = Path(target)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(p, check_same_thread=False)
+            self.db.row_factory = sqlite3.Row
+            self.db.execute('PRAGMA journal_mode=WAL')
+            self._owns_db = True
+        self._init()
+
+    def _init(self):
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS verification_policy (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                enabled INTEGER NOT NULL DEFAULT 0,
+                enforce_commands INTEGER NOT NULL DEFAULT 0,
+                policy_json TEXT NOT NULL DEFAULT '',
+                updated INTEGER NOT NULL DEFAULT 0,
+                updated_by INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS verification_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_kind TEXT NOT NULL,
+                member_id INTEGER NOT NULL,
+                actor_id INTEGER NOT NULL,
+                outcome TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                created INTEGER NOT NULL
+            );
+        """)
+        self.db.execute(
+            "INSERT OR IGNORE INTO verification_policy (id, enabled, enforce_commands, policy_json, updated, updated_by) VALUES (1, 0, 0, '', ?, 0)",
+            (int(time.time()),),
+        )
+        self.db.commit()
+
+    def close(self):
+        if self._owns_db:
+            self.db.close()
+
+    def state(self):
+        r = self.db.execute('SELECT * FROM verification_policy WHERE id=1').fetchone()
+        return dict(r)
+
+    def load_policy(self):
+        raw = self.state().get('policy_json') or ''
+        if not raw:
+            return None
+        try:
+            d = json.loads(raw)
+            p = GrantPolicy(
+                guild_id=int(d['guild_id']),
+                owner_id=int(d['owner_id']),
+                role_id=int(d['role_id']),
+                entry_channels=frozenset(int(x) for x in d['entry_channels']),
+                community_acl=tuple((int(c), int(a), int(dn)) for c, a, dn in d['community_acl']),
+            )
+            p.checked_acl()
+            return p
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def save_policy(self, policy: GrantPolicy, actor_id: int):
+        policy.checked_acl()
+        payload = json.dumps({
+            'guild_id': policy.guild_id,
+            'owner_id': policy.owner_id,
+            'role_id': policy.role_id,
+            'entry_channels': sorted(policy.entry_channels),
+            'community_acl': [list(x) for x in policy.community_acl],
+        }, ensure_ascii=False)
+        now = int(time.time())
+        with self.db:
+            self.db.execute(
+                'UPDATE verification_policy SET policy_json=?, updated=?, updated_by=? WHERE id=1',
+                (payload, now, int(actor_id)),
+            )
+            self.db.execute(
+                'INSERT INTO verification_audit (event_kind, member_id, actor_id, outcome, detail, created) VALUES (?,?,?,?,?,?)',
+                ('policy_saved', 0, int(actor_id), 'ok', f'acl={len(policy.community_acl)}', now),
+            )
+        return self.load_policy()
+
+    def set_mode(self, actor_id: int, *, enabled: bool, enforce_commands: bool = False):
+        if (enabled or enforce_commands) and self.load_policy() is None:
+            raise ValueError('Nelze aktivovat ověření bez uložené a ověřené GrantPolicy.')
+        now = int(time.time())
+        with self.db:
+            self.db.execute(
+                'UPDATE verification_policy SET enabled=?, enforce_commands=?, updated=?, updated_by=? WHERE id=1',
+                (1 if enabled else 0, 1 if enforce_commands else 0, now, int(actor_id)),
+            )
+            self.db.execute(
+                'INSERT INTO verification_audit (event_kind, member_id, actor_id, outcome, detail, created) VALUES (?,?,?,?,?,?)',
+                ('mode_changed', 0, int(actor_id), 'ok', f'enabled={int(enabled)},commands={int(enforce_commands)}', now),
+            )
+        return self.state()
+
+    def record_audit(self, event_kind: str, member_id: int, actor_id: int, outcome: str, detail: str = ''):
+        with self.db:
+            self.db.execute(
+                'INSERT INTO verification_audit (event_kind, member_id, actor_id, outcome, detail, created) VALUES (?,?,?,?,?,?)',
+                (event_kind[:40], int(member_id), int(actor_id), outcome[:40], safe_text(detail, 180), int(time.time())),
+            )
+
+    def audit_counts(self):
+        rows = self.db.execute('SELECT outcome, COUNT(*) AS c FROM verification_audit GROUP BY outcome').fetchall()
+        return {r['outcome']: r['c'] for r in rows}
+
+
+def verification_panel_embed(rules_id=None, panel_id=None):
+    """Professionally composed CYLAB verification entry panel (honest anti-spam friction, not identity proof)."""
+    rules_ref = f'<#{rules_id}>' if rules_id else 'pravidla serveru'
+    desk_ref = f'<#{panel_id}>' if panel_id else 'Community Desk'
+    body = (
+        'Pro plný přístup ke komunitě CYLAB potvrď pravidla a dokonči krátký vstupní krok tlačítkem níže.\n\n'
+        f'`01`　Seznam se se stručnými pravidly v {rules_ref}.\n'
+        '`02`　Klikni na **Zahájit ověření** a přepiš zobrazený kód.\n'
+        '`03`　Po dokončení získáš přístup ke komunitním kanálům a tento vstupní kanál se skryje.\n\n'
+        f'Potřebuješ přístupnější postup (čtečka obrazovky, technický problém)? Klikni na **Přístupnější postup** nebo se ozvi přes {desk_ref}.\n\n'
+        '-# Nejde o ověření osobní identity ani sběr osobních údajů — pouze o základní ochranu komunity proti spamu.'
+    )
+    e = discord.Embed(title='Vstup do komunity CYLAB', description=body, color=SIGNAL_ORANGE)
+    e.set_footer(text='CYLAB / OVĚŘENÍ PŘÍSTUPU · Technologie patří všem.')
+    return validate_embed(e)
+
+
+class VerificationService:
+    """Coordinated CYLAB verification panel, accessible manual fallback & command gate."""
+
+    def __init__(self, bot, guild_id, roles_map, channels_map, state_map, store: VerificationStore, *, book=None):
+        self.bot = bot
+        self.guild_id = int(guild_id)
+        self.roles = dict(roles_map)
+        self.channels = dict(channels_map)
+        self.state = state_map
+        self.store = store
+        self.book = book or ChallengeBook()
+        self.grant_adapter = CommunityGrant(bot, self.roles, self.store.load_policy)
+        entry_ids = [self.channels['welcome']] if 'welcome' in self.channels else []
+        self.ui = VerificationUI(
+            self.guild_id,
+            entry_ids,
+            enabled=self.is_enabled,
+            grant=self._audited_grant,
+            book=self.book,
+        )
+
+    def is_enabled(self):
+        st = self.store.state()
+        return bool(st['enabled']) and self.store.load_policy() is not None
+
+    def is_command_gate_active(self):
+        st = self.store.state()
+        return bool(st['enforce_commands'])
+
+    def member_verified(self, guild, user):
+        """Return True if member passes coordinated verification gate for public member commands.
+
+        Always permits owner, mapped STAFF, or any member when command gate is inactive.
+        """
+        if not self.is_command_gate_active():
+            return True
+        if guild is None or guild.id!=self.guild_id or user is None or getattr(user, 'bot', False) or getattr(user,'pending',False):
+            return False
+        if user.id == guild.owner_id:
+            return True
+        role_ids = {r.id for r in getattr(user, 'roles', ())}
+        staff_ids = {self.roles[k] for k in MODERATION_STAFF if k in self.roles}
+        if role_ids & staff_ids:
+            return True
+        policy=self.store.load_policy()
+        if policy is None or policy.guild_id!=self.guild_id or policy.owner_id!=guild.owner_id or policy.role_id!=self.roles.get('Community'):return False
+        comm_id = self.roles.get('Community')
+        return bool(comm_id and comm_id in role_ids)
+
+    async def _audited_grant(self, interaction):
+        try:
+            result = await self.grant_adapter(interaction)
+        except Exception as exc:
+            self.store.record_audit('challenge_grant', interaction.user.id, interaction.user.id, 'error', type(exc).__name__)
+            raise
+        self.store.record_audit('challenge_grant', interaction.user.id, interaction.user.id, result)
+        return result
+
+    async def manual_verify(self, guild, actor_member, target_member, reason: str):
+        """Accessible manual verification using the exact fail-closed CommunityGrant safety checks."""
+        policy = self.store.load_policy()
+        if policy is None or not self.is_enabled():
+            raise ValueError('Ověření přístupu není aktivní nebo chybí GrantPolicy.')
+        if not reason or len(reason.strip()) < 4:
+            raise ValueError('Uveď stručný důvod ručního ověření (min. 4 znaky).')
+        # Re-use exact CommunityGrant adapter against the designated entry channel so onboarding, ACL & readback are enforced.
+        entry_cid = next(iter(policy.entry_channels))
+        synthetic_interaction = SimpleNamespace(
+            guild=guild,
+            channel_id=entry_cid,
+            user=target_member,
+        )
+        try:
+            result = await self.grant_adapter(synthetic_interaction)
+        except Exception as exc:
+            self.store.record_audit('manual_grant', target_member.id, actor_member.id, 'error', type(exc).__name__)
+            raise
+        self.store.record_audit('manual_grant', target_member.id, actor_member.id, result, reason.strip())
+        return result
+
+    def panel_view(self):
+        """Persistent CYLAB verification view with accessible manual-help fallback button."""
+        service = self
+
+        class VerificationPanel(discord.ui.View):
+            def __init__(self):
+                super().__init__(timeout=None)
+
+            @discord.ui.button(label='Zahájit ověření', style=discord.ButtonStyle.primary, custom_id='cylab:verification:start:v1')
+            async def begin(self, i, button):
+                await service.ui.open(i)
+
+            @discord.ui.button(label='Přístupnější postup', style=discord.ButtonStyle.secondary, custom_id='cylab:verification:accessible:v1')
+            async def accessible(self, i, button):
+                desk_id = service.state.get('panel') if hasattr(service.state, 'get') else None
+                desk_ref = f'<#{desk_id}>' if desk_id else 'Community Desk'
+                rules_id = service.channels.get('rules')
+                rules_ref = f'<#{rules_id}>' if rules_id else 'pravidla'
+                msg = (
+                    '**Přístupnější ruční ověření**\n'
+                    'Pokud ti formulář s kódem nevyhovuje (čtečka obrazovky, mobilní zařízení nebo technický problém), '
+                    f'otevři soukromý ticket přes `/ticket` nebo v {desk_ref} s důvodem **Pomoc a dotazy**.\n'
+                    f'Pověřený člen týmu ti po potvrzení pravidel ({rules_ref}) udělí přístup ručně bez zadávání kódu.'
+                )
+                await i.response.send_message(msg, ephemeral=True, allowed_mentions=NONE)
+
+        return VerificationPanel()
+
+    def status_view(self):
+        st = self.store.state()
+        pol = self.store.load_policy()
+        counts = self.store.audit_counts()
+        view = discord.ui.LayoutView(timeout=180)
+        enabled_lbl = '● Aktivní' if self.is_enabled() else '○ Vypnuto (výchozí stav)'
+        cmd_lbl = '● Zapnuto' if self.is_command_gate_active() else '○ Vypnuto'
+        pol_txt = (
+            f"Uložena (`role_id={pol.role_id}`, vstupní kanály: {len(pol.entry_channels)}, ACL pravidel: {len(pol.community_acl)})"
+            if pol else 'Neuložena — nejprve spusť `/overeni politika`'
+        )
+        audit_txt = ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) or 'žádné záznamy'
+        view.add_item(v2_container(
+            v2_text(f'-# CYLAB  /  OVĚŘENÍ PŘÍSTUPU\n## Stav ověřovací brány\n-# Panel: {enabled_lbl} · Příkazová brána: {cmd_lbl}'),
+            v2_sep(),
+            v2_text(f'**GrantPolicy**\n{pol_txt}\n\n**Auditní souhrn**\n{audit_txt}'),
+            accent=SIGNAL_ORANGE if self.is_enabled() else GRAPHITE,
+        ))
+        return view
+
+    def register(self, guild_obj, respond, check_guild):
+        group = app_commands.Group(name='overeni', description='Správa ověření přístupu a přístupného ručního ověření')
+        staff_ids = {self.roles[k] for k in MODERATION_STAFF if k in self.roles}
+
+        def is_owner(i):
+            return check_guild(i) and i.user.id == i.guild.owner_id
+
+        def is_mod_staff(i):
+            if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False):
+                return False
+            if i.user.id == i.guild.owner_id:
+                return True
+            return bool(staff_ids & {r.id for r in i.user.roles}) and i.user.guild_permissions.moderate_members
+
+        @group.command(name='stav', description='Tým: zobrazit stav ověřovací brány a GrantPolicy')
+        async def status_cmd(i: discord.Interaction):
+            if not is_mod_staff(i):
+                return await respond(i, 'Pouze pověřený tým nebo vlastník serveru.')
+            await i.response.send_message(view=self.status_view(), ephemeral=True, allowed_mentions=NONE)
+
+        @group.command(name='rucne', description='Tým: přístupné ruční ověření člena bez nutnosti vyplňovat kód')
+        @app_commands.describe(clen='Člen k ručnímu ověření', duvod='Stručný důvod (např. přístupnost / technický problém)', potvrdit='Potvrzení přidělení role Community')
+        async def manual_cmd(i: discord.Interaction, clen: discord.Member, duvod: str, potvrdit: bool = False):
+            if not is_mod_staff(i):
+                return await respond(i, 'Pouze pověřený moderátor nebo vlastník serveru.')
+            if clen.bot or getattr(clen, 'pending', False):
+                return await respond(i, 'Člen musí nejprve dokončit nativní vstupní obrazovku Discordu.')
+            if not potvrdit:
+                return await respond(
+                    i,
+                    f"Náhled ručního ověření pro **{safe_text(clen.display_name, 80)}** (`{clen.id}`): "
+                    'přidělí pouze ověřenou roli `Community` přes stejnou fail-closed kontrolu ACL a onboardingu. '
+                    'Pro potvrzení zopakuj příkaz s `potvrdit:True`.',
+                )
+            await i.response.defer(ephemeral=True, thinking=True)
+            try:
+                res = await asyncio.wait_for(self.manual_verify(i.guild, i.user, clen, duvod), timeout=25)
+            except Exception as exc:
+                return await i.followup.send(f'Ruční ověření nebylo provedeno: {safe_text(exc, 200)}', ephemeral=True, allowed_mentions=NONE)
+            if res == 'already_verified':
+                return await i.followup.send('Člen již má ověřenou roli `Community`.', ephemeral=True, allowed_mentions=NONE)
+            if res != 'granted':
+                return await i.followup.send('Přidělení role nebylo jednoznačně potvrzeno readbackem. Ověř ručně.', ephemeral=True, allowed_mentions=NONE)
+            await i.followup.send(f'Ruční ověření dokončeno pro **{safe_text(clen.display_name, 80)}**.', ephemeral=True, allowed_mentions=NONE)
+
+        @group.command(name='politika', description='Vlastník: sestavit a uložit GrantPolicy z aktuální kompaktní topologie')
+        async def policy_cmd(i: discord.Interaction, kompaktni: bool = True, lab_aktivni: bool = False, ulozit: bool = False):
+            if not is_owner(i):
+                return await respond(i, 'Pouze vlastník serveru.')
+            await i.response.defer(ephemeral=True, thinking=True)
+            try:
+                channels = {c.id: c for c in await asyncio.wait_for(i.guild.fetch_channels(), timeout=15)}
+                smap = self.state.data['objects'] if hasattr(self.state, 'data') else dict(self.state)
+                pol = build_grant_policy(
+                    i.guild.id, i.guild.owner_id, self.roles, self.channels, smap, channels,
+                    compact=kompaktni, lab_enabled=lab_aktivni,
+                )
+            except Exception as exc:
+                return await i.followup.send(f'GrantPolicy nelze sestavit: {safe_text(exc, 200)}', ephemeral=True, allowed_mentions=NONE)
+            if not ulozit:
+                return await i.followup.send(
+                    f"Náhled GrantPolicy OK (`role_id={pol.role_id}`, vstupní kanály: `{sorted(pol.entry_channels)}`, ACL záznamů: **{len(pol.community_acl)}**). "
+                    'Pro uložení spusť znovu s `ulozit:True`.',
+                    ephemeral=True, allowed_mentions=NONE,
+                )
+            self.store.save_policy(pol, i.user.id)
+            await i.followup.send(view=self.status_view(), ephemeral=True, allowed_mentions=NONE)
+
+        @group.command(name='rezim', description='Vlastník: zapnout nebo vypnout ověřovací panel a příkazovou bránu')
+        async def mode_cmd(i: discord.Interaction, zapnuto: bool, prikazy: bool = False, potvrdit: bool = False):
+            if not is_owner(i):
+                return await respond(i, 'Pouze vlastník serveru.')
+            if (zapnuto or prikazy) and self.guild_id==GUILD:
+                return await respond(i,'Produkční aktivace čeká na ověření migrace a pokrytí stávajících členů.')
+            if not potvrdit:
+                return await respond(
+                    i,
+                    f"Náhled režimu ověření: panel **{'ZAP' if zapnuto else 'VYP'}**, příkazová brána **{'ZAP' if prikazy else 'VYP'}**. "
+                    'Před zapnutím ověř, že stávající členové mají roli `Community` a nativní onboarding ji neuděluje. '
+                    'Pro uložení zopakuj s `potvrdit:True`.',
+                )
+            try:
+                self.store.set_mode(i.user.id, enabled=zapnuto, enforce_commands=prikazy)
+            except ValueError as exc:
+                return await respond(i, str(exc))
+            await i.response.send_message(view=self.status_view(), ephemeral=True, allowed_mentions=NONE)
+
+        @group.command(name='panel', description='Vlastník: zveřejnit trvalý ověřovací panel ve vstupním kanálu')
+        async def panel_cmd(i: discord.Interaction, potvrdit: bool = False):
+            if not is_owner(i):
+                return await respond(i, 'Pouze vlastník serveru.')
+            if potvrdit and self.guild_id==GUILD:return await respond(i,'Produkční publikace ověřovacího panelu čeká na schválenou migraci.')
+            cid = self.channels.get('welcome')
+            ch = i.guild.get_channel(cid) if cid else None
+            if not isinstance(ch, discord.TextChannel):
+                return await respond(i, 'Vstupní kanál (`welcome`) nebyl nalezen.')
+            rules_id = self.channels.get('rules')
+            desk_id = self.state.get('panel') if hasattr(self.state, 'get') else None
+            e = verification_panel_embed(rules_id, desk_id)
+            if not potvrdit:
+                return await i.response.send_message(
+                    f'Náhled ověřovacího panelu pro {ch.mention}. Pro odeslání spusť znovu s `potvrdit:True`.',
+                    embed=e, ephemeral=True, allowed_mentions=NONE,
+                )
+            m = await asyncio.wait_for(ch.send(embed=e, view=self.panel_view(), allowed_mentions=NONE), timeout=15)
+            await respond(i, f'Ověřovací panel byl publikován v {ch.mention} (ID zprávy `{m.id}`).')
+
+        self.bot.tree.add_command(group, guild=guild_obj)
+        return group

@@ -1,0 +1,87 @@
+# Review status — NOT approved for production
+
+Production apply/rollback CLI and verification activation/publication remain deliberately blocked in this combined candidate. Use read-only preview on the existing guild. The procedures below are staging design notes, not production instructions. In particular, stage 2 must not be executed before the panel, policy and actual member coverage are verified; flags are not evidence. Paths and service name are illustrative, not the existing host configuration.
+
+# CYLAB 3.0.1 — Owner-Controlled Ubuntu Migration Runbook
+
+Run every step from the deployed Ubuntu host using the existing single Discord application and existing guild ID. Never delete channels or roles; keep backup files private (`0600`).
+
+## Step 1 — Offline SQLite & state backup (stop bot first)
+```bash
+sudo systemctl stop cylab-bot
+python3 recovery.py backup \
+  --data /srv/cylab/data \
+  --installer /srv/cylab/installer \
+  --out "/srv/cylab/backups/pre-301-$(date +%Y%m%d-%H%M)"
+python3 recovery.py verify "/srv/cylab/backups/pre-301-<stamp>"
+```
+
+## Step 2 — Read-only live inventory & Stage 1 compact preview
+```bash
+python3 -m scripts.community_reform \
+  --action preview --stage stage1 --include-role-colors \
+  --installer /srv/cylab/installer --data /srv/cylab/data \
+  --format text --out /srv/cylab/backups/stage1-preview.json
+```
+Review exact before/after diffs:
+- 11 obsolete channels hidden non-destructively (`archive_hidden`, `delete_count == 0`).
+- Open Lab (`labaccess`) paused & hidden (`pause_hide_open_lab`).
+- Native Discord Onboarding `Community` self-assignment removed while preserving prompt IDs, option IDs, and emojis.
+- `Community Manager` = `Moderator` + event management (zero global admin/manage-roles/channels/guild/webhooks).
+- Copy the exact 64-character `plan_hash` from `/srv/cylab/backups/stage1-preview.json`.
+
+## Step 3 — Apply Stage 1 (owner-confirmed, backup-first, readback-verified)
+```bash
+python3 -m scripts.community_reform \
+  --action apply --stage stage1 --include-role-colors \
+  --installer /srv/cylab/installer --data /srv/cylab/data \
+  --owner-id <GUILD_OWNER_ID> \
+  --confirm-hash <EXACT_STAGE1_PLAN_HASH> \
+  --backup /srv/cylab/backups/stage1-live-backup.json
+```
+
+## Step 4 — Verify / Reconcile Stage 1
+```bash
+python3 -m scripts.community_reform \
+  --action verify \
+  --installer /srv/cylab/installer --data /srv/cylab/data \
+  --backup /srv/cylab/backups/stage1-live-backup.json
+```
+Confirm every role, role color, channel, and native onboarding state reports `"applied"`.
+
+## Step 5 — Start updated bot & prepare verification gate (Stage 2)
+1. Start the updated bot: `sudo systemctl start cylab-bot`.
+2. Verify existing members' `Community` role coverage so nobody is locked out.
+3. Pause Open Lab in persistent DB if not already paused: `/vyzvy lab-rezim zapnuto:False potvrdit:True`.
+4. Preview Stage 2 (verification gate + hide `#vítej` after verification):
+```bash
+python3 -m scripts.community_reform \
+  --action preview --stage stage2 --existing-members-reviewed \
+  --installer /srv/cylab/installer --data /srv/cylab/data \
+  --format text --out /srv/cylab/backups/stage2-preview.json
+```
+5. Apply Stage 2 only after confirming zero blockers:
+```bash
+python3 -m scripts.community_reform \
+  --action apply --stage stage2 --existing-members-reviewed --verification-active \
+  --installer /srv/cylab/installer --data /srv/cylab/data \
+  --owner-id <GUILD_OWNER_ID> \
+  --confirm-hash <EXACT_STAGE2_PLAN_HASH> \
+  --backup /srv/cylab/backups/stage2-live-backup.json
+```
+6. Inside Discord as Owner:
+   - `/overeni politika kompaktni:True lab_aktivni:False ulozit:True`
+   - `/overeni panel potvrdit:True`
+   - `/overeni rezim zapnuto:True prikazy:True potvrdit:True`
+   - Test with a non-staff test account (modal completion + accessible manual fallback `/overeni rucne`).
+
+## Step 6 — Deterministic Rollback (if needed)
+```bash
+python3 -m scripts.community_reform \
+  --action rollback \
+  --installer /srv/cylab/installer --data /srv/cylab/data \
+  --owner-id <GUILD_OWNER_ID> \
+  --backup /srv/cylab/backups/stage1-live-backup.json \
+  --confirm-rollback
+```
+Restores channels, role colors, role permissions, and exact native onboarding IDs/emojis in reverse order with readback verification.
