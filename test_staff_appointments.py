@@ -81,3 +81,22 @@ class AppointmentLifecycleTests(unittest.IsolatedAsyncioTestCase):
         result=await service.apply(None,9,'ACL · CYRIS',('same',),remove=True)
         self.assertIn('není ověřen',result)
         member.remove_roles.assert_awaited_once()
+
+    async def test_projected_access_keeps_other_role_grants(self):
+        from staff_appointments import access_projection
+        from permission_audit import Overwrite
+        def role(id,**p):return S(position=id,permissions=discord.Permissions(**p),managed=False)
+        roles={1:role(1),2:role(2),3:role(3)}
+        view=discord.Permissions(view_channel=True).value
+        channels=[(10,[Overwrite('role',1,0,view),Overwrite('role',2,view,0)]),
+                  (11,[Overwrite('role',1,0,view),Overwrite('role',2,view,0),Overwrite('role',3,view,0)])]
+        result=access_projection(1,9,99,roles,{2,3},2,channels,True)
+        self.assertEqual(result[2],((10,True,False,0,0),))
+    async def test_owner_and_member_specific_denial(self):
+        from staff_appointments import access_projection
+        from permission_audit import Overwrite
+        roles={1:S(position=0,permissions=discord.Permissions.none(),managed=False),2:S(position=1,permissions=discord.Permissions.none(),managed=False)}
+        view=discord.Permissions(view_channel=True).value
+        channels=[(10,[Overwrite('role',1,0,view),Overwrite('role',2,view,0),Overwrite('member',9,0,view)])]
+        self.assertEqual(access_projection(1,9,99,roles,set(),2,channels)[2],())
+        self.assertEqual(access_projection(1,9,9,roles,set(),2,channels)[2],())

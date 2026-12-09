@@ -4,6 +4,7 @@ import io
 import discord
 from discord import app_commands
 from role_names import matches_role_name
+from permission_audit import Role,Overwrite,effective,base_bits
 
 # Coherent reduced organizational positions (zero redundant legacy team roles).
 POSITIONS=('Founder','Directorate','Community Manager','Moderator','Education Team','Events Team','Infrastructure',
@@ -34,6 +35,47 @@ def plan_role(role_map,position,roles,bot_ids,gid,target_ids):
         raise ValueError('Bot nemůže bezpečně spravovat funkci.')
     return role
 
+def access_projection(gid,uid,owner_id,roles,member_ids,role_id,channels,remove=False):
+    """Compare actual aggregate role ACLs, with explicit owner/admin handling.
+    Only guild channels, not private-thread memberships or pending/timeouts.
+    """
+    facts={rid:Role(rid,r.position,r.permissions.value,r.managed) for rid,r in roles.items()}
+    before=set(member_ids);after=before-{role_id} if remove else before|{role_id}
+    def bits(ids,overwrites):
+        if uid==owner_id:return discord.Permissions.all().value
+        return effective(facts,gid,ids,uid,overwrites,strip_admin=False)
+    def visible(b):return discord.Permissions(b).view_channel
+    def usable(b):
+        p=discord.Permissions(b)
+        if not p.view_channel:return 0
+        # The projection is intentionally limited to visibility, message sending,
+        # thread sending and voice connection. Other raw changes remain in the ACL attachment.
+        return (int(p.send_messages)|int(p.send_messages_in_threads)<<1|int(p.connect)<<2)
+    result=[]
+    for cid,ows in sorted(channels):
+        b,a=bits(before,ows),bits(after,ows)
+        if visible(b)!=visible(a) or usable(b)!=usable(a):
+            result.append((cid,visible(b),visible(a),usable(b),usable(a)))
+    def global_bits(ids):
+        if uid==owner_id:return discord.Permissions.all().value
+        raw=base_bits(facts,gid,ids,strip_admin=False)
+        return discord.Permissions.all().value if discord.Permissions(raw).administrator else raw
+    return (global_bits(before),global_bits(after),tuple(result))
+
+def projection_report(projection):
+    before,after,rows=projection
+    lines=['Projekce souhrnných práv člena ze všech rolí a kanálových ACL.',
+           'Změny globálních práv:', '  Přidáno: '+permission_names(after&~before),
+           '  Odebráno: '+permission_names(before&~after),'',
+           'Viditelnost, psaní, psaní ve vláknech a připojení k hlasu.',
+           'Nezahrnuje členství v soukromých vláknech ani omezení timeoutem.']
+    for cid,b,a,bu,au in rows:
+        def fmt(v,u):
+            if not v:return 'skrytý'
+            return 'viditelný'+''.join(' / '+label for bit,label in ((1,'psaní'),(2,'vlákna'),(4,'hlas')) if u&bit)
+        lines.append(f'{cid}: {fmt(b,bu)} → {fmt(a,au)}')
+    return '\n'.join(lines)
+
 class Appointments:
     def __init__(self,bot,guild,role_map):
         self.bot,self.guild,self.roles=bot,guild,dict(role_map);self.lock=asyncio.Lock()
@@ -53,18 +95,24 @@ class Appointments:
         if raw is None or bot_raw is None:raise ValueError('Členství nelze ověřit.')
         role=plan_role(self.roles,position,roles,bot_raw,g.id,raw)
         # Bind confirmation to exact ACL and role facts, not cached display labels.
-        acls=[];seen=set()
+        acls=[];seen=set();channel_facts=[]
         for c in await g.fetch_channels():
             if c.guild.id!=g.id or c.id in seen:raise ValueError('Kanály nelze ověřit.')
             seen.add(c.id)
             ows=getattr(c,'_overwrites',None)
             if ows is None:raise ValueError('ACL nelze ověřit.')
+            normalized=[]
             for o in ows:
+                kind='role' if o.is_role() else 'member' if o.is_member() else None
+                if kind is None:raise ValueError('Neznámé ACL.')
+                normalized.append(Overwrite(kind,o.id,o.allow,o.deny))
                 if o.id==role.id and o.is_role():
                     if not remove and o.allow&FORBIDDEN:
                         raise ValueError('Role má neočekávaná kanálová správcovská práva.')
                     acls.append((c.id,o.allow,o.deny))
-        fingerprint=(g.owner_id,uid,role.id,role.position,role.permissions.value,tuple(sorted(raw)),tuple(sorted(acls)))
+            channel_facts.append((c.id,normalized))
+        projection=access_projection(g.id,uid,g.owner_id,roles,raw,role.id,channel_facts,remove)
+        fingerprint=(g.owner_id,uid,role.id,role.position,role.permissions.value,projection,tuple(sorted(raw)),tuple(sorted(acls)))
         return g,member,role,fingerprint
     async def apply(self,i,uid,position,expected,remove=False):
         async with self.lock:
@@ -127,8 +175,12 @@ def register(bot,guild,roles,respond):
         visible=' · '.join(f'<#{cid}>' for cid,_,_ in acl[:12]) or 'Žádné'
         if len(acl)>12:visible+=f' · dalších {len(acl)-12}'
         e.add_field(name=f'Přímé kanálové ACL ({len(acl)})',value=visible,inline=False)
-        e.set_footer(text='Přesné přepisy jsou v příloze. Potvrzení platí 3 minuty.')
-        report=discord.File(io.BytesIO(acl_report(acl).encode('utf-8')),filename='cylab-role-acl.txt')
+        before,after,changes=expected[-3]
+        added=sum(not b and a for _,b,a,_,_ in changes)
+        lost=sum(b and not a for _,b,a,_,_ in changes)
+        e.add_field(name='Výsledný přístup člena',value=f'Nově viditelné: {added} · skryté: {lost} · změněné kanály: {len(changes)}',inline=False)
+        e.set_footer(text='Projekce přístupu a přímá ACL v příloze. Potvrzení platí 3 minuty.')
+        report=discord.File(io.BytesIO((projection_report(expected[-3])+'\n\n'+acl_report(acl)).encode('utf-8')),filename='cylab-role-acl.txt')
         await i.followup.send(embed=e,view=Confirm(),file=report,ephemeral=True,allowed_mentions=NONE)
 
     @bot.tree.command(name='jmenovat',description='Vlastník: přidělit organizační nebo projektovou roli',guild=guild)
