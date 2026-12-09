@@ -13,7 +13,7 @@ BRAND_ASSETS=tuple('assets/brand/'+p for p in (
     'services/safety.png','services/desk.png','services/directorate.png','services/learning.png','services/observatory.png','services/security.png','services/labaccess.png','services/journal.png','services/events.png','services/opportunities.png',
     'banners/welcome.png','banners/rules.png','banners/directory.png','banners/desk.png','banners/learning.png','banners/challenges.png','banners/knowledge.png','banners/events.png','banners/opportunities.png','banners/labaccess.png','banners/ideas.png','banners/observatory.png',
 ))
-FILES=tuple(sorted(set(RUNTIME+list(BRAND_ASSETS)+['README.md','requirements.txt','Dockerfile','compose.yaml','.env.example','.dockerignore','scripts/smoke_runtime.py','scripts/package_candidate.py'])))
+FILES=tuple(sorted(set(RUNTIME+list(BRAND_ASSETS)+['README.md','requirements.txt','Dockerfile','compose.yaml','.env.example','.dockerignore','scripts/smoke_runtime.py','scripts/package_candidate.py','scripts/community_reform.py'])))
 # Only the fresh-server installer, its inputs and provisional artwork.
 # Never include upgrade, publish, operator state, backup or ad hoc scripts.
 INSTALLER_FILES=tuple('installer/'+p for p in (

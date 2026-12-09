@@ -11,6 +11,22 @@ class ProductionAcceptanceTests(unittest.TestCase):
                   {'area':'instalační mapa / role','object':'Moderator','issues':['ID již neexistuje']}]
         self.assertEqual(blocking_findings({'administrator':True,'findings':findings}),findings)
 
+    def test_rehearsal_bound_to_candidate_source(self):
+        from prepare_upgrade import candidate_fingerprint,verify_candidate
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'bot.py').write_text('original')
+            (root/'requirements.txt').write_text('discord.py==2.7.1')
+            report={'candidate_fingerprint':candidate_fingerprint(root)}
+            verify_candidate(report,root)
+            (root/'test_example.py').write_text('irrelevant')
+            (root/'state.json').write_text('irrelevant')
+            verify_candidate(report,root)
+            with self.assertRaises(ValueError):verify_candidate({},root)
+            (root/'bot.py').write_text('changed')
+            with self.assertRaises(ValueError):verify_candidate(report,root)
     def test_revision_requires_full_commit(self):
         from production import verify_revision
         for invalid in (None,'abc','g'*40):

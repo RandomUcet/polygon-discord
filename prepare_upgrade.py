@@ -1,5 +1,5 @@
 """Offline upgrade rehearsal from verified snapshot; never launches a Discord session."""
-import argparse,asyncio,os,sqlite3,subprocess,sys,shutil
+import argparse,asyncio,hashlib,os,sqlite3,subprocess,sys,shutil
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from core import GUILD,snowflake
@@ -7,6 +7,27 @@ from recovery import DATABASES,verify,restore,new_target,stage_for,publish,valid
 from runtime_lock import exclusive_runtime
 
 ROOT=Path(__file__).resolve().parent
+def candidate_fingerprint(root=ROOT):
+    """Bind the rehearsal to the local runtime source and dependency manifest.
+
+    Works in a Git checkout or unpacked candidate. No secrets, DBs, test code,
+    user configuration or Git metadata enter the digest. This is a consistency
+    check, not a signature against a malicious local operator.
+    """
+    root=Path(root)
+    files=sorted(p for p in root.glob('*.py') if not p.name.startswith('test_'))
+    files.append(root/'requirements.txt')
+    if not (root/'bot.py').is_file():raise ValueError('Chybí zdrojový kód kandidáta.')
+    h=hashlib.sha256(b'CYLAB-runtime-fingerprint-v1\0')
+    for path in files:
+        if path.is_symlink() or not path.is_file():raise ValueError('Neúplný nebo neplatný zdroj kandidáta.')
+        h.update(path.name.encode('utf-8')+b'\0'+digest(path).encode('ascii')+b'\0')
+    return h.hexdigest()
+
+def verify_candidate(report,root=ROOT):
+    if report.get('candidate_fingerprint')!=candidate_fingerprint(root):
+        raise ValueError('Offline zkouška neodpovídá aktuálnímu kódu. Vytvoř novou zálohu a zkoušku migrace.')
+
 def inventory(data):
     result={}
     for name in DATABASES:
@@ -38,6 +59,7 @@ def prepare(snapshot,target,guild=GUILD):
     guild=snowflake(guild);snapshot=Path(snapshot).resolve();target=new_target(target)
     if target.resolve().is_relative_to(snapshot):raise ValueError('Cíl musí být mimo zálohu.')
     m=verify(snapshot,guild)
+    revision=candidate_fingerprint()
     stage=stage_for(target)
     try:
         copy=stage/'candidate'
@@ -56,16 +78,17 @@ def prepare(snapshot,target,guild=GUILD):
         for key,value in m['files'].items():
             if not key.endswith('.sqlite3') and digest(copy/key)!=value:raise ValueError('Migrace změnila mapu identit.')
         if verify(snapshot,guild)!=m:raise ValueError('Zdrojová záloha se mezitím změnila.')
+        if candidate_fingerprint()!=revision:raise ValueError('Kód kandidáta se během zkoušky změnil.')
         # The old manifest describes pre-migration bytes, not the migrated copy.
         (copy/'manifest.json').unlink()
         write_json(copy/'upgrade-report.json',{'guild':guild,'source_manifest':m,'before_counts':before,'after_counts':after,
-             'offline_only':True,'discord_mutations':False,'ready_for_production':False})
+             'candidate_fingerprint':revision,'offline_only':True,'discord_mutations':False,'ready_for_production':False})
         publish(copy,target)
         return {'databases':len(after),'previous_databases':len(before),'guild':guild}
     finally:shutil.rmtree(stage,ignore_errors=True)
 
 def main():
-    p=argparse.ArgumentParser(description='Offline příprava migrace Polygonu (bez tokenu a připojení)')
+    p=argparse.ArgumentParser(description='Offline příprava migrace CYLAB (bez tokenu a připojení)')
     p.add_argument('--guild',type=int,default=GUILD)
     p.add_argument('--snapshot');p.add_argument('--out');p.add_argument('--internal-initialize',help=argparse.SUPPRESS)
     a=p.parse_args()

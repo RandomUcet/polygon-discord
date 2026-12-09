@@ -9,6 +9,7 @@ from pathlib import Path
 from core import GUILD,snowflake
 from recovery import verify,validate_state,validate_installer,digest,read_json,DATABASES
 from runtime_lock import exclusive_runtime
+from prepare_upgrade import verify_candidate
 
 PUBLISH_KEYS={'brief','security','journal','events','news','labaccess'}
 PUBLISH_MISSING={'send_messages','embed_links','attach_files'}
@@ -29,6 +30,7 @@ def validate_target(guild,confirmation,installer,data,snapshot,rehearsal,service
     report=read_json(rehearsal/'upgrade-report.json')
     if report.get('guild')!=guild or report.get('source_manifest')!=manifest or report.get('offline_only') is not True or report.get('discord_mutations') is not False or set(report.get('after_counts',{}))!=set(DATABASES):
         raise ValueError('Zkouška migrace neodpovídá ověřené záloze.')
+    verify_candidate(report)
     validate_installer(installer,guild);validate_state(data/'state.json',guild)
     for name in (f'{guild}.json',f'{guild}-server.json'):
         if digest(installer/'state'/name)!=manifest['files']['installer/state/'+name]:
@@ -93,7 +95,7 @@ async def serve(bot,token):
         for sig in signals:loop.remove_signal_handler(sig)
 
 def main():
-    p=argparse.ArgumentParser(description='Polygon 3.0 – kontrolované živé ověření existujícího serveru')
+    p=argparse.ArgumentParser(description='CYLAB – kontrolované živé ověření existujícího serveru')
     for key in ('installer','data','snapshot','rehearsal'):p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--guild',type=int,required=True);p.add_argument('--confirm-guild',type=int,required=True)
     p.add_argument('--service',action='store_true',help='Výslovně schválený provoz bez interaktivního zadání; vyžaduje token z prostředí.')
@@ -108,7 +110,7 @@ def main():
             token=os.environ.get('DISCORD_TOKEN','').strip()
         else:
             if input(f'Potvrď živý upgrade {gid} (zadej ID): ').strip()!=str(gid):raise ValueError('Zrušeno.')
-            token=os.environ.get('DISCORD_TOKEN','').strip() or getpass.getpass('Polygon Bot token (hidden): ').strip()
+            token=os.environ.get('DISCORD_TOKEN','').strip() or getpass.getpass('CYLAB Bot token (hidden): ').strip()
         if not token:raise ValueError('Chybí token.')
         from preflight import check_runtime
         with exclusive_runtime(data):
