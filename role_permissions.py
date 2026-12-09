@@ -134,12 +134,15 @@ def matrix_report(gid,mapped,channels,live,roles,state,bot_id,*,gate_enabled,lab
     def direct(rows,rid):
         x=next((x for x in rows if x['type']=='role' and x['id']==rid),None)
         return (x['allow'],x['deny']) if x else (0,0)
-    def practical(bits):
+    def practical(bits,ch):
         p=discord.Permissions(bits)
         if not p.view_channel:return 'hidden'
-        return '|'.join(k for k,v in (('view',True),('read',p.read_message_history),('send',p.send_messages),('forum',p.create_public_threads and p.send_messages),('thread',p.send_messages_in_threads),('voice',p.connect),('speak',p.connect and p.speak),('moderate',p.manage_messages),('manage-channel',p.manage_channels)) if v)
+        if isinstance(ch,discord.CategoryChannel):return 'view-category'
+        voice=isinstance(ch,(discord.VoiceChannel,discord.StageChannel))
+        forum=isinstance(ch,discord.ForumChannel)
+        return '|'.join(k for k,v in (('view',True),('read',p.read_message_history),('create-post' if forum else 'send',p.send_messages),('create-thread',not voice and not forum and p.create_public_threads and p.send_messages),('thread',not voice and p.send_messages_in_threads),('voice',voice and p.connect),('speak',voice and p.connect and p.speak),('moderate',p.manage_messages),('manage-channel',p.manage_channels)) if v)
     out=io.StringIO(newline='');w=csv.writer(out)
-    w.writerow(['role_id','role','canonical_key','role_position','managed_by_integration','global_actual','global_target','global_actual_names','global_target_names','channel_id','channel','channel_key','scope','actual_allow','actual_deny','target_allow','target_deny','actual_allow_names','actual_deny_names','target_allow_names','target_deny_names','actual_role_only_mask','target_role_only_mask','actual_plus_community_mask','target_plus_community_mask','actual_role_only','target_role_only','actual_plus_community','target_plus_community','individual_overwrite_count'])
+    w.writerow(['role_id','role','canonical_key','role_position','managed_by_integration','global_actual','global_target','global_actual_names','global_target_names','channel_id','channel','channel_key','channel_type','scope','actual_allow','actual_deny','target_allow','target_deny','actual_allow_names','actual_deny_names','target_allow_names','target_deny_names','actual_role_only_mask','target_role_only_mask','actual_plus_community_mask','target_plus_community_mask','actual_role_only','target_role_only','actual_plus_community','target_plus_community','individual_overwrite_count'])
     community=mapped.get('Community')
     for ch in sorted(live.values(),key=lambda c:c.id):
         before=_norm_overwrites(ch);after=before;scope='protected-or-unmanaged/read-only'
@@ -157,10 +160,10 @@ def matrix_report(gid,mapped,channels,live,roles,state,bot_id,*,gate_enabled,lab
             for fs,rows,ids in ((facts,before,alone),(intended,after,alone),(facts,before,plus),(intended,after,plus)):
                 try:
                     bits=effective(fs,gid,ids,-1,ow(rows),strip_admin=False)
-                    masks.append(bits);values.append(practical(bits))
+                    masks.append(bits);values.append(practical(bits,ch))
                 except (ValueError,KeyError):masks.append('unknown');values.append('unknown')
             a,d=direct(before,rid);ta,td=direct(after,rid)
-            w.writerow([rid,safe(r.name),safe(aliases.get(rid,'@everyone' if rid==gid else 'unmapped')),r.position,r.managed,r.permissions.value,intended[rid].bits,names(r.permissions.value),names(intended[rid].bits),ch.id,safe(ch.name),safe(keys.get(ch.id,targets.get(ch.id,''))),scope,a,d,ta,td,names(a),names(d),names(ta),names(td),*masks,*values,sum(x['type']=='member' for x in before)])
+            w.writerow([rid,safe(r.name),safe(aliases.get(rid,'@everyone' if rid==gid else 'unmapped')),r.position,r.managed,r.permissions.value,intended[rid].bits,names(r.permissions.value),names(intended[rid].bits),ch.id,safe(ch.name),safe(keys.get(ch.id,targets.get(ch.id,''))),str(getattr(ch,'type','unknown')),scope,a,d,ta,td,names(a),names(d),names(ta),names(td),*masks,*values,sum(x['type']=='member' for x in before)])
     return discord.File(io.BytesIO(out.getvalue().encode('utf-8-sig')),filename='CYLAB-role-channel-matrix.csv')
 
 def register(bot,guild,mapped,channels,state,verification,respond):

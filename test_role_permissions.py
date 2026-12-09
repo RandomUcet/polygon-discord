@@ -77,3 +77,28 @@ class RolePermissionTests(unittest.TestCase):
         target=global_target({'Core Team':5,'Lab Builder':6,'Unrelated Integration':7})
         self.assertEqual(target['Core Team'],0);self.assertEqual(target['Lab Builder'],0)
         self.assertNotIn('Unrelated Integration',target)
+
+    def test_all_39_roles_and_community_combinations_across_private_channels(self):
+        from role_permissions import PRIVATE_ACCESS,EVERYONE_BITS
+        from topology_migration import effective_bits
+        rm={k:n+10 for n,k in enumerate(sorted(GLOBAL_POLICY))}
+        roles={1:S(id=1,name='@everyone',managed=False,permissions=discord.Permissions(EVERYONE_BITS))}
+        roles.update({rid:S(id=rid,name=k,managed=False,permissions=discord.Permissions(GLOBAL_POLICY[k])) for k,rid in rm.items()})
+        cm={k:n+100 for n,k in enumerate(PRIVATE_ACCESS)}
+        live={}
+        for key,cid in cm.items():
+            c=MagicMock(spec=discord.VoiceChannel if key=='staffvoice' else discord.TextChannel)
+            c.id=cid;c.guild=S(id=1);c._overwrites=[];live[cid]=c
+        changes,notes=private_plan(1,rm,cm,live,roles,{},999)
+        self.assertEqual(len(changes),len(PRIVATE_ACCESS))
+        self.assertEqual(len(rm),39)
+        for key,ch,before,after in changes:
+            self.assertFalse(discord.Permissions(effective_bits(1,set(),roles,after)).view_channel)
+            for role,rid in rm.items():
+                for verified in (False,True):
+                    ids={rid}|({rm['Community']} if verified else set())
+                    p=discord.Permissions(effective_bits(1,ids,roles,after))
+                    self.assertEqual(p.view_channel,role in PRIVATE_ACCESS[key],(key,role,verified))
+                    if p.view_channel:
+                        self.assertTrue(p.send_messages,(key,role,verified))
+                        if key=='staffvoice':self.assertTrue(p.connect and p.speak)
