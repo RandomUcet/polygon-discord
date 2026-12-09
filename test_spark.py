@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import discord
 
 from spark import (
@@ -283,6 +284,300 @@ class SparkIntelligenceTests(unittest.TestCase):
             await grp.get_command('rezim').callback(inter, False, True)
             self.assertEqual(sync_calls, [True, False])
             self.assertFalse(svc.effective_config()['enabled'])
+
+        asyncio.run(run())
+
+    def test_cyris_broker_contract_http_client_and_interactive_pressure(self):
+        from spark import SparkHTTPClient
+        from urllib.error import HTTPError
+        import io
+
+        cfg = SparkConfig(
+            env_enabled=True,
+            broker_url='http://cyris.internal:3000/internal/cylab-spark/v1',
+            service_token='super-secret-cylab-token-24chars',
+        )
+        client = SparkHTTPClient(cfg)
+
+        # 1. Exact CylabSparkHealthResponse -> healthy + embedding ready + model match
+        seen_reqs = []
+        class _Resp:
+            def __init__(self, obj):
+                self._raw = json.dumps(obj).encode('utf-8')
+            def read(self, n=-1):
+                return self._raw[:n] if n >= 0 else self._raw
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+
+        def fake_open(req, timeout=None):
+            seen_reqs.append((req.full_url, req.get_method(), dict(req.header_items()), req.data))
+            if req.full_url.endswith('/health'):
+                return _Resp({
+                    'status': 'ok',
+                    'cyris_admission_connected': True,
+                    'maintenance': False,
+                    'degraded': False,
+                    'cyris_support_waiting': 0,
+                    'cyris_regular_waiting': 0,
+                    'cyris_interactive_pressure': False,
+                    'spark_chat_ready': True,
+                    'spark_embedding_ready': True,
+                    'chat_model': DEFAULT_CHAT_MODEL,
+                    'embedding_model': DEFAULT_EMBEDDING_MODEL,
+                })
+            if req.full_url.endswith('/chat/completions'):
+                return _Resp({'choices': [{'message': {'content': '{"ok": true}'}}]})
+            if req.full_url.endswith('/embeddings'):
+                return _Resp({'data': [{'embedding': [0.25, 0.75, 0.5]}]})
+            raise AssertionError(req.full_url)
+
+        client._opener = SimpleNamespace(open=fake_open)
+        h = client.probe_broker_health()
+        self.assertTrue(h['healthy'])
+        self.assertTrue(h['spark_chat_ready'])
+        self.assertTrue(h['spark_embedding_ready'])
+        self.assertEqual(seen_reqs[0][0], 'http://cyris.internal:3000/internal/cylab-spark/v1/health')
+
+        # 2. chat_json & embed send clean CYRIS-validated payloads without extra unsupported fields
+        out = client.chat_json('sys', 'usr', max_tokens=900)
+        self.assertEqual(out, {'ok': True})
+        chat_body = json.loads(seen_reqs[1][3].decode('utf-8'))
+        self.assertEqual(set(chat_body.keys()), {'model', 'messages', 'max_tokens', 'temperature'})
+        self.assertLessEqual(chat_body['max_tokens'], 600)
+
+        vec = client.embed('Linux základy')
+        self.assertEqual(vec, [0.25, 0.75, 0.5])
+        emb_body = json.loads(seen_reqs[2][3].decode('utf-8'))
+        self.assertEqual(set(emb_body.keys()), {'model', 'input'})
+
+        # 3. Model mismatch or spark_chat_ready=False fails closed
+        client._opener = SimpleNamespace(open=lambda req, timeout=None: _Resp({
+            'status': 'ok', 'cyris_admission_connected': True, 'maintenance': False, 'degraded': False,
+            'spark_chat_ready': False, 'spark_embedding_ready': True, 'chat_model': DEFAULT_CHAT_MODEL,
+        }))
+        self.assertFalse(client.probe_broker_health()['healthy'])
+
+        # 4. HTTP 401 maps to unauthorized; HTTP 429 & 504 map to TimeoutError; HTTP 503 maps to ConnectionError
+        def raise_http(code):
+            def _open(req, timeout=None):
+                raise HTTPError(req.full_url, code, 'err', {}, io.BytesIO(b''))
+            return _open
+
+        client._opener = SimpleNamespace(open=raise_http(401))
+        self.assertEqual(client.probe_broker_health()['state'], 'unauthorized')
+        client._opener = SimpleNamespace(open=raise_http(429))
+        with self.assertRaises(TimeoutError):
+            client.chat_json('s', 'u')
+        client._opener = SimpleNamespace(open=raise_http(504))
+        with self.assertRaises(TimeoutError):
+            client.chat_json('s', 'u')
+        client._opener = SimpleNamespace(open=raise_http(503))
+        with self.assertRaises(ConnectionError):
+            client.chat_json('s', 'u')
+
+    def test_background_embedding_and_cyris_pressure_backoff(self):
+        async def run():
+            self.store.update_settings(999, enabled=True, background_enabled=True)
+            # When CYRIS reports interactive pressure, background cycle defers politely with 0 calls
+            busy_client = FakeSparkClient(
+                embed_response=[0.1, 0.2, 0.3],
+                broker_health={
+                    'state': 'ok', 'healthy': True, 'detail': 'CYRIS busy',
+                    'spark_chat_ready': True, 'spark_embedding_ready': True,
+                    'cyris_interactive_pressure': True, 'cyris_support_waiting': 2, 'cyris_regular_waiting': 1,
+                },
+            )
+            svc_busy = SparkIntelligence(self.store, config=self.ok_cfg, client=busy_client)
+            res_busy = await svc_busy.run_background_cycle()
+            self.assertFalse(res_busy['ran'])
+            self.assertEqual(res_busy.get('deferred'), 'cyris_pressure')
+
+            # When CYRIS is idle, background cycle syncs index and populates embeddings incrementally
+            idle_client = FakeSparkClient(
+                embed_response=[0.1, 0.2, 0.3],
+                broker_health={
+                    'state': 'ok', 'healthy': True, 'detail': 'Broker OK',
+                    'spark_chat_ready': True, 'spark_embedding_ready': True,
+                    'cyris_interactive_pressure': False, 'cyris_support_waiting': 0, 'cyris_regular_waiting': 0,
+                },
+            )
+            svc = SparkIntelligence(self.store, config=self.ok_cfg, client=idle_client)
+            res = await svc.run_background_cycle(max_items=2)
+            self.assertTrue(res['ran'])
+            self.assertGreaterEqual(res['embedded'], 1)
+            idx = self.store.index_summary()
+            self.assertGreater(idx['embedded'], 0)
+
+        asyncio.run(run())
+
+    def test_interactive_spark_admin_callbacks_and_qa_modal_flow(self):
+        async def run():
+            client = discord.Client(intents=discord.Intents.none())
+            client.tree = discord.app_commands.CommandTree(client)
+            guild = SimpleNamespace(id=100000000000000001, owner_id=999)
+            gobj = discord.Object(id=guild.id)
+            fake = FakeSparkClient(chat_response={
+                'title': 'Odpověď CYLAB',
+                'answer_cs': 'Začni kurzem Linuxu v CYLAB Learning.',
+                'key_points': ['Otevři /uceni katalog'],
+                'cited_source_ids': ['org:services'],
+                'suggested_actions': ['learning', 'events', 'opportunities'],
+            })
+            svc = SparkIntelligence(self.store, config=self.ok_cfg, client=fake)
+            obs = FakeObservatoryStore([self.sample_item])
+            sync_calls = []
+            async def sync_worker():
+                sync_calls.append(svc.is_background_active())
+            responses = []
+            async def respond(i, msg):
+                responses.append(msg)
+            nav_hits = []
+            actions = {
+                'learning': lambda i: asyncio.sleep(0, result=nav_hits.append('learning')),
+                'events': lambda i: asyncio.sleep(0, result=nav_hits.append('events')),
+                'directory': lambda i: asyncio.sleep(0, result=nav_hits.append('directory')),
+            }
+            grp = register_spark(
+                client, gobj, svc, obs, respond, lambda i: True,
+                actions=actions, sync_worker_fn=sync_worker,
+                allowed_actions_fn=lambda g, m: {'learning', 'directory'},  # events & opportunities hidden for this member
+            )
+
+            def mk_inter(uid):
+                sent = {}
+                resp = SimpleNamespace(
+                    defer=AsyncMock(),
+                    send_message=AsyncMock(side_effect=lambda *a, **kw: sent.update(kw)),
+                    edit_message=AsyncMock(side_effect=lambda *a, **kw: sent.update(kw)),
+                    send_modal=AsyncMock(),
+                    is_done=lambda: bool(resp.defer.await_count or resp.send_message.await_count),
+                )
+                fu = SimpleNamespace(send=AsyncMock(side_effect=lambda *a, **kw: sent.update(kw)))
+                return SimpleNamespace(
+                    guild=guild,
+                    user=SimpleNamespace(id=uid, bot=False, pending=False, is_timed_out=lambda: False),
+                    response=resp,
+                    followup=fu,
+                    edit_original_response=AsyncMock(side_effect=lambda *a, **kw: sent.update(kw)),
+                    _sent=sent,
+                )
+
+            # 1. Non-owner rejected from /spark stav
+            await grp.get_command('stav').callback(mk_inter(555))
+            self.assertIn('Pouze vlastník serveru.', responses[-1])
+
+            # 2. Owner opens interactive /spark stav -> clicks Zapnout Spark -> confirms -> worker syncs ON
+            oi = mk_inter(999)
+            await grp.get_command('stav').callback(oi)
+            admin_view = oi._sent['view']
+            self.assertIsInstance(admin_view, discord.ui.LayoutView)
+            self.assertLessEqual(admin_view.total_children_count, 40)
+            tog_btn = next(c for c in admin_view.walk_children() if isinstance(c, discord.ui.Button) and c.label == 'Zapnout Spark')
+            # Non-owner attempting to click owner button is rejected
+            bad_click = mk_inter(555)
+            await tog_btn.callback(bad_click)
+            self.assertFalse(svc.effective_config()['db_enabled'])
+            # Owner clicks -> gets confirmation view -> confirms
+            step1 = mk_inter(999)
+            await tog_btn.callback(step1)
+            conf_view = step1._sent['view']
+            yes_btn = next(c for c in conf_view.walk_children() if isinstance(c, discord.ui.Button) and 'Potvrdit' in (c.label or ''))
+            step2 = mk_inter(999)
+            await yes_btn.callback(step2)
+            self.assertTrue(svc.effective_config()['enabled'])
+            self.assertEqual(sync_calls[-1], True)
+
+            # 3. Module select toggles qa_enabled off and back on
+            mod_sel = next(c for c in step2._sent['view'].walk_children() if isinstance(c, discord.ui.Select))
+            mod_sel._values = ['editorial_enabled']
+            step3 = mk_inter(999)
+            await mod_sel.callback(step3)
+            self.assertFalse(svc.effective_config()['editorial_enabled'])
+
+            # 4. AskCylabModal flow + allowed_actions filtering + Další dotaz button
+            mi = mk_inter(777)
+            await grp.open_ask_modal(mi)
+            modal = mi.response.send_modal.call_args.args[0]
+            modal.otazka._value = 'Kde najdu kurzy Linuxu?'
+            sub_i = mk_inter(777)
+            await modal.on_submit(sub_i)
+            qa_view = sub_i._sent['view']
+            self.assertIsInstance(qa_view, discord.ui.LayoutView)
+            btn_labels = [c.label for c in qa_view.walk_children() if isinstance(c, discord.ui.Button)]
+            self.assertIn('CYLAB Learning', btn_labels)
+            self.assertIn('Další dotaz', btn_labels)
+            self.assertNotIn('Kalendář akcí', btn_labels)  # filtered out by allowed_actions_fn!
+            self.assertNotIn('Příležitosti', btn_labels)
+
+            # 5. Instant owner kill switch disables Spark immediately without extra confirmation
+            kill_btn = next(c for c in step3._sent['view'].walk_children() if isinstance(c, discord.ui.Button) and c.label == 'Vypnout Spark')
+            step4 = mk_inter(999)
+            await kill_btn.callback(step4)
+            self.assertFalse(svc.effective_config()['enabled'])
+            self.assertEqual(sync_calls[-1], False)
+
+            await client.close()
+
+        asyncio.run(run())
+
+    def test_observatory_member_reader_shows_cached_ai_overview_without_double_escaping(self):
+        async def run():
+            from observatory_ui import ObservatoryService
+            ed = Editorial(Path(self.tmp.name) / 'obs_reader.sqlite3')
+            obs = Observatory(ed)
+            try:
+                now = 1800000000
+                obs.ingest('kev', [(
+                    'kev', 'CVE-2026-55555', 'CVE-2026-55555 Test',
+                    'https://www.cisa.gov/known-exploited-vulnerabilities-catalog', now,
+                    'Zdrojový popis zranitelnosti.', 'exploited', 'critical', 'linux',
+                )], now)
+                item = obs.latest('security', page=1, page_size=5)[0]
+                self.store.update_settings(999, enabled=True, editorial_enabled=True)
+                fake = FakeSparkClient(chat_response={
+                    'summary_cs': 'Stručné české shrnutí problému.',
+                    'why_it_matters': 'Vyžaduje rychlou aktualizaci.',
+                    'defensive_impact': 'Riziko vzdáleného přístupu.',
+                    'recommended_steps': ['Aktualizuj balíček podle dodavatele.'],
+                })
+                svc = SparkIntelligence(self.store, config=self.ok_cfg, client=fake)
+                await svc.enrich_observatory_item(item)
+
+                client = discord.Client(intents=discord.Intents.none())
+                tree = discord.app_commands.CommandTree(client)
+                bot = SimpleNamespace(tree=tree)
+                obs_svc = ObservatoryService(
+                    bot, discord.Object(id=123), obs,
+                    lambda t, d, c, s: discord.Embed(title=t, description=d, color=c),
+                    AsyncMock(), lambda i: True, AsyncMock(return_value=object()), False, spark=svc,
+                )
+                obs_svc.register()
+
+                # Member opens Security Radar reader -> selects item -> sees formatted AI přehled
+                sent = {}
+                inter = SimpleNamespace(
+                    guild=SimpleNamespace(id=123),
+                    user=SimpleNamespace(id=42, bot=False, pending=False, is_timed_out=lambda: False),
+                    response=SimpleNamespace(send_message=AsyncMock(side_effect=lambda *a, **kw: sent.update(kw))),
+                )
+                await obs_svc.open_reader(inter, 'security')
+                reader_view = sent['view']
+                sel = next(c for c in reader_view.walk_children() if isinstance(c, discord.ui.Select) and 'výtah' in (c.placeholder or ''))
+                sel._values = [str(item['id'])]
+                det_sent = {}
+                det_i = SimpleNamespace(
+                    guild=SimpleNamespace(id=123),
+                    user=inter.user,
+                    response=SimpleNamespace(edit_message=AsyncMock(side_effect=lambda *a, **kw: det_sent.update(kw))),
+                )
+                await sel.callback(det_i)
+                detail_txt = _extract_v2_texts(det_sent['view'])
+                self.assertIn('AI přehled', detail_txt)
+                self.assertIn('**Proč je to důležité:**', detail_txt)
+                self.assertNotIn('\\*\\*', detail_txt)
+                await client.close()
+            finally:
+                ed.db.close()
 
         asyncio.run(run())
 

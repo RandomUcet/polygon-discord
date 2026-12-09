@@ -180,7 +180,15 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
         if len(items) == 2:
             items.append(v2_text('Aktuálně nemáš přístup k žádným veřejným kanálům. Dokonči vstup a pravidla nebo kontaktuj tým.'))
         items.append(v2_sep())
-        items.append(v2_text(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}'))
+        if actions.get('ask'):
+            ask_b = discord.ui.Button(label='Zeptat se CYLAB', style=discord.ButtonStyle.secondary)
+            async def _go_ask(ev, fn=actions['ask']):
+                if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                await fn(ev)
+            ask_b.callback = _go_ask
+            items.append(v2_section(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}', ask_b))
+        else:
+            items.append(v2_text(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}'))
     else:
         sec_title, sec_sub, accent, entries = DIRECTORY_SECTIONS[tab]
         items.append(v2_text(f'-# CYLAB  /  ROZCESTNÍK\n## {sec_title}\n-# {sec_sub}'))
@@ -197,7 +205,7 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
         # Contextual direct action buttons for the selected section
         quick = []
         if tab == 'education':
-            for lbl, key, sty in (('CYLAB Learning', 'learning', discord.ButtonStyle.primary), ('Security Radar', 'radar', discord.ButtonStyle.secondary)):
+            for lbl, key, sty in (('CYLAB Learning', 'learning', discord.ButtonStyle.primary), ('Security Radar', 'radar', discord.ButtonStyle.secondary), ('Zeptat se CYLAB', 'ask', discord.ButtonStyle.secondary)):
                 if actions.get(key):
                     b = discord.ui.Button(label=lbl, style=sty)
                     async def _cb(ev, fn=actions[key]):

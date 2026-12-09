@@ -1169,6 +1169,7 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
     'recommend':lambda i:LEARNING_UI['recommend'](i),
     'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
     'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+    'ask':lambda i:SPARK_GROUP.open_ask_modal(i),
 },content={
     'learning':LEARNING,'challenges':CHALLENGES,'events':EVENTS,
     'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY_STORE,'knowledge':KNOWLEDGE,
@@ -1183,6 +1184,7 @@ DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_ver
     'navigator':lambda i:NAVIGATOR(i),
     'lab':lambda i:begin_ticket(i,'lab'),
     'ticket':lambda i:begin_ticket(i,'support'),
+    'ask':lambda i:SPARK_GROUP.open_ask_modal(i),
 },lab_enabled=CHALLENGES.lab_enabled,roles_map=ROLES)
 
 async def sync_spark_worker():
@@ -1193,17 +1195,27 @@ async def sync_spark_worker():
     elif not active and spark_worker.is_running():
         await stop_workers([spark_worker])
 
+def spark_allowed_actions(g,m):
+    vis=visible_public_channels(g,m,CHANNELS,STATE.data['objects'],lab_enabled=CHALLENGES.lab_enabled)
+    allowed={'directory','learning','ticket'}
+    if 'challenges' in vis:allowed.add('challenges')
+    if 'security' in vis:allowed.add('radar')
+    if 'events' in vis:allowed.add('events')
+    if 'opportunities' in vis:allowed.add('opportunities')
+    return allowed
+
 SPARK_OPS_CTX={'intelligence':INTELLIGENCE}
 SPARK_GROUP=register_spark(bot,GUILD_OBJ,SPARK,OBSERVATORY_STORE,respond,check_verified,actions={
     'directory':lambda i:DIRECTORY_OPEN(i),
     'learning':lambda i:LEARNING_UI['open'](i),
     'challenges':lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i),
     'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
+    'events':lambda i:bot.tree.get_command('akce',guild=GUILD_OBJ).get_command('prehled').callback(i),
     'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
     'ticket':lambda i:begin_ticket(i,'support'),
 },visible_channels_fn=lambda g,m:', '.join(
     f'#{c.name}' for c in visible_public_channels(g,m,CHANNELS,STATE.data['objects'],lab_enabled=CHALLENGES.lab_enabled).values()
-),sync_worker_fn=sync_spark_worker,ops_context=SPARK_OPS_CTX,owner_check_guild=check_guild)
+),sync_worker_fn=sync_spark_worker,ops_context=SPARK_OPS_CTX,owner_check_guild=check_guild,allowed_actions_fn=spark_allowed_actions)
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
@@ -1623,6 +1635,7 @@ CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
     'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
     'learning':LEARNING,'knowledge':KNOWLEDGE,'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY,'channels':CHANNELS,
+    'spark':SPARK,'open_spark_admin':lambda i:SPARK_GROUP.open_spark_admin(i),
     'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,'publishers':PUBLISHERS,'rules_preview':rules_embed,'rules_publish':publish_rules,
     'flags':lambda:{
         'Uvítání nových členů':WELCOME,
