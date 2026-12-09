@@ -73,3 +73,16 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
     def test_bad_acl_policy_rejected(self):
         p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW|discord.Permissions(manage_channels=True).value,0),))
         with self.assertRaises(ValueError):check_channel_acl(self.channels,p)
+
+    async def test_transient_onboarding_read_retried_only(self):
+        import asyncio
+        self.g.onboarding.side_effect=[asyncio.TimeoutError(),self.onboarding]
+        self.assertEqual(await self.s(self.i),'granted')
+        self.assertEqual(self.g.onboarding.await_count,2)
+        self.member.add_roles.assert_awaited_once()
+    async def test_onboarding_failure_never_writes(self):
+        import asyncio
+        self.g.onboarding.side_effect=asyncio.TimeoutError()
+        with self.assertRaises(asyncio.TimeoutError):await self.s(self.i)
+        self.assertEqual(self.g.onboarding.await_count,2)
+        self.member.add_roles.assert_not_awaited()

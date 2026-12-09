@@ -7,6 +7,7 @@ from verification_grant import GrantPolicy,VIEW,check_channel_acl,raw_ids
 
 NONE=discord.AllowedMentions.none()
 READ=discord.Permissions(read_message_history=True,use_application_commands=True).value
+ENTRY_WRITE=discord.Permissions(send_messages=True,send_messages_in_threads=True,create_public_threads=True,create_private_threads=True,add_reactions=True).value
 
 def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False):
     cid=rm.get('Community')
@@ -44,6 +45,7 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         voice=key in ('voice_category','voice_entry')
         # Preserve non-visibility permissions, especially read-only publishers and voice controls.
         row_change(after,'role',gid,allow=(VIEW|READ) if entry or always else 0,deny=0 if entry or always else VIEW,clear=(VIEW|READ) if entry or always else VIEW)
+        if entry or always:row_change(after,'role',gid,deny=ENTRY_WRITE,clear=ENTRY_WRITE)
         after=[x for x in after if not (x['type']=='role' and x['id']==cid)]
         if entry:row_change(after,'role',cid,deny=VIEW)
         elif not always and not paused:row_change(after,'role',cid,allow=VIEW)
@@ -113,8 +115,9 @@ async def launch(s,i):
     if g.id!=s.guild_id or g.owner_id!=i.user.id:raise ValueError('Nesouhlasí vlastník serveru.')
     owner=await g.fetch_member(i.user.id)
     if owner.id!=i.user.id or owner.bot or owner.pending or owner.is_timed_out():raise ValueError('Vlastník není dostupný.')
-    roles={r.id:r for r in await g.fetch_roles()}
-    channels={c.id:c for c in await g.fetch_channels()}
+    role_rows=await g.fetch_roles();channel_rows=await g.fetch_channels()
+    roles={r.id:r for r in role_rows};channels={c.id:c for c in channel_rows}
+    if len(roles)!=len(role_rows) or len(channels)!=len(channel_rows):raise ValueError('Neúplný seznam rolí nebo kanálů.')
     me=await g.fetch_member(s.bot.user.id)
     from verification_service import bot_grant_findings
     findings=bot_grant_findings(g.id,s.roles,roles,me,s.bot.user.id)
@@ -171,6 +174,6 @@ async def launch(s,i):
             except Exception:failures.append('onboarding')
         if old_policy is not None:s.store.save_policy(old_policy,i.user.id)
         s.store.set_mode(i.user.id,enabled=bool(old_mode['enabled']),enforce_commands=bool(old_mode['enforce_commands']))
-        if failures:raise ValueError('Změna se nezdařila a některé návraty nelze potvrdit; vstupní panel a Desk zůstávají k dispozici.')
+        if failures:raise ValueError('Změna se nezdařila a některé návraty nelze potvrdit. Zkontroluj vstupní kanál a Desk.')
         raise
     return {'welcome':s.channels['welcome'],'changed':len(changes)}

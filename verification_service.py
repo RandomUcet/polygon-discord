@@ -307,6 +307,7 @@ class VerificationService:
             enabled=self.is_enabled,
             grant=self._audited_grant,
             book=self.book,
+            destinations={k:self.channels[k] for k in ('directory','general') if k in self.channels},
         )
 
     def active_policy(self):
@@ -335,7 +336,7 @@ class VerificationService:
         if user.id == guild.owner_id:
             return True
         role_ids = {r.id for r in getattr(user, 'roles', ())}
-        staff_ids = {self.roles[k] for k in MODERATION_STAFF if k in self.roles}
+        staff_ids = {self.roles[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in self.roles}
         if role_ids & staff_ids:
             return True
         policy=self.store.load_policy()
@@ -569,7 +570,10 @@ class VerificationService:
             await i.response.defer(ephemeral=True,thinking=True)
             async with self.launch_lock:
                 try:
-                    result=await launch(self,i)
+                    async with self.grant_adapter.lock:
+                        if self.voice is not None:
+                            async with self.voice.lock:result=await launch(self,i)
+                        else:result=await launch(self,i)
                 except (ValueError,discord.HTTPException,asyncio.TimeoutError,RuntimeError,AttributeError,KeyError) as exc:
                     LOG.warning('Verification launch failed: %s',type(exc).__name__)
                     return await i.followup.send('Spuštění nebylo potvrzeno: '+(safe_text(str(exc),400) if isinstance(exc,ValueError) else type(exc).__name__)+'. Ověř /overeni stav; nepovažuj server za ověřený.',ephemeral=True,allowed_mentions=NONE)

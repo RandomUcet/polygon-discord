@@ -70,3 +70,16 @@ class LaunchFlowTests(unittest.IsolatedAsyncioTestCase):
                 result2=await launch(svc,S(user=owner))
                 self.assertEqual(result2['changed'],0)
         finally:db.close()
+
+class EntryAccessTests(unittest.TestCase):
+    def test_welcome_rules_and_desk_are_read_only_with_application_commands(self):
+        from launch_gate import READ,ENTRY_WRITE
+        from topology_migration import effective_bits
+        roles,cm,sm,channels=PublicLaunchTests().fixture()
+        roles[1].permissions=discord.Permissions.all();roles[1].permissions.administrator=False
+        policy,changes,expected=public_plan(1,99,{'Community':10,'Moderator':11},cm,sm,roles,channels,55)
+        rows={id:after for id,before,after in changes}
+        for id in (cm['welcome'],cm['rules'],sm['panel']):
+            p=effective_bits(1,set(),roles,rows[id])
+            self.assertEqual(p&READ,READ)
+            self.assertFalse(p&ENTRY_WRITE)

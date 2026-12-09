@@ -71,6 +71,16 @@ def check_channel_acl(channels,policy):
     if observed!=expected or not policy.entry_channels<=seen:
         raise ValueError('Oprávnění Community se změnila. Kontaktuj správce.')
 
+async def read_onboarding(guild):
+    """Retry only a transient read; never repeat a role write."""
+    for attempt in range(2):
+        try:return await asyncio.wait_for(guild.onboarding(),timeout=30)
+        except asyncio.TimeoutError:
+            if attempt:raise
+        except discord.HTTPException as exc:
+            if attempt or not (exc.status==429 or 500<=exc.status<600):raise
+    raise ValueError('Nativní onboarding nelze ověřit.')
+
 class CommunityGrant:
     def __init__(self,bot,role_map,policy):
         self.bot=bot;self.roles=dict(role_map);self.policy=policy;self.lock=asyncio.Lock()
@@ -82,17 +92,17 @@ class CommunityGrant:
             if p.role_id!=self.roles.get('Community') or p.role_id==p.guild_id or any(
                 rid==p.role_id for key,rid in self.roles.items() if key!='Community') or 'Community' in ALLOWED:
                 raise ValueError('Mapa ověřovací role nesouhlasí.')
-            g=await self.bot.fetch_guild(p.guild_id)
+            g=await asyncio.wait_for(self.bot.fetch_guild(p.guild_id),timeout=15)
             if g.id!=p.guild_id or g.owner_id!=p.owner_id or i.guild.owner_id!=p.owner_id:
                 raise ValueError('Vlastnictví serveru nelze ověřit.')
-            rows=await g.fetch_roles()
+            rows=await asyncio.wait_for(g.fetch_roles(),timeout=15)
             roles={r.id:r for r in rows}
             if len(roles)!=len(rows) or p.guild_id not in roles:raise ValueError('Neplatný snímek rolí.')
             role=roles.get(p.role_id)
             if role is None or role.managed or role.permissions.value!=0 or role.position<=0:
                 raise ValueError('Ověřovací role není bezpečná.')
-            me=await g.fetch_member(self.bot.user.id)
-            member=await g.fetch_member(i.user.id)
+            me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=15)
+            member=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=15)
             if me.id!=self.bot.user.id or not me.bot or member.id!=i.user.id or member.bot or member.pending or member.is_timed_out():
                 raise ValueError('Členství nelze ověřit.')
             bot_ids=raw_ids(me,roles,p.guild_id);member_ids=raw_ids(member,roles,p.guild_id)
@@ -102,20 +112,20 @@ class CommunityGrant:
             top=max((roles[rid] for rid in bot_ids),key=lambda r:(r.position,-r.id))
             if not (perm.manage_roles or perm.administrator) or (role.position,-role.id)>=(top.position,-top.id):
                 raise ValueError('Bot nemůže bezpečně přidělit ověřovací roli.')
-            onboarding=await g.onboarding()
+            onboarding=await read_onboarding(g)
             if onboarding.guild.id!=p.guild_id or any(
                 p.role_id in option.role_ids for prompt in onboarding.prompts for option in prompt.options):
                 raise ValueError('Nativní onboarding umožňuje obejít ověření.')
-            check_channel_acl(await g.fetch_channels(),p)
-            if authorize is not None:await authorize(g,roles)
+            check_channel_acl(await asyncio.wait_for(g.fetch_channels(),timeout=30),p)
+            if authorize is not None:await asyncio.wait_for(authorize(g,roles),timeout=15)
             if self.policy()!=p:raise ValueError('Politika byla mezitím změněna.')
             if p.role_id in member_ids:return 'already_verified'
             try:
-                await asyncio.wait_for(member.add_roles(role,reason='CYLAB: ověření komunitního přístupu',atomic=True),timeout=7)
+                await asyncio.wait_for(member.add_roles(role,reason='CYLAB: ověření komunitního přístupu',atomic=True),timeout=15)
             except (discord.HTTPException,asyncio.TimeoutError):
                 LOG.warning('Community role grant requires readback')
             # No repeat write after a lost response. Verify only the exact role on the exact member.
-            try:verified=await asyncio.wait_for(g.fetch_member(member.id),timeout=5)
+            try:verified=await asyncio.wait_for(g.fetch_member(member.id),timeout=15)
             except (discord.HTTPException,asyncio.TimeoutError):return 'uncertain'
             if verified.id!=member.id or verified.bot or verified.pending or verified.is_timed_out():
                 return 'uncertain'
