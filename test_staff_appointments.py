@@ -107,3 +107,45 @@ class DriftedRoleRevocationTests(unittest.TestCase):
         roles={1:role(1,'@everyone'),2:role(2,'◆ Moderator',manage_roles=True),3:role(3,'bot',manage_roles=True)}
         with self.assertRaises(ValueError):plan_role({'Moderator':2},'Moderator',roles,{3},1,{2})
         self.assertEqual(plan_role({'Moderator':2},'Moderator',roles,{3},1,{2},remove=True).id,2)
+
+class OwnerProfileTests(unittest.IsolatedAsyncioTestCase):
+    def fixture(self):
+        from staff_appointments import OWNER_PROFILE
+        roles={1:S(id=1,name='@everyone',position=0,managed=False,permissions=discord.Permissions.none()),
+               50:S(id=50,name='CYLAB',position=50,managed=True,permissions=discord.Permissions(manage_roles=True))}
+        rm={key:idx for idx,key in enumerate(OWNER_PROFILE,2)}
+        for key,rid in rm.items():
+            roles[rid]=S(id=rid,name=key,position=rid,managed=False,permissions=discord.Permissions.none())
+        return roles,rm
+    async def test_owner_only_adds_missing_profile_without_replacing_roles(self):
+        from unittest.mock import AsyncMock
+        from staff_appointments import Appointments,OWNER_PROFILE
+        roles,rm=self.fixture()
+        owner=S(id=99,bot=False,pending=False,is_timed_out=lambda:False,_roles=[rm['Founder']])
+        async def add(*new,**kw):
+            self.assertTrue(kw['atomic'])
+            owner._roles.extend(x.id for x in new)
+        owner.add_roles=AsyncMock(side_effect=add)
+        bot_member=S(id=55,bot=True,_roles=[50])
+        g=S(id=1,owner_id=99,fetch_roles=AsyncMock(return_value=list(roles.values())),fetch_member=AsyncMock(side_effect=lambda uid:owner if uid==99 else bot_member))
+        bot=S(user=S(id=55),fetch_guild=AsyncMock(return_value=g))
+        svc=Appointments(bot,S(id=1),rm)
+        with self.assertRaises(ValueError):
+            await svc.owner_profile(S(guild=g,user=S(id=98,bot=False,pending=False,is_timed_out=lambda:False)))
+        bot.fetch_guild.assert_not_awaited()
+        result=await svc.owner_profile(S(guild=g,user=owner))
+        self.assertEqual(result['Founder'],'Ponecháno')
+        self.assertTrue(all(result[k]=='Přiděleno' for k in OWNER_PROFILE if k!='Founder'))
+        self.assertEqual(set(owner._roles),set(rm.values()))
+        owner.add_roles.assert_awaited_once()
+        result=await svc.owner_profile(S(guild=g,user=owner))
+        self.assertTrue(all(v=='Ponecháno' for v in result.values()))
+        owner.add_roles.assert_awaited_once()
+    async def test_above_bot_and_unsafe_community_are_reported(self):
+        from staff_appointments import owner_role_plan
+        roles,rm=self.fixture()
+        roles[rm['Founder']].position=99
+        roles[rm['Community']].permissions=discord.Permissions(manage_roles=True)
+        pending,blocked=owner_role_plan(rm,roles,1,{50},set())
+        self.assertEqual(set(blocked),{'Founder','Community'})
+        self.assertEqual({r.id for r in pending},{rm[k] for k in ('Directorate','Administrator','Infrastructure')})

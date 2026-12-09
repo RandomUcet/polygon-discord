@@ -18,6 +18,29 @@ ROLE_CEILINGS={'Moderator':MODERATOR_BITS,'Community Manager':MANAGER_BITS}
 FORBIDDEN=discord.Permissions(administrator=True,manage_roles=True,manage_guild=True,manage_channels=True,manage_webhooks=True).value
 NONE=discord.AllowedMentions.none()
 
+OWNER_PROFILE=('Founder','Directorate','Administrator','Infrastructure','Community')
+
+def owner_role_plan(role_map,roles,gid,bot_ids,owner_ids):
+    """Only the five mapped owner-profile roles; no role edits or hierarchy changes."""
+    if not (set(bot_ids)|set(owner_ids)|{gid})<=roles.keys():
+        raise ValueError('Členství nelze ověřit.')
+    rank=lambda r:(r.position,-r.id)
+    top=max((roles[x] for x in set(bot_ids)|{gid}),key=rank)
+    rights=discord.Permissions(0)
+    for x in set(bot_ids)|{gid}:rights.value|=roles[x].permissions.value
+    pending=[];blocked={}
+    for key in OWNER_PROFILE:
+        rid=role_map.get(key);role=roles.get(rid)
+        if rid==gid or role is None or list(role_map.values()).count(rid)!=1 or role.managed or role.position<=0 or not matches_role_name(key,role.name):
+            blocked[key]='Role není dostupná v instalační mapě.'
+        elif rid in owner_ids:continue
+        elif key=='Community' and role.permissions.value:
+            blocked[key]='Community má neočekávaná globální práva.'
+        elif not (rights.manage_roles or rights.administrator) or rank(role)>=rank(top):
+            blocked[key]='Role je nad botem nebo bot nemá Manage Roles.'
+        else:pending.append(role)
+    return pending,blocked
+
 def plan_role(role_map,position,roles,bot_ids,gid,target_ids,*,remove=False):
     rid=role_map.get(position)
     if position not in POSITIONS or not rid or rid==gid or list(role_map.values()).count(rid)!=1:
@@ -79,6 +102,33 @@ def projection_report(projection):
 class Appointments:
     def __init__(self,bot,guild,role_map):
         self.bot,self.guild,self.roles=bot,guild,dict(role_map);self.lock=asyncio.Lock()
+    async def owner_profile(self,i):
+        if i.guild is None or i.guild.id!=self.guild.id or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():
+            raise ValueError('Pouze vlastník serveru.')
+        async with self.lock:
+            g=await self.bot.fetch_guild(self.guild.id)
+            if g.id!=self.guild.id or g.owner_id!=i.user.id:raise ValueError('Vlastnictví se změnilo.')
+            owner=await g.fetch_member(i.user.id)
+            me=await g.fetch_member(self.bot.user.id)
+            if owner.id!=g.owner_id or owner.bot or owner.pending or owner.is_timed_out() or me.id!=self.bot.user.id or not me.bot:
+                raise ValueError('Členství nelze ověřit.')
+            rows=await g.fetch_roles();roles={r.id:r for r in rows}
+            if len(rows)!=len(roles):raise ValueError('Nejednoznačné role.')
+            raw=getattr(owner,'_roles',None);bot_raw=getattr(me,'_roles',None)
+            if raw is None or bot_raw is None:raise ValueError('Členství nelze ověřit.')
+            before=set(raw)
+            pending,blocked=owner_role_plan(self.roles,roles,g.id,set(bot_raw),before)
+            if pending:
+                try:await asyncio.wait_for(owner.add_roles(*pending,atomic=True,reason='CYLAB: profil potvrzen skutečným vlastníkem'),timeout=30)
+                except (discord.HTTPException,asyncio.TimeoutError):pass
+                try:checked=await asyncio.wait_for(g.fetch_member(owner.id),timeout=10)
+                except (discord.HTTPException,asyncio.TimeoutError):return {key:'Výsledek nelze ověřit.' for key in OWNER_PROFILE}
+                if checked.id!=owner.id or getattr(checked,'_roles',None) is None:
+                    return {key:'Výsledek nelze ověřit.' for key in OWNER_PROFILE}
+                after=set(checked._roles)
+            else:after=before
+            return {key:blocked.get(key,'Ponecháno' if self.roles.get(key) in before and self.roles.get(key) in after else 'Přiděleno' if self.roles.get(key) in after else 'Nepřiděleno; zkontroluj hierarchii.') for key in OWNER_PROFILE}
+
     async def snapshot(self,i,uid,position,remove=False):
         if i.guild is None or i.guild.id!=self.guild.id or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():
             raise ValueError('Pouze vlastník serveru.')
@@ -182,6 +232,17 @@ def register(bot,guild,roles,respond):
         e.set_footer(text='Projekce přístupu a přímá ACL v příloze. Potvrzení platí 3 minuty.')
         report=discord.File(io.BytesIO((projection_report(expected[-3])+'\n\n'+acl_report(acl)).encode('utf-8')),filename='cylab-role-acl.txt')
         await i.followup.send(embed=e,view=Confirm(),file=report,ephemeral=True,allowed_mentions=NONE)
+
+    @bot.tree.command(name='role-vlastnika',description='Vlastník: doplnit si základní role CYLAB',guild=guild)
+    async def owner_profile(i:discord.Interaction):
+        if i.guild is None or i.guild.id!=guild.id or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():
+            return await respond(i,'Pouze vlastník serveru.')
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:result=await asyncio.wait_for(service.owner_profile(i),timeout=90)
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,AttributeError,KeyError):
+            return await i.followup.send('Profil vlastníka nelze ověřit. Zkontroluj role před opakováním.',ephemeral=True,allowed_mentions=NONE)
+        text='**Role vlastníka CYLAB**\\n'+'\\n'.join(f'{key} — {status}' for key,status in result.items())+'\\nOstatní role zůstaly beze změny. Zájmy a odběry nastav přes /role.'
+        await i.followup.send(text,ephemeral=True,allowed_mentions=NONE)
 
     @bot.tree.command(name='jmenovat',description='Vlastník: přidělit organizační nebo projektovou roli',guild=guild)
     @app_commands.choices(funkce=choices)
