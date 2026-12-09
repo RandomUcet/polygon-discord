@@ -114,6 +114,8 @@ async def run(a,token):
         _write_private(a.journal,journal,initial=True)
         current=dict(original)
         for row in ready:
+            # Pace live checks rather than repeatedly exhausting a Discord route bucket.
+            if journal['steps']:await asyncio.sleep(2)
             key=row['key'];rid=row['id']
             step={'key':key,'id':rid,'status':'pending','phase':'check_local_state'}
             journal['steps'].append(step);_write_private(a.journal,journal)

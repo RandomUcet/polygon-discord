@@ -1306,14 +1306,14 @@ def _has_exact_onboarding_writer(guild):
     return callable(getattr(http, 'edit_guild_onboarding', None))
 
 
-async def _fetch_onboarding_safe(guild):
+async def _fetch_onboarding_safe(guild, *, timeout=15):
     """Fetch native onboarding preserving raw IDs and emoji metadata (discord.py 2.7.1)."""
     # Prefer raw REST wire JSON from discord.py HTTPClient so exact option IDs & emoji fields survive.
     http = getattr(getattr(guild, '_state', None), 'http', None)
     raw_fn = getattr(http, 'get_guild_onboarding', None)
     if callable(raw_fn):
         try:
-            data = await asyncio.wait_for(raw_fn(guild.id), timeout=15)
+            data = await asyncio.wait_for(raw_fn(guild.id), timeout=timeout)
             if isinstance(data, dict) and {'enabled', 'mode', 'default_channel_ids', 'prompts'} <= data.keys():
                 if 'guild_id' in data and int(data['guild_id']) != int(guild.id):
                     return None
@@ -1325,7 +1325,7 @@ async def _fetch_onboarding_safe(guild):
     if not callable(fn):
         return None
     try:
-        result = await asyncio.wait_for(fn(), timeout=15)
+        result = await asyncio.wait_for(fn(), timeout=timeout)
         if isinstance(result, dict):
             return result if {'enabled', 'mode', 'default_channel_ids', 'prompts'} <= result.keys() else None
         if result is None or result.guild.id != guild.id:
