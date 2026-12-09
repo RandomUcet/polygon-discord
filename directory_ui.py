@@ -1,0 +1,254 @@
+"""Polished Discord Components V2 Community Directory for CYLAB 3.0.1.
+
+- Explains the purpose of every retained primary public channel (17 channels + Community Desk).
+- Uses real Discord <#id> channel mentions and strictly hides inaccessible or private/internal channels.
+- Clearly separates Komunita, Vzdělávání, Laboratoř, Příležitosti a podpora.
+- Preserves official CYLAB links (@sposdk_cylab, SPOŠ, CzechCybertron) and CYLAB visual identity.
+"""
+import discord
+from design import SIGNAL_ORANGE, GRAPHITE, DARK_ORANGE, v2_container, v2_text, v2_sep, v2_section
+from topology_migration import PRIVATE_KEYS, PRIVATE_RUNTIME_KEYS
+
+OFFICIAL_LINKS = (
+    '[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · '
+    '[Web SPOŠ](https://sposdk.cz/) · '
+    '[CzechCybertron](https://www.czechcybertron.cz/)'
+)
+
+# Canonical descriptions of every retained public channel (never includes PRIVATE_KEYS or archived channels).
+DIRECTORY_SECTIONS = {
+    'community': (
+        'Komunita a vstup',
+        'Vstupní orientace, pravidla, každodenní diskuse a hlasové místnosti.',
+        SIGNAL_ORANGE,
+        (
+            ('welcome', 'Vstupní panel, první kroky a výběr dobrovolných zájmových rolí.'),
+            ('rules', 'Pravidla komunity, bezpečnost laboratoře a právo na odvolání.'),
+            ('directory', 'Tento přehled kanálů a rozcestník všech služeb CYLAB.'),
+            ('news', 'Oficiální oznámení CYLAB a důležité provozní změny.'),
+            ('general', 'Hlavní komunitní diskuse, představování a každodenní témata.'),
+            ('help', 'Technická poradna — fórum pro konkrétní otázky (jeden problém na vlákno).'),
+            ('suggestions', 'Komunitní návrhy na zlepšení CYLAB a hlasování členů.'),
+            ('lobby', 'Hlavní hlasová místnost a vstupní bod pro Dynamic Voice.'),
+        ),
+    ),
+    'education': (
+        'Vzdělávání a zpravodajství',
+        'Bezplatné kurzy, praktické úlohy, znalostní báze a ověřené zdroje.',
+        GRAPHITE,
+        (
+            ('archive', 'Znalostní báze — české průvodce k Linuxu, sítím, bezpečnosti, Gitu a kariéře.'),
+            ('challenges', 'Challenge Engine — praktické úlohy v izolovaném prostředí se zpětnou vazbou týmu.'),
+            ('brief', 'CYLAB Observatory — ověřený technologický výběr z původních zdrojů.'),
+            ('security', 'CYLAB Security Radar — bezpečnostní upozornění, dopad a obranná doporučení.'),
+        ),
+    ),
+    'lab': (
+        'Laboratoř a projekty',
+        'Sdílený vývoj, ukázky tvorby, technický deník a izolovaná laboratoř.',
+        SIGNAL_ORANGE,
+        (
+            ('projects', 'Fórum projektů — hledání týmu, ukázky (Showcase), vývoj a CzechCybertron.'),
+            ('journal', 'Lab Journal — veřejný technický deník infrastruktury, experimentů a poučení.'),
+            ('labaccess', 'Open Lab — pravidla a žádosti o izolované výukové prostředí CYLAB.'),
+        ),
+    ),
+    'network': (
+        'Příležitosti, akce a podpora',
+        'Soutěže, studentské programy, bezplatné workshopy a soukromá podpora.',
+        DARK_ORANGE,
+        (
+            ('opportunities', 'Ověřené soutěže, CTF, studentské programy, slevy a školní spolupráce.'),
+            ('events', 'Kalendář bezplatných workshopů, přednášek a soukromá registrace.'),
+            ('panel', 'Community Desk — soukromý ticket pro pomoc, bezpečnost, spolupráci a laboratoř.'),
+        ),
+    ),
+}
+
+TAB_LABELS = (
+    ('overview', 'Přehled'),
+    ('community', 'Komunita'),
+    ('education', 'Vzdělávání'),
+    ('lab', 'Laboratoř'),
+    ('network', 'Podpora a akce'),
+)
+
+
+def visible_public_channels(guild, member, channels_map, state_map):
+    """Return {key: channel} containing ONLY retained public channels the member can actually view.
+
+    Strictly excludes PRIVATE_KEYS, PRIVATE_RUNTIME_KEYS and any channel without view_channel permission.
+    """
+    forbidden_ids = {
+        channels_map[k] for k in PRIVATE_KEYS if k in channels_map
+    } | {
+        state_map[k] for k in PRIVATE_RUNTIME_KEYS if k in state_map
+    }
+    allowed_keys = {k for _, _, _, items in DIRECTORY_SECTIONS.values() for k, _ in items}
+    result = {}
+    for key in allowed_keys:
+        cid = state_map.get('panel') if key == 'panel' else channels_map.get(key)
+        if not cid or cid in forbidden_ids:
+            continue
+        ch = guild.get_channel(cid)
+        ch_type = getattr(ch, 'type', None)
+        if ch is None or ch_type not in (discord.ChannelType.text, discord.ChannelType.news, discord.ChannelType.forum, discord.ChannelType.voice):
+            continue
+        if getattr(getattr(ch, 'guild', None), 'id', None) != guild.id:
+            continue
+        if not ch.permissions_for(member).view_channel:
+            continue
+        result[key] = ch
+    return result
+
+
+def build_directory_view(guild, member, channels_map, state_map, actions=None, tab='overview', check_access=None):
+    """Build a Discord Components V2 LayoutView for the interactive CYLAB community directory."""
+    actions = actions or {}
+    uid = member.id
+    none = discord.AllowedMentions.none()
+    vis = visible_public_channels(guild, member, channels_map, state_map)
+
+    if tab != 'overview' and tab not in DIRECTORY_SECTIONS:
+        tab = 'overview'
+
+    view = discord.ui.LayoutView(timeout=300)
+
+    def _allowed(ev):
+        if ev.user.id != uid:
+            return False
+        if check_access is not None:
+            return bool(check_access(ev))
+        return ev.guild is not None and ev.guild.id == guild.id and not ev.user.bot and not ev.user.pending
+
+    items = []
+    if tab == 'overview':
+        accent = SIGNAL_ORANGE
+        items.append(v2_text(
+            '-# CYLAB  /  ROZCESTNÍK\n'
+            '## Mapa kanálů CYLAB\n'
+            '-# Zobrazují se pouze veřejné kanály dostupné tvému účtu. Vyber sekci níže pro podrobný popis.'
+        ))
+        items.append(v2_sep())
+        for sec_key, (sec_title, sec_sub, _, entries) in DIRECTORY_SECTIONS.items():
+            mentions = [vis[k].mention for k, _ in entries if k in vis]
+            if not mentions:
+                continue
+            block = f'**{sec_title}**\n' + ' · '.join(mentions) + f'\n-# {sec_sub}'
+            action_btn = None
+            if sec_key == 'education' and actions.get('learning'):
+                action_btn = discord.ui.Button(label='Kurzy', style=discord.ButtonStyle.primary)
+                async def _go_learn(ev, fn=actions['learning']):
+                    if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                    await fn(ev)
+                action_btn.callback = _go_learn
+            elif sec_key == 'lab' and actions.get('challenges'):
+                action_btn = discord.ui.Button(label='Výzvy', style=discord.ButtonStyle.secondary)
+                async def _go_ch(ev, fn=actions['challenges']):
+                    if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                    await fn(ev)
+                action_btn.callback = _go_ch
+            elif sec_key == 'network' and actions.get('opportunities'):
+                action_btn = discord.ui.Button(label='Příležitosti', style=discord.ButtonStyle.secondary)
+                async def _go_opp(ev, fn=actions['opportunities']):
+                    if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                    await fn(ev)
+                action_btn.callback = _go_opp
+            elif sec_key == 'community' and actions.get('navigator'):
+                action_btn = discord.ui.Button(label='Můj CYLAB', style=discord.ButtonStyle.secondary)
+                async def _go_nav(ev, fn=actions['navigator']):
+                    if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                    await fn(ev)
+                action_btn.callback = _go_nav
+
+            if action_btn is not None:
+                items.append(v2_section(block, action_btn))
+            else:
+                items.append(v2_text(block))
+        if len(items) == 2:
+            items.append(v2_text('Aktuálně nemáš přístup k žádným veřejným kanálům. Dokonči vstup a pravidla nebo kontaktuj tým.'))
+        items.append(v2_sep())
+        items.append(v2_text(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}'))
+    else:
+        sec_title, sec_sub, accent, entries = DIRECTORY_SECTIONS[tab]
+        items.append(v2_text(f'-# CYLAB  /  ROZCESTNÍK\n## {sec_title}\n-# {sec_sub}'))
+        items.append(v2_sep())
+        lines = [f'{vis[k].mention} — {desc}' for k, desc in entries if k in vis]
+        if lines:
+            items.append(v2_text('\n\n'.join(lines)))
+        else:
+            items.append(v2_text('V této sekci nyní nemáš žádný dostupný veřejný kanál.'))
+        if tab == 'network':
+            items.append(v2_sep())
+            items.append(v2_text(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}'))
+
+        # Contextual direct action buttons for the selected section
+        quick = []
+        if tab == 'education':
+            for lbl, key, sty in (('CYLAB Learning', 'learning', discord.ButtonStyle.primary), ('Security Radar', 'radar', discord.ButtonStyle.secondary)):
+                if actions.get(key):
+                    b = discord.ui.Button(label=lbl, style=sty)
+                    async def _cb(ev, fn=actions[key]):
+                        if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                        await fn(ev)
+                    b.callback = _cb; quick.append(b)
+        elif tab == 'lab':
+            for lbl, key, sty in (('Praktické výzvy', 'challenges', discord.ButtonStyle.primary), ('Žádost o Open Lab', 'lab', discord.ButtonStyle.secondary)):
+                if actions.get(key):
+                    b = discord.ui.Button(label=lbl, style=sty)
+                    async def _cb(ev, fn=actions[key]):
+                        if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                        await fn(ev)
+                    b.callback = _cb; quick.append(b)
+        elif tab == 'network':
+            for lbl, key, sty in (('Příležitosti', 'opportunities', discord.ButtonStyle.primary), ('Otevřít ticket', 'ticket', discord.ButtonStyle.secondary)):
+                if actions.get(key):
+                    b = discord.ui.Button(label=lbl, style=sty)
+                    async def _cb(ev, fn=actions[key]):
+                        if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                        await fn(ev)
+                    b.callback = _cb; quick.append(b)
+        if quick:
+            items.append(v2_sep())
+            items.append(discord.ui.ActionRow(*quick))
+
+    items.append(v2_sep())
+    tab_buttons = []
+    for t_key, t_label in TAB_LABELS:
+        b = discord.ui.Button(
+            label=t_label,
+            style=discord.ButtonStyle.primary if t_key == tab else discord.ButtonStyle.secondary,
+            disabled=(t_key == tab),
+        )
+        async def _switch(ev, target_tab=t_key):
+            if not _allowed(ev):
+                return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+            view.stop()
+            nxt = build_directory_view(ev.guild, ev.user, channels_map, state_map, actions, tab=target_tab, check_access=check_access)
+            await ev.response.edit_message(view=nxt, allowed_mentions=none)
+        b.callback = _switch
+        tab_buttons.append(b)
+    items.append(discord.ui.ActionRow(*tab_buttons))
+
+    view.add_item(v2_container(*items, accent=accent))
+    return view
+
+
+def register(bot, guild, channels_map, state_map, respond, check_guild, actions=None):
+    """Register interactive Components V2 /rozcestnik command and return opener callback."""
+    none = discord.AllowedMentions.none()
+
+    def eligible(i):
+        return check_guild(i) and not i.user.bot and not i.user.pending
+
+    async def open_directory(i, tab='overview'):
+        if not eligible(i):
+            return await respond(i, 'Rozcestník je dostupný členům po dokončení vstupu.')
+        view = build_directory_view(i.guild, i.user, channels_map, state_map, actions, tab=tab, check_access=eligible)
+        await i.response.send_message(view=view, ephemeral=True, allowed_mentions=none)
+
+    @bot.tree.command(name='rozcestnik', description='Interaktivní mapa kanálů a služeb CYLAB', guild=guild)
+    async def directory_cmd(i: discord.Interaction):
+        await open_directory(i, 'overview')
+
+    return open_directory

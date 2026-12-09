@@ -909,7 +909,7 @@
       "group": "SYSTEM",
       "color": null,
       "hoist": true,
-      "assignment": "self",
+      "assignment": "verified",
       "phase": 1,
       "permissions": [],
       "mentionable": false

@@ -1,35 +1,18 @@
-"""CYLAB community reform: read-only live topology and role-policy proposal.
+"""CYLAB community reform: read-only live topology, ACL & onboarding migration preview.
 
 No Discord writes, no gateway, no member enumeration, no token in output.
-This is a proposal, not an ACL migration or approval.
+Delegates full before/after diff, 94-role audit, native onboarding reconciliation
+and backup reconciliation to topology_migration.py.
 """
 import argparse,asyncio,getpass,json,os
 from pathlib import Path
 import discord
 from core import GUILD,load_install,snowflake,PUBLISH
 from community_roles import ALLOWED
-
-# Keep service endpoints distinct until their delivery / receipt contracts migrate.
-PUBLIC_LAYOUT={
-    '00 / VSTUP':('welcome','rules','directory','news'),
-    '01 / KOMUNITA':('general','help','suggestions','lobby'),
-    '02 / VZDĚLÁVÁNÍ':('archive','challenges','brief','security'),
-    '03 / LAB & NETWORK':('projects','journal','labaccess','opportunities','events'),
-}
-REDIRECTS={
-    'intro':'general','discussion':'general','off':'general','show':'projects',
-    'after':'lobby','talks':'lobby','development':'projects','workroom':'lobby',
-    'schools':'opportunities','cct':'projects','support':'panel',
-}
-PRIVATE_KEYS=frozenset(('staff','staff-chat','modlog','discordupdates','editorial','staffvoice',
-    'internal','internal-chat','cylab','cyris','excon','beta'))
-BASE_MOD=frozenset(('view_audit_log','manage_messages','manage_threads','moderate_members',
-    'manage_nicknames','mute_members','deafen_members','move_members','kick_members','ban_members'))
-MANAGER=BASE_MOD|{'manage_events','create_events'}
-# No extra global Manage Roles/Channels/Guild/Webhooks/Administrator for managers.
-# Existing private cases require a separate consent-aware migration.
-NEVER_MANAGER=frozenset(('administrator','manage_roles','manage_channels','manage_guild','manage_webhooks'))
-KEEP=frozenset(k for group in PUBLIC_LAYOUT.values() for k in group)
+from topology_migration import (
+    PUBLIC_LAYOUT,REDIRECTS,PRIVATE_KEYS,BASE_MOD,MANAGER,NEVER_MANAGER,KEEP,
+    plan_migration,format_plan_summary,reconcile_migration,_fetch_onboarding_safe,
+)
 
 def role_plan(role_map,roles,channels):
     out=[]
@@ -85,7 +68,7 @@ def channel_plan(mapped,state,channels):
             'unmapped_channel_count':sum(cid not in protected for cid in channels),
             'protected_private_keys':sorted(PRIVATE_KEYS),'delete_count':0}
 
-async def collect(gid,installer,data,token):
+async def collect(gid,installer,data,token,*,stage='stage1',reconcile_backup=None):
     mapped,channel_ids=load_install(installer,gid)
     state=json.loads((data/'state.json').read_text())
     if state['guild']!=gid:raise ValueError('Runtime guild mismatch.')
@@ -98,9 +81,19 @@ async def collect(gid,installer,data,token):
         channels={c.id:c for c in await asyncio.wait_for(g.fetch_channels(),timeout=20)}
         member=await asyncio.wait_for(g.fetch_member(client.user.id),timeout=15)
         if member.id!=client.user.id or not member.bot:raise ValueError('Bot membership mismatch.')
+        if reconcile_backup is not None:
+            return await reconcile_migration(g,reconcile_backup)
+        onboarding=await _fetch_onboarding_safe(g)
+        bot_top=max((roles[r.id].position for r in getattr(member,'roles',()) if r.id in roles),default=0)
+        catalog_path=installer/'roles.json' if (installer/'roles.json').is_file() else None
+        migration=plan_migration(
+            gid,bot_top,mapped,channel_ids,state,roles,channels,onboarding,
+            stage=stage,existing_members_reviewed=False,catalog_path=catalog_path,
+        )
         return {'guild':gid,'read_only':True,'approved_for_apply':False,'role_count':len(roles),
                 'channel_count':len(channels),'roles':role_plan(mapped,roles,channels),
                 'channels':channel_plan(channel_ids,state,channels),
+                'migration_plan':migration,
                 'activation_blockers':['Review current role holders and explicit access policy.',
                     'Migrate bot authorization and private ticket ACLs together; never grant by name.',
                     'Replace native self-selection of Community before requiring verification.',
@@ -112,7 +105,14 @@ def main():
     p.add_argument('--guild',type=int,default=GUILD)
     p.add_argument('--installer',type=Path,required=True)
     p.add_argument('--data',type=Path,required=True)
+    p.add_argument('--stage',choices=('stage1','stage2'),default='stage1')
+    p.add_argument('--format',choices=('json','text'),default='json')
+    p.add_argument('--reconcile',type=Path,default=None,help='Read-only reconciliation against an existing backup JSON.')
     args=p.parse_args()
     token=os.environ.get('DISCORD_TOKEN') or getpass.getpass('Bot token (hidden): ')
-    print(json.dumps(asyncio.run(collect(args.guild,args.installer,args.data,token)),ensure_ascii=False,indent=2))
+    result=asyncio.run(collect(args.guild,args.installer,args.data,token,stage=args.stage,reconcile_backup=args.reconcile))
+    if args.format=='text' and 'migration_plan' in result:
+        print(format_plan_summary(result['migration_plan']))
+    else:
+        print(json.dumps(result,ensure_ascii=False,indent=2))
 if __name__=='__main__':main()

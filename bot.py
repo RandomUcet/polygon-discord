@@ -15,6 +15,7 @@ from guard_reactions import Reactions
 from worker_health import WorkerHealth, stop_workers
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
+from directory_ui import register as register_directory
 from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
@@ -1062,6 +1063,16 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
     'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY_STORE,'knowledge':KNOWLEDGE,
 })
 
+DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_guild,actions={
+    'learning':lambda i:LEARNING_UI['open'](i),
+    'challenges':lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i),
+    'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+    'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
+    'navigator':lambda i:NAVIGATOR(i),
+    'lab':lambda i:begin_ticket(i,'lab'),
+    'ticket':lambda i:begin_ticket(i,'support'),
+})
+
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
 RECOGNITION=Recognition(CULTURE)
@@ -1221,10 +1232,10 @@ def public_entry(key):
             f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
             '-# Nemusíš být expert. Základní komunitní vzdělávání je zdarma.',ACCENT),
         'directory':('Rozcestník CYLAB',
-            f'### Vzdělávání a praxe\n{link("archive")} · {link("challenges")}\nOvěřené bezplatné kurzy, studijní cesty, praktický trénink a výzvy se zpětnou vazbou.\n\n'
-            f'### Aktuality a bezpečnost\n{link("brief")} · {link("security")} · {link("news")}\nTechnologický výběr a ověřená bezpečnostní upozornění ze Security Radaru.\n\n'
-            f'### Laboratoř a projekty\n{link("projects")} · {link("labaccess")} · {link("show")}\nSdílený vývoj, ukázky projektů a žádosti o izolované prostředí Open Lab.\n\n'
-            f'### Akce, příležitosti a podpora\n{link("events")} · {link("opportunities")} · {link("schools")} · {link("help")} · {desk_ref}\n\n'
+            f'### Komunita\n{link("general")} · {link("help")} · {link("suggestions")} · {link("lobby")}\nKaždodenní diskuse, technická poradna, návrhy komunity a hlasové místnosti.\n\n'
+            f'### Vzdělávání a zpravodajství\n{link("archive")} · {link("challenges")} · {link("brief")} · {link("security")} · {link("news")}\nBezplatné kurzy, praktické výzvy, technologický výběr a Security Radar.\n\n'
+            f'### Laboratoř a projekty\n{link("projects")} · {link("journal")} · {link("labaccess")}\nSdílený vývoj, ukázky tvorby, technický deník a žádosti o Open Lab.\n\n'
+            f'### Příležitosti, akce a podpora\n{link("opportunities")} · {link("events")} · {desk_ref}\nInteraktivní přehled všech tobě dostupných kanálů otevřeš příkazem **/rozcestnik**.\n\n'
             '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
         'ideas':('Komunitní návrhy',
             'Máš konkrétní nápad, jak CYLAB zlepšit? Popiš problém, koho se týká a navrhované řešení.\n\n'
@@ -1409,7 +1420,16 @@ def old_entry_embeds(key):
         'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
         'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
     }
-    if key=='directory':return [cylab_v1_entry(key),pre_cylab_entry(key)]
+    if key=='directory':
+        link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+        desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
+        v2_dir=validate_embed(embed('Rozcestník CYLAB',
+            f'### Vzdělávání a praxe\n{link("archive")} · {link("challenges")}\nOvěřené bezplatné kurzy, studijní cesty, praktický trénink a výzvy se zpětnou vazbou.\n\n'
+            f'### Aktuality a bezpečnost\n{link("brief")} · {link("security")} · {link("news")}\nTechnologický výběr a ověřená bezpečnostní upozornění ze Security Radaru.\n\n'
+            f'### Laboratoř a projekty\n{link("projects")} · {link("labaccess")} · {link("show")}\nSdílený vývoj, ukázky projektů a žádosti o izolované prostředí Open Lab.\n\n'
+            f'### Akce, příležitosti a podpora\n{link("events")} · {link("opportunities")} · {link("schools")} · {link("help")} · {desk_ref}\n\n'
+            '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT,'ENTRY / DIRECTORY'))
+        return [v2_dir,cylab_v1_entry(key),pre_cylab_entry(key)]
     if key not in previous:return []
     title,body,color=previous[key];section='ENTRY / '+key.upper()
     result=[embed(title,body,color,section),pre_cylab_entry(key),cylab_v1_entry(key)]
