@@ -236,7 +236,7 @@ def build_qa_view(answer: KnowledgeAnswer, uid, actions=None, check_access=None,
 
 
 def _spark_status_blocks(cfg, latest_digest=None, notice=None):
-    state_lbl = '● Aktivní' if cfg['enabled'] else '○ Vypnuto (výchozí stav)'
+    state_lbl = ('● Připraven k inferenci' if cfg['broker_healthy'] else '○ Zapnuto, broker nedostupný') if cfg['enabled'] else '○ AI inference vypnuta'
     broker_lbl = f"{cfg['broker_state']} ({'ověřeno' if cfg['broker_healthy'] else 'neověřeno / blokováno'})"
     q = cfg['queue']
     idx = cfg.get('index') or {'total': 0, 'embedded': 0}
@@ -261,7 +261,7 @@ def _spark_status_blocks(cfg, latest_digest=None, notice=None):
         v2_text(
             f"**Přepínače (oba musí být zapnuté)**\nNasazení (`POLYGON_SPARK_ENABLED`): **{'ZAP' if cfg['env_enabled'] else 'VYP'}** · "
             f"Vlastník (`/spark rezim`): **{'ZAP' if cfg['db_enabled'] else 'VYP'}**\n"
-            f"**Moduly**\n{modules_txt}\n"
+            f"**Nastavení modulů (pouze při aktivní inferenci)**\n{modules_txt}\n"
             f"**Sdílený CYRIS broker**\n{safe_text(cfg.get('broker_detail') or 'Bez ověřeného stavu.', 200)}{pressure_txt}\n"
             f"**Modely & veřejný index**\nChat: `{cfg['chat_model']}` · Embedding: `{cfg['embedding_model']}`\n"
             f"Index: **{idx.get('total', 0)}** záznamů ({idx.get('embedded', 0)} s embeddingem)\n"
@@ -308,9 +308,10 @@ def build_insights_view(insights_by_domain, uid, tab='knowledge', check_owner=No
         async def _sw(ev, target=k):
             if ev.user.id != uid or (check_owner is not None and not check_owner(ev)):
                 return await ev.response.send_message('Přehled není dostupný.', ephemeral=True)
-            view.stop()
+            await ev.response.defer()
             nxt = build_insights_view(insights_by_domain, uid, tab=target, check_owner=check_owner, back_cb=back_cb)
-            await ev.response.edit_message(view=nxt, allowed_mentions=none)
+            await ev.edit_original_response(view=nxt, allowed_mentions=none)
+            view.stop()
 
         b.callback = _sw
         btns.append(b)
@@ -467,8 +468,9 @@ def register(
                     return await respond(ev, 'Pouze vlastník serveru.')
                 if consumed:return await respond(ev,'Toto potvrzení již bylo použito.')
                 consumed=True
+                await ev.response.defer()
+                await ev.edit_original_response(view=build_spark_admin_view(uid, notice='Zapnutí Spark zrušeno.'), allowed_mentions=none)
                 view.stop()
-                await ev.response.edit_message(view=build_spark_admin_view(uid, notice='Zapnutí Spark zrušeno.'), allowed_mentions=none)
 
             yes.callback = _yes
             no.callback = _no
@@ -515,10 +517,10 @@ def register(
         async def _tog(ev):
             if ev.user.id != uid or not is_owner(ev):
                 return await respond(ev, 'Pouze vlastník serveru.')
+            await ev.response.defer()
             cur_db = spark_service.effective_config()['db_enabled']
             if cur_db:
-                # Acknowledge before waiting for a worker to stop.
-                await ev.response.defer()
+                # Interaction already acknowledged before any state reads.
                 spark_service.store.update_settings(ev.user.id, enabled=False)
                 if sync_worker_fn is not None:
                     await sync_worker_fn()
@@ -528,18 +530,17 @@ def register(
                     allowed_mentions=none,
                 )
             else:
+                next_view=build_spark_admin_view(uid, confirm_enable=True)
+                await ev.edit_original_response(view=next_view,allowed_mentions=none)
                 view.stop()
-                await ev.response.edit_message(
-                    view=build_spark_admin_view(uid, confirm_enable=True),
-                    allowed_mentions=none,
-                )
 
         async def _idx(ev):
             if ev.user.id != uid or not is_owner(ev):
                 return await respond(ev, 'Pouze vlastník serveru.')
+            await ev.response.defer()
             stats = spark_service.sync_public_index()
             view.stop()
-            await ev.response.edit_message(
+            await ev.edit_original_response(
                 view=build_spark_admin_view(
                     uid,
                     notice=f"Veřejný index aktualizován: {stats['total']} záznamů (+{stats['added']}, ~{stats['updated']}, -{stats['removed']}).",
@@ -550,12 +551,14 @@ def register(
         async def _ins(ev):
             if ev.user.id != uid or not is_owner(ev):
                 return await respond(ev, 'Pouze vlastník serveru.')
+            await ev.response.defer()
             view.stop()
 
             async def _back(bev):
-                await bev.response.edit_message(view=build_spark_admin_view(uid), allowed_mentions=none)
+                await bev.response.defer()
+                await bev.edit_original_response(view=build_spark_admin_view(uid), allowed_mentions=none)
 
-            await ev.response.edit_message(
+            await ev.edit_original_response(
                 view=build_insights_view(_collect_insights(), uid, tab='knowledge', check_owner=is_owner, back_cb=_back),
                 allowed_mentions=none,
             )
@@ -652,6 +655,7 @@ def register(
                 'Pro skutečné zapnutí musí být současně nastaveno `POLYGON_SPARK_ENABLED=1` a ověřený sdílený CYRIS broker. '
                 'Pro uložení zopakuj příkaz s `potvrdit:True`.',
             )
+        await i.response.defer(ephemeral=True,thinking=True)
         updates = {'enabled': zapnuto}
         if redakce is not None:
             updates['editorial_enabled'] = redakce
@@ -663,12 +667,13 @@ def register(
         if sync_worker_fn is not None:
             await sync_worker_fn()
         view = build_spark_admin_view(i.user.id, notice=f"Nastavení Spark uloženo ({'ZAP' if zapnuto else 'VYP'}).")
-        await i.response.send_message(view=view, ephemeral=True, allowed_mentions=none)
+        await i.followup.send(view=view, ephemeral=True, allowed_mentions=none)
 
     @group.command(name='index', description='Vlastník: aktualizovat lokální index publikovaného obsahu CYLAB')
     async def spark_index(i: discord.Interaction):
         if not is_owner(i):
             return await respond(i, 'Pouze vlastník serveru.')
+        await i.response.defer(ephemeral=True,thinking=True)
         stats = spark_service.sync_public_index()
         await respond(
             i,
@@ -713,8 +718,9 @@ def register(
     async def spark_insights(i: discord.Interaction):
         if not is_owner(i):
             return await respond(i, 'Pouze vlastník serveru.')
+        await i.response.defer(ephemeral=True,thinking=True)
         view = build_insights_view(_collect_insights(), i.user.id, tab='knowledge', check_owner=is_owner)
-        await i.response.send_message(view=view, ephemeral=True, allowed_mentions=none)
+        await i.followup.send(view=view, ephemeral=True, allowed_mentions=none)
 
     group.open_ask_modal = open_ask_modal
     group.open_spark_admin = open_spark_admin

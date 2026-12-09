@@ -481,7 +481,16 @@ class SparkIntelligenceTests(unittest.TestCase):
             self.assertFalse(svc.effective_config()['db_enabled'])
             # Owner clicks -> gets confirmation view -> confirms
             step1 = mk_inter(999)
-            await tog_btn.callback(step1)
+            from unittest.mock import patch
+            original_config=svc.effective_config
+            def config_after_ack():
+                self.assertTrue(step1.response.defer.await_count,'Interaction must be acknowledged before reading settings')
+                return original_config()
+            with patch.object(svc,'effective_config',side_effect=config_after_ack):
+                await tog_btn.callback(step1)
+            step1.response.defer.assert_awaited_once()
+            step1.response.edit_message.assert_not_awaited()
+            step1.edit_original_response.assert_awaited_once()
             conf_view = step1._sent['view']
             yes_btn = next(c for c in conf_view.walk_children() if isinstance(c, discord.ui.Button) and 'Potvrdit' in (c.label or ''))
             step2 = mk_inter(999)

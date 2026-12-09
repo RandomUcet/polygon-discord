@@ -77,3 +77,7 @@ Optional tuning variables (bounded in `spark.py`):
 - **Zero private context sent to models**: `build_public_corpus()` indexes strictly published public catalog records and organization/rules/services summaries. Private tickets, moderation evidence, Guard incidents, audit channels, challenge solutions/rubrics, private project channels, credentials, and CYRIS exercise data are never indexed or submitted.
 - **Persistence & backup**: all Spark tables (`spark_settings`, `spark_enrichments`, `spark_index`, `spark_jobs`, `spark_calls`, `spark_digests`, `spark_insights`) reside in `editorial.sqlite3` and are classified in `recovery.py`.
 - **CYRIS priority**: when the broker reports `cyris_interactive_pressure=true`, background enrichment and incremental chunk embeddings defer automatically; HTTP `429`/`503`/`504` responses trigger clean deterministic fallback without retries.
+
+## Existing production runtime (3.1.1)
+
+The production entrypoint reads **exported environment variables**; creating a `.env` file alone does not load it. Set the three Spark environment variables in the service manager or shell before startup. Do not copy tokens into Discord. For a terminal deployment, use `read -rs -p 'CYRIS broker token: ' POLYGON_SPARK_TOKEN; export POLYGON_SPARK_TOKEN; echo` and export the verified internal broker URL and enable flag. CYRIS PR #270 must be deployed on the actual CYRIS API first. `/spark index` is local and can be used without the broker. `/zeptat` can return local catalog results when inference is unavailable.
