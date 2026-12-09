@@ -108,6 +108,55 @@ class CommunityPlatformTests(unittest.TestCase):
         self.assertEqual(len(self.obs.latest('security',techs=['cisco'],now=t)),0)
 
 
+class ComponentsV2ReaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_learning_and_observatory_components_v2_serialization(self):
+        from discord import app_commands
+        from learning_ui import register as register_learning
+        from observatory_ui import ObservatoryService
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            ch=Challenges(root/'ch.sqlite3')
+            lr=Learning(ch);install_learning(lr,BOT_ID,OWNER_ID)
+            ed=Editorial(root/'ed.sqlite3');obs=Observatory(ed)
+            rdf=b'''<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"><item><title>DSA-6001-1 openssl security update</title><link>https://www.debian.org/security/2027/dsa-6001</link><dc:date>2027-01-15T10:00:00Z</dc:date><description>Critical fix in OpenSSL.</description></item></rdf:RDF>'''
+            from observatory import parse_date
+            t=parse_date('2027-01-15T12:00:00+00:00')
+            obs.ingest('debian_dsa',parse_feed_rich('debian_dsa',rdf,now=t),now=t)
+            client=discord.Client(intents=discord.Intents.none())
+            client.tree=app_commands.CommandTree(client)
+            g_obj=discord.Object(id=123)
+            async def respond(i,t):await i.response.send_message(t,ephemeral=True)
+            lui=register_learning(client,g_obj,{'Networking':50},{},lr,lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:True)
+            user=SimpleNamespace(id=MEMBER_ID,bot=False,pending=False,roles=[SimpleNamespace(id=50)])
+            i=SimpleNamespace(guild=SimpleNamespace(id=123),user=user,response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),is_done=lambda:False),followup=SimpleNamespace(send=AsyncMock()))
+            await lui['open'](i)
+            view=i.response.send_message.call_args.kwargs['view']
+            self.assertNotIn('embed',i.response.send_message.call_args.kwargs)
+            self.assertTrue(view.has_components_v2())
+            self.assertLessEqual(view.total_children_count,40)
+            self.assertTrue(view.to_components())
+            self.assertIn('CYLAB LEARNING',json.dumps(view.to_components()))
+            self.assertNotIn('POLYGON LEARNING',json.dumps(view.to_components()))
+            # Also test roadmap V2 layout
+            rm_view=lui['roadmap'](MEMBER_ID,'cyber')
+            self.assertTrue(rm_view.has_components_v2())
+            self.assertLessEqual(rm_view.total_children_count,40)
+            self.assertTrue(rm_view.to_components())
+            # Also test Observatory Security Radar V2 reader
+            osvc=ObservatoryService(client,g_obj,obs,lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:True,AsyncMock(return_value=None),True)
+            osvc.register()
+            j=SimpleNamespace(guild=SimpleNamespace(id=123),user=user,response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),is_done=lambda:False),followup=SimpleNamespace(send=AsyncMock()))
+            await osvc.open_reader(j,'security')
+            rview=j.response.send_message.call_args.kwargs['view']
+            self.assertNotIn('embed',j.response.send_message.call_args.kwargs)
+            self.assertTrue(rview.has_components_v2())
+            self.assertLessEqual(rview.total_children_count,40)
+            self.assertTrue(rview.to_components())
+            self.assertIn('CYLAB SECURITY RADAR',json.dumps(rview.to_components()))
+            self.assertNotIn('POLYGON SECURITY RADAR',json.dumps(rview.to_components()))
+            await client.close();ch.db.close();ed.db.close()
+
+
 class BrandMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_preview_apply_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
