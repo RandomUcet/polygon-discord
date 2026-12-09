@@ -76,3 +76,6 @@ The private /zacni guide and legacy welcome-panel entry button open a native Com
 
 ## Control Centre integration
 Antigravity PR #40 converts the existing six administrative tabs and confirmation/subviews to native Components V2, preserving existing owner-only operations and read-only Administrator controls. Integrated with the newer personal profile, verification and Desk changes. Integration review fixes exact active catalog counts and consumes confirmation once, including cancellation. No audit channel, webhook, routing, retention policy or live server state is changed by this integration; existing management commands remain explicit owner actions. Combined CI and live desktop/mobile validation are required before release.
+
+## Actual retained verification policy
+`/overeni politika` now reads the actual retained 17-channel public scope plus Community Desk. The legacy compact parameter is accepted for command compatibility but never excludes suggestions, journal or opportunities. Policy preview/save fails closed on missing channel IDs, unrelated Community ACLs, incorrect effective entry/public visibility, bot hierarchy or unavailable/unsafe native onboarding. Saving is only allowed with both gate modes disabled; no ACL changes, role grants or production activation occur. A separate owner-approved migration and live acceptance remain required.

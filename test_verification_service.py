@@ -214,3 +214,46 @@ class VerificationReadinessPermissionTests(unittest.TestCase):
         findings=gate_findings(1,{'Community':10},{'general':20},{},roles,{20:ch},None)
         self.assertTrue(any(x.startswith('general: další role') for x in findings))
         self.assertFalse(any(x.startswith('general: nový člen') for x in findings))
+
+class ObservedGrantPolicyTests(unittest.TestCase):
+    def fixture(self):
+        from topology_migration import KEEP
+        from verification_grant import VIEW
+        gid=1;community=10
+        roles={gid:SimpleNamespace(id=gid,position=0,managed=False,permissions=discord.Permissions.none()),
+               community:SimpleNamespace(id=community,position=1,managed=False,permissions=discord.Permissions.none())}
+        rm={'Community':community}
+        cm={key:100+i for i,key in enumerate(sorted(KEEP))}
+        state={'panel':200}
+        guild=SimpleNamespace(id=gid)
+        def ow(id,a,d):
+            return SimpleNamespace(id=id,allow=a,deny=d,is_role=lambda:True,is_member=lambda:False)
+        channels={}
+        for key,id in {**cm,**state}.items():
+            if key=='welcome':rows=[ow(gid,VIEW,0),ow(community,0,VIEW)]
+            elif key in ('rules','panel'):rows=[ow(gid,VIEW,0)]
+            elif key=='labaccess':rows=[ow(gid,0,VIEW)]
+            else:rows=[ow(gid,0,VIEW),ow(community,VIEW,0)]
+            channels[id]=SimpleNamespace(id=id,guild=guild,_overwrites=rows)
+        return rm,cm,state,roles,channels,ow
+    def test_retained_services_included(self):
+        from verification_service import observed_grant_policy
+        rm,cm,state,roles,channels,ow=self.fixture()
+        acl=observed_grant_policy(1,99,rm,cm,state,roles,channels).checked_acl()
+        for key in ('suggestions','journal','opportunities'):
+            self.assertEqual(acl[cm[key]],(GRANT_VIEW_BIT,0))
+        self.assertNotIn(cm['labaccess'],acl)
+    def test_missing_and_unapproved_acl_rejected(self):
+        from verification_service import observed_grant_policy
+        rm,cm,state,roles,channels,ow=self.fixture()
+        ch=channels[cm['journal']];saved=ch._overwrites
+        ch._overwrites=saved[:1]
+        with self.assertRaises(ValueError):observed_grant_policy(1,99,rm,cm,state,roles,channels)
+        ch._overwrites=saved
+        channels[999]=SimpleNamespace(id=999,guild=ch.guild,_overwrites=[ow(10,GRANT_VIEW_BIT,0)])
+        with self.assertRaises(ValueError):observed_grant_policy(1,99,rm,cm,state,roles,channels)
+    def test_direct_public_allow_rejected(self):
+        from verification_service import observed_grant_policy
+        rm,cm,state,roles,channels,ow=self.fixture()
+        channels[cm['general']]._overwrites[0]=ow(1,GRANT_VIEW_BIT,0)
+        with self.assertRaises(ValueError):observed_grant_policy(1,99,rm,cm,state,roles,channels)
