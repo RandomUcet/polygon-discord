@@ -4,7 +4,7 @@ import logging
 import json
 from pathlib import Path
 import discord
-from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_change
+from community_roles import GROUPS, COMPACT_GROUPS, label, mapped_roles, RoleFacts, validate_change
 from design import command_links,validate_embed
 
 LOG=logging.getLogger('polygon.community')
@@ -12,10 +12,13 @@ COLOR=0x313131
 WELCOME_IDS=frozenset({'polygon:community:start:v1','polygon:community:roles:v1','polygon:community:navigator:v1'})
 WELCOME_FOOTERS=frozenset({'POLYGON / FOUNDATION / WELCOME','POLYGON / START','CYLAB / FOUNDATION / WELCOME','CYLAB / START'})
 
-def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=None,intelligence=None):
+def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=None,intelligence=None,lab_enabled=None):
     none=discord.AllowedMentions.none()
     available=mapped_roles(roles)
     mutation_lock=asyncio.Lock()
+    def is_lab_open():
+        if lab_enabled is None:return True
+        return bool(lab_enabled() if callable(lab_enabled) else lab_enabled)
 
     def eligible(i):
         return check_guild(i) and not getattr(i.user,'bot',False) and not getattr(i.user,'pending',False) and not i.user.is_timed_out()
@@ -31,12 +34,17 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
                 if isinstance(c,(discord.TextChannel,discord.ForumChannel)) and c.id==channels[key] and c.guild.id==guild.id and c.permissions_for(i.user).view_channel:
                     visible.append(c.mention)
             return ' · '.join(visible) or '**/cylab**'
+        step5=(
+            f'`05`　Vlastní projekty a laboratorní žádosti: {links("projects","labaccess")}. Testuj jen povolené izolované cíle.\n\n'
+            if is_lab_open() else
+            f'`05`　Sdílené projekty a ukázky tvorby najdeš v {links("projects")}. Testuj jen vlastní nebo povolené cíle.\n\n'
+        )
         copy=(
             f'`01`　**Zorientuj se.** Pravidla a rozcestník: {links("rules","directory")}.\n\n'
             '`02`　Vyber dobrovolné zájmové role přes **/role**. Nepřidělují odbornou kvalifikaci ani interní přístup.\n\n'
             f'`03`　Zapoj se v {links("general","projects","lobby")}. Představení je dobrovolné.\n\n'
             f'`04`　Kurzy a praktické úlohy najdeš v {links("archive","challenges")}; s konkrétním problémem pomůže {links("help")}.\n\n'
-            f'`05`　Vlastní projekty a laboratorní žádosti: {links("projects","labaccess")}. Testuj jen povolené izolované cíle.\n\n'
+            +step5+
             '*Citlivý problém řeš soukromě přes **/ticket**. Nesdílej osobní údaje ani hesla.*'
         )
         return validate_embed(embed('První kroky',command_links(copy,getattr(bot,'command_ids',{})),COLOR,'COMMUNITY / START'))
@@ -158,8 +166,10 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             await i.response.edit_message(content='Změna zrušena.',embed=roles_card(),view=CategoryView(self.uid),allowed_mentions=none)
 
     class RoleSelect(discord.ui.Select):
-        def __init__(self,uid,category,owned):
-            self.uid=uid;self.category=category;self.keys=tuple(k for k in GROUPS[category][1] if k in available)
+        def __init__(self,uid,category,owned,show_all=False):
+            source=GROUPS if show_all else COMPACT_GROUPS
+            self.uid=uid;self.category=category;self.show_all=show_all
+            self.keys=tuple(k for k in source[category][1] if k in available)
             super().__init__(placeholder='Vyber jednu roli',min_values=1,max_values=1,
                 options=[discord.SelectOption(label=label(k),value=k,description='Máš tuto roli · nabídne odebrání' if available[k] in owned else 'Nemáš tuto roli · nabídne přidání') for k in self.keys])
         async def callback(self,i):
@@ -168,23 +178,34 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             e=embed('Potvrzení změny',('Přidat' if desired else 'Odebrat')+' roli **'+label(key)+'**?',COLOR,'COMMUNITY / ROLES')
             e.add_field(name='Dopad',value='Změní se pouze tato dobrovolná role. Ostatní role a oprávnění zůstanou beze změny. Bot ještě ověří bezpečnost role přímo v Discordu.',inline=False)
             if self.view:self.view.stop()
-            await i.response.edit_message(content=None,embed=validate_embed(e),view=RoleConfirm(self.uid,key,desired,self.category))
+            await i.response.edit_message(content=None,embed=validate_embed(e),view=RoleConfirm(self.uid,key,desired,self.category if self.category in GROUPS else None))
 
     class CategorySelect(discord.ui.Select):
-        def __init__(self,uid):
-            self.uid=uid
-            super().__init__(placeholder='Vyber oblast',options=[discord.SelectOption(label=title,value=k,description=f'{sum(n in available for n in names)} dostupných rolí') for k,(title,names) in GROUPS.items() if any(n in available for n in names)])
+        def __init__(self,uid,show_all=False):
+            self.uid=uid;self.show_all=show_all
+            source=GROUPS if show_all else COMPACT_GROUPS
+            super().__init__(placeholder='Vyber oblast',options=[discord.SelectOption(label=title,value=k,description=f'{sum(n in available for n in names)} dostupných rolí') for k,(title,names) in source.items() if any(n in available for n in names)])
         async def callback(self,i):
+            source=GROUPS if self.show_all else COMPACT_GROUPS
             category=self.values[0]
-            if i.user.id!=self.uid or not eligible(i) or category not in GROUPS or not any(k in available for k in GROUPS[category][1]):return await respond(i,'Tento výběr není dostupný.')
-            e=embed(GROUPS[category][0],'Vyber jednu roli. Další změnu provedeš opět přes /role; můžeš mít více odborných i notifikačních rolí současně.',COLOR,'COMMUNITY / ROLES')
-            v=discord.ui.View(timeout=180);v.add_item(RoleSelect(self.uid,category,current_ids(i.user)));v.add_item(back_button(self.uid))
+            if i.user.id!=self.uid or not eligible(i) or category not in source or not any(k in available for k in source[category][1]):return await respond(i,'Tento výběr není dostupný.')
+            e=embed(source[category][0],'Vyber jednu roli. Další změnu provedeš opět přes /role; můžeš mít více odborných i notifikačních rolí současně.',COLOR,'COMMUNITY / ROLES')
+            v=discord.ui.View(timeout=180);v.add_item(RoleSelect(self.uid,category,current_ids(i.user),show_all=self.show_all));v.add_item(back_button(self.uid))
             if self.view:self.view.stop()
             await i.response.edit_message(content=None,embed=validate_embed(e),view=v)
 
     class CategoryView(discord.ui.View):
-        def __init__(self,uid):
-            super().__init__(timeout=180);self.add_item(CategorySelect(uid))
+        def __init__(self,uid,show_all=False):
+            super().__init__(timeout=180)
+            self.add_item(CategorySelect(uid,show_all=show_all))
+            toggle=discord.ui.Button(
+                label='Základní výběr' if show_all else 'Všechny oblasti (rozšířené role)',
+                style=discord.ButtonStyle.secondary,row=1)
+            async def flip(i):
+                if i.user.id!=uid or not eligible(i):return await respond(i,'Tento výběr není dostupný.')
+                self.stop()
+                await i.response.edit_message(content=None,embed=roles_card(),view=CategoryView(uid,show_all=not show_all),allowed_mentions=none)
+            toggle.callback=flip;self.add_item(toggle)
 
     class WelcomeView(discord.ui.View):
         """Public persistent entry point; all personal content is ephemeral."""

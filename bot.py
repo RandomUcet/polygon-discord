@@ -587,6 +587,7 @@ def article_embed(key,title,text,source):
     return validate_embed(e)
 
 async def preview_article(i,key,title,text,source):
+    if key=='labaccess' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Publikování do Open Lab je pozastavené (vlastník může obnovit přes /vyzvy lab-rezim).')
     if not (1<=len(title.strip())<=200 and 1<=len(text.strip())<=3500):return await respond(i,'Nadpis 1–200 znaků, text 1–3500 znaků.')
     try:source=valid_source(source)
     except ValueError as e:return await respond(i,str(e))
@@ -627,6 +628,7 @@ class ArticleForm(discord.ui.Modal):
 async def editorial(i:discord.Interaction,sluzba:app_commands.Choice[str]):
     key=sluzba.value
     if not check_guild(i) or not bot.installed or key not in PUBLISH or not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Tato redakční služba není pro tvou roli dostupná.')
+    if key=='labaccess' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Nová oznámení pro Open Lab nelze připravit.')
     await i.response.send_modal(ArticleForm(key))
 
 @bot.tree.command(name='ticket-info',description='Zobrazit aktuální stav tohoto ticketu',guild=GUILD_OBJ)
@@ -641,9 +643,9 @@ async def case_claim(i:discord.Interaction):await case_action(i,'claim')
 @app_commands.choices(stav=[app_commands.Choice(name=v,value=k) for k,v in {'active':'V řešení','waiting':'Čeká na žadatele','review':'Předáno k posouzení','release':'Uvolnit převzetí'}.items()])
 async def case_status_command(i:discord.Interaction,stav:app_commands.Choice[str]):await case_action(i,stav.value)
 
-@bot.tree.command(name='napoveda',description='Přehled funkcí a pravidel použití bota',guild=GUILD_OBJ)
+@bot.tree.command(name='napoveda',description='Stručný přehled příkazů CYLAB podle tvé role',guild=GUILD_OBJ)
 async def help_command(i:discord.Interaction):
-    await NAVIGATOR(i)
+    await DIRECTORY_OPEN.open_help(i)
 
 @bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb CYLAB Bota',guild=GUILD_OBJ)
 async def status_command(i:discord.Interaction):
@@ -1021,7 +1023,7 @@ async def publish_due_articles():
 
 register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
 INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
-WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE)
+WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE,lab_enabled=CHALLENGES.lab_enabled)
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
 from staff_appointments import register as register_appointments
@@ -1066,6 +1068,7 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
 },content={
     'learning':LEARNING,'challenges':CHALLENGES,'events':EVENTS,
     'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY_STORE,'knowledge':KNOWLEDGE,
+    'lab_enabled':CHALLENGES.lab_enabled,
 })
 
 DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_guild,actions={
@@ -1076,7 +1079,7 @@ DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_gui
     'navigator':lambda i:NAVIGATOR(i),
     'lab':lambda i:begin_ticket(i,'lab'),
     'ticket':lambda i:begin_ticket(i,'support'),
-})
+},lab_enabled=CHALLENGES.lab_enabled,roles_map=ROLES)
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
@@ -1229,6 +1232,21 @@ def public_entry(key):
     # Each public message is individually composed for its channel purpose under CYLAB.
     link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
     desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
+    lab_open=CHALLENGES.lab_enabled()
+    lab_dir_line=(
+        f'### Laboratoř a projekty\n{link("projects")} · {link("journal")} · {link("labaccess")}\nSdílený vývoj, ukázky tvorby, technický deník a žádosti o Open Lab.\n\n'
+        if lab_open else
+        f'### Projekty a tvorba\n{link("projects")} · {link("journal")}\nSdílený vývoj, ukázky projektů a technický deník CYLAB.\n\n'
+    )
+    lab_body=(
+        'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
+        'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
+        '-# Samotná žádost ani účast v Discord výzvách neuděluje přístup do CYLAB. Neposílej přihlašovací údaje.'
+        if lab_open else
+        'Open Lab je aktuálně pozastaven a nové žádosti o laboratorní prostředí nyní nepřijímáme.\n\n'
+        'Zatím můžeš využít bezplatné kurzy v CYLAB Learning, praktické výzvy a sdílené projekty komunity.\n\n'
+        '-# O opětovném otevření Open Lab budeme informovat v oznámeních.'
+    )
     entries={
         'welcome':('Vítej v CYLAB',
             'Česko-slovenská technologická komunita, bezplatné vzdělávání a otevřená laboratoř.\n\n'
@@ -1239,7 +1257,7 @@ def public_entry(key):
         'directory':('Rozcestník CYLAB',
             f'### Komunita\n{link("general")} · {link("help")} · {link("suggestions")} · {link("lobby")}\nKaždodenní diskuse, technická poradna, návrhy komunity a hlasové místnosti.\n\n'
             f'### Vzdělávání a zpravodajství\n{link("archive")} · {link("challenges")} · {link("brief")} · {link("security")} · {link("news")}\nBezplatné kurzy, praktické výzvy, technologický výběr a Security Radar.\n\n'
-            f'### Laboratoř a projekty\n{link("projects")} · {link("journal")} · {link("labaccess")}\nSdílený vývoj, ukázky tvorby, technický deník a žádosti o Open Lab.\n\n'
+            +lab_dir_line+
             f'### Příležitosti, akce a podpora\n{link("opportunities")} · {link("events")} · {desk_ref}\nInteraktivní přehled všech tobě dostupných kanálů otevřeš příkazem **/rozcestnik**.\n\n'
             '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
         'ideas':('Komunitní návrhy',
@@ -1258,10 +1276,7 @@ def public_entry(key):
         'opportunities':('Příležitosti',
             'Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy pro Česko, Slovensko a Evropu.\n\n'
             '-# Registrace a podmínky se vždy řídí původním pořadatelem. Podezřelou nabídku můžeš v detailu nahlásit.',ACCENT),
-        'labaccess':('Open Lab · CYLAB',
-            'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
-            'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
-            '-# Samotná žádost ani účast v Discord výzvách neuděluje přístup do CYLAB. Neposílej přihlašovací údaje.',ACCENT),
+        'labaccess':('Open Lab · CYLAB',lab_body,ACCENT),
     }
     title,body,color=entries[key]
     return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
