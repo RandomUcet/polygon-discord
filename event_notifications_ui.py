@@ -45,7 +45,7 @@ class NotificationService:
                 }[r['kind']]
                 # No event title, private location, reason or member list in DM.
                 try:
-                    m=await member.send(f"POLYGON | Akce #{r['event']}\n{text}\nAktuální stav: /akce moje na serveru Polygon. Změna upozornění: /akce upozorneni.",allowed_mentions=discord.AllowedMentions.none())
+                    m=await member.send(f"CYLAB | Akce #{r['event']}\n{text}\nAktuální stav: /akce moje na serveru CYLAB. Změna upozornění: /akce upozorneni.",allowed_mentions=discord.AllowedMentions.none())
                 except discord.Forbidden:self.store.finish(r,'unavailable',int(self.clock()))
                 except asyncio.CancelledError:
                     self.store.finish(r,'uncertain',int(self.clock()));raise
@@ -78,7 +78,7 @@ class NotificationService:
             try:m=await i.guild.fetch_member(i.user.id)
             except discord.HTTPException:return await respond(i,'Oprávnění nelze ověřit.')
             if m.id!=i.guild.owner_id or m.bot or m.pending or m.is_timed_out():return await respond(i,'Oprávnění již není dostupné.')
-            e=embed('Polygon | Automation Engine','Doručování '+('aktivní' if svc.enabled else 'vypnuté konfigurací')+'. Neověřené odeslání se automaticky neopakuje; stav akce je vždy v kalendáři.',0xE15C19,'OPERATIONS / AUTOMATION')
+            e=embed('CYLAB | Doručování upozornění','Doručování '+('aktivní' if svc.enabled else 'vypnuté konfigurací')+'. Neověřené odeslání se automaticky neopakuje; stav akce je vždy v kalendáři.',0xE15C19,'OPERATIONS / AUTOMATION')
             counts=svc.store.counts()
             for k,label in LABELS.items():e.add_field(name=label,value=str(counts.get(k,0)))
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())

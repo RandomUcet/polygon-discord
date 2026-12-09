@@ -5,6 +5,7 @@ from discord import app_commands
 from events import TYPES,STATES,parse_time
 from permission_audit import Role,effective,missing
 from permission_audit_ui import acl
+from publications import render_event_embed,INSTAGRAM_URL
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=app_commands.Group(name='akce',description='Bezplatné akce CYLAB a registrace účastníků')
@@ -20,18 +21,14 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def safe(s,n=2000):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(s,ignore_links=False)).replace('<','‹').replace('>','›')[:n]
     def card(r,uid):
-        e=embed(f"#{r['id']} · "+safe(r['title'],200),safe(r['body']),0xE15C19,'COMMUNITY / EVENTS')
-        e.add_field(name='Typ',value=TYPES[r['kind']])
-        e.add_field(name='Stav',value=('Registrace uzavřena · akce probíhá / skončila' if r['status']=='open' and r['starts']<=time.time() else STATES[r['status']]))
-        e.add_field(name='Termín',value=f"<t:{r['starts']}:F> – <t:{r['ends']}:F>",inline=False)
-        e.add_field(name='Místo / forma',value=safe(r['place'],300),inline=False)
-        c=store.counts(r['id'])
-        e.add_field(name='Kapacita',value=f"{c['confirmed']}/{r['capacity']} · čeká {c['waiting']}")
-        e.add_field(name='Cena',value='Zdarma')
-        own=store.registration(r['id'],uid)
-        e.add_field(name='Tvoje registrace',value=('Akce byla zrušena; registrace již neplatí' if r['status']=='cancelled' else {'confirmed':'Rezervované místo','waiting':'Čekací listina',None:'Nepřihlášen/a'}[own]),inline=False)
-        if r['note']:e.add_field(name='Informace pořadatele',value=safe(r['note'],1000),inline=False)
-        return e
+        return render_event_embed(
+            r,
+            kind_label=TYPES[r['kind']],
+            status_label=STATES[r['status']],
+            counts=store.counts(r['id']),
+            own_registration=store.registration(r['id'],uid),
+            now=time.time(),
+        )
     class RSVP(discord.ui.View):
         def __init__(self,uid,eid):
             super().__init__(timeout=180);self.uid=uid;self.eid=eid
@@ -94,7 +91,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     async def listing(i,mode,page):
         if not read(i) or (mode in ('draft','organizer') and not staff(i)):return await respond(i,'Přehled není dostupný.')
         rows=store.listing(mode,i.user.id,page)
-        e=embed({'public':'Kalendář CYLAB','mine':'Moje registrace','draft':'Koncepty ke schválení','organizer':'Moje připravené akce'}[mode],f'Strana {page} · Vyber akci níže pro program a registraci.',0xE15C19,'COMMUNITY / EVENTS')
+        e=embed(
+            {'public':'CYLAB | Kalendář akcí','mine':'CYLAB | Moje registrace','draft':'CYLAB | Koncepty akcí ke schválení','organizer':'CYLAB | Moje připravené akce'}[mode],
+            f"Strana {page} · Vyber akci níže pro program a registraci."+(f" · [Instagram @sposdk_cylab]({INSTAGRAM_URL})" if mode=='public' else ''),
+            0xE15C19,'COMMUNITY / EVENTS',
+        )
         for r in rows:
             c=store.counts(r['id'])
             e.add_field(name=f"#{r['id']} · "+safe(r['title'],200),value=f"<t:{r['starts']}:f> · {STATES[r['status']]} · {c['confirmed']}/{r['capacity']}"+('\nTvoje registrace: '+('místo' if store.registration(r['id'],i.user.id)=='confirmed' else 'čekací listina') if mode=='mine' else ''),inline=False)
@@ -194,7 +195,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             rows.sort(key=lambda r:(r[0],r[1]))
         except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError,KeyError):
             return await respond(i,'Nativní kalendář Discordu nelze ověřit. Nejde o potvrzení, že žádné akce nejsou.')
-        e=embed('Discord | Nativní akce',f'Strana {page} · události přímo z Discordu. Registrace, podmínky účasti a případná cena se řídí jejich pořadatelem. CYLAB zde nevytváří rezervace.',0xE15C19,'COMMUNITY / NATIVE EVENTS')
+        e=embed('CYLAB | Nativní události Discordu',f'Strana {page} · naplánované události přímo na serveru. Registrace, podmínky účasti a případná cena se řídí jejich pořadatelem; CYLAB zde nevytváří rezervace.',0xE15C19,'COMMUNITY / NATIVE EVENTS')
         for starts,eid,name,kind,status in rows[(page-1)*10:page*10]:
             e.add_field(name=name or 'Událost',value=f"{'Probíhá' if status==discord.EventStatus.active else 'Naplánováno'} · {kind} · <t:{int(starts.timestamp())}:f>\n[Otevřít v Discordu](https://discord.com/events/{g.id}/{eid})",inline=False)
         if not e.fields:e.add_field(name='Žádné položky',value='Na této straně nejsou ověřené dostupné nativní události.',inline=False)
