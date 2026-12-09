@@ -1,13 +1,10 @@
-"""CYLAB 3.1 — Integrated Spark Intelligence (Shared CYRIS Admission & Bounded Workflows).
+"""CYLAB 3.1 — Direct DGX Spark Intelligence & Bounded Workflows.
 
 Design boundaries (per issue #32, PR #34 review and RandomUcet/CYRIS_v2 Spark specification):
 - Hard-disabled by default. Enable requires BOTH deployment master switch (`POLYGON_SPARK_ENABLED=1`)
   AND owner runtime switch (`spark_settings.enabled=1`): explicit disable from either side ALWAYS wins.
-- Zero `direct_verified` bypass: all inference flows strictly through a verified shared low-priority
-  admission broker (`POLYGON_SPARK_BROKER_URL` + isolated `POLYGON_SPARK_TOKEN`) that coordinates
-  with CYRIS Redis admission (`cyris:{ai-admission}:*`) so CYRIS/EXCON retain strict priority.
-- Broker readiness is NEVER inferred from URL+token presence alone: requires live `/health` probe
-  confirming `cyris_admission_connected=true`, `maintenance=false`, `degraded=false`.
+- Direct OpenAI-compatible DGX Spark endpoints are the default deployment. Optional legacy broker compatibility is explicit only.
+- Readiness requires a fresh /models response containing the configured model. Local concurrency and budgets do not reserve GPU capacity for other clients.
 - Not a chatbot or dedicated AI channel: provides source-grounded Observatory/Security Radar
   enrichment ("AI přehled"), structured CYLAB public-knowledge Q&A, and bounded proactive workflows.
 - Authoritative source metadata (CVE, CVSS, KEV, affected versions, patch state, URLs) is NEVER
@@ -164,17 +161,28 @@ class SparkConfig:
     editorial_max_tokens: int = 420
     qa_max_tokens: int = 320
     digest_max_tokens: int = 520
+    chat_url: str = ''
+    embedding_url: str = ''
+    embedding_token: str = ''
+
+    @property
+    def direct(self):
+        return not self.broker_url
 
     @classmethod
     def from_env(cls, env=None):
         e = os.environ if env is None else env
-        broker = _validate_endpoint(e.get('POLYGON_SPARK_BROKER_URL', ''))
+        # Direct by default; no implicit dependency on CYRIS or old broker settings.
+        broker = _validate_endpoint(e.get('POLYGON_SPARK_BROKER_URL', '')) if e.get('POLYGON_SPARK_TRANSPORT')=='broker' else ''
         return cls(
             env_enabled=e.get('POLYGON_SPARK_ENABLED', '0') == '1',
             broker_url=broker,
+            chat_url=_validate_endpoint(e.get('POLYGON_SPARK_CHAT_URL', DEFAULT_SPARK_CHAT_REF)) if not broker else '',
+            embedding_url=_validate_endpoint(e.get('POLYGON_SPARK_EMBEDDING_URL', DEFAULT_SPARK_EMBEDDING_REF)) if not broker else '',
+            embedding_token=(e.get('POLYGON_SPARK_EMBEDDING_TOKEN') or e.get('POLYGON_SPARK_API_KEY') or '').strip(),
             chat_model=(e.get('POLYGON_SPARK_CHAT_MODEL') or DEFAULT_CHAT_MODEL).strip(),
             embedding_model=(e.get('POLYGON_SPARK_EMBEDDING_MODEL') or DEFAULT_EMBEDDING_MODEL).strip(),
-            service_token=(e.get('POLYGON_SPARK_TOKEN') or '').strip(),
+            service_token=(e.get('POLYGON_SPARK_TOKEN' if broker else 'POLYGON_SPARK_API_KEY') or '').strip(),
             timeout_seconds=max(5.0, min(60.0, float(e.get('POLYGON_SPARK_TIMEOUT', '25') or 25))),
             max_concurrent=max(1, min(2, int(e.get('POLYGON_SPARK_MAX_CONCURRENT', '1') or 1))),
             max_queue=max(1, min(16, int(e.get('POLYGON_SPARK_MAX_QUEUE', '8') or 8))),
@@ -183,11 +191,11 @@ class SparkConfig:
         )
 
     def broker_configured(self):
-        return bool(self.broker_url and self.service_token)
+        return bool(self.chat_url) if self.direct else bool(self.broker_url and self.service_token)
 
 
 class SparkHTTPClient:
-    """Strict, redirect-free, proxy-free, host-pinned client for the shared CYRIS Spark admission broker."""
+    """Redirect-free, proxy-free client for explicitly configured Spark endpoints."""
 
     def __init__(self, config: SparkConfig):
         self.config = config
@@ -196,16 +204,20 @@ class SparkHTTPClient:
     def _request_json(self, path, *, method='POST', payload=None, timeout=None, lane='background-low-priority'):
         if not self.config.broker_configured():
             raise RuntimeError('Chybí sdílený CYRIS Spark admission broker (POLYGON_SPARK_BROKER_URL + POLYGON_SPARK_TOKEN).')
-        base = _validate_endpoint(self.config.broker_url)
+        embedding=path=='embeddings' or path=='embedding-models'
+        if self.config.direct:
+            base=_validate_endpoint(self.config.embedding_url if embedding else self.config.chat_url)
+            if not base:raise ValueError('Endpoint DGX Spark není nastaven.')
+            if path=='embedding-models':path='models'
+        else:base=_validate_endpoint(self.config.broker_url)
         target = f"{base}/{path.lstrip('/')}"
         bu, tu = urlsplit(base), urlsplit(target)
         if (tu.scheme, tu.netloc) != (bu.scheme, bu.netloc):
             raise ValueError('Spark cílová adresa se odchyluje od povoleného brokeru.')
-        headers = {
-            'Authorization': f'Bearer {self.config.service_token}',
-            'X-CYLAB-Service': 'discord-bot',
-            'X-CYLAB-Lane': lane,
-        }
+        headers = {'X-CYLAB-Service':'discord-bot'}
+        token=self.config.embedding_token if self.config.direct and embedding else self.config.service_token
+        if token:headers['Authorization']=f'Bearer {token}'
+        if not self.config.direct:headers['X-CYLAB-Lane']=lane
         body = None
         if payload is not None:
             headers['Content-Type'] = 'application/json'
@@ -222,21 +234,37 @@ class SparkHTTPClient:
                 return data
         except HTTPError as exc:
             if exc.code == 401:
-                raise PermissionError('Neplatný izolovaný token CYRIS Spark brokeru (HTTP 401).') from None
+                raise PermissionError('Neplatný API token Spark (HTTP 401).') from None
             if exc.code == 400:
-                raise ValueError('Neplatný požadavek nebo model pro CYRIS Spark broker (HTTP 400).') from None
+                raise ValueError('Neplatný požadavek nebo model Spark (HTTP 400).') from None
             if exc.code == 429:
-                raise TimeoutError('Sdílený Spark broker drží kapacitu pro CYRIS/EXCON (HTTP 429).') from None
+                raise TimeoutError('Spark je zaneprázdněný (HTTP 429).') from None
             if exc.code == 503:
                 raise ConnectionError('Spark broker je vypnutý, v údržbě nebo degradovaném režimu (HTTP 503).') from None
             if exc.code == 504:
-                raise TimeoutError('Časový limit CYRIS Spark brokeru vypršel (HTTP 504).') from None
+                raise TimeoutError('Časový limit Spark API vypršel (HTTP 504).') from None
             raise RuntimeError(f'Spark broker HTTP {exc.code}') from None
         except (URLError, OSError, http.client.HTTPException) as exc:
             raise ConnectionError(f'Spark broker nedostupný ({type(exc).__name__})') from None
 
+    def probe_direct_health(self):
+        if not self.config.chat_url:return {'state':'unconfigured','healthy':False,'detail':'Chybí adresa DGX Spark.'}
+        def has_model(path,model):
+            data=self._request_json(path,method='GET',timeout=5.0)
+            return isinstance(data.get('data'),list) and any(isinstance(row,dict) and row.get('id')==model for row in data['data'])
+        try:chat=has_model('models',self.config.chat_model)
+        except PermissionError:return {'state':'unauthorized','healthy':False,'detail':'DGX Spark odmítl přístup; ověř API token.'}
+        except Exception as exc:return {'state':'offline','healthy':False,'detail':'Chat API DGX Spark nedostupné ('+type(exc).__name__+').'}
+        if not chat:return {'state':'degraded','healthy':False,'detail':'Konfigurovaný chat model není v /models.'}
+        embedding=False
+        if self.config.embedding_url:
+            try:embedding=has_model('embedding-models',self.config.embedding_model)
+            except Exception:pass
+        return {'state':'ok','healthy':True,'spark_chat_ready':True,'spark_embedding_ready':embedding,'detail':'Přímé DGX Spark API: model dostupný. '+('Embedding dostupný.' if embedding else 'Embedding nedostupný; lexikální vyhledávání.'),'cyris_interactive_pressure':False}
+
     def probe_broker_health(self):
         """Verify actual CYRIS broker health (CylabSparkHealthResponse) — never assume URL+token == healthy."""
+        if self.config.direct:return self.probe_direct_health()
         if not self.config.broker_configured():
             return {'state': 'unconfigured', 'healthy': False, 'detail': 'Broker URL nebo izolovaný token není nastaven.'}
         try:
@@ -306,6 +334,9 @@ class SparkHTTPClient:
             'max_tokens': max(64, min(600, int(max_tokens))),
             'temperature': 0.2,
         }
+        if self.config.direct:
+            payload['stream']=False
+            if 'qwen' in self.config.chat_model.lower():payload['chat_template_kwargs']={'enable_thinking':False}
         res = self._request_json('chat/completions', method='POST', payload=payload, lane=lane)
         try:
             content = res['choices'][0]['message']['content']
@@ -334,7 +365,7 @@ class SparkHTTPClient:
             or len(vec) > 8192
             or not all(type(v) in (float, int) and math.isfinite(v) for v in vec)
         ):
-            raise ValueError('Neplatný embedding vektor z CYRIS Spark brokeru.')
+            raise ValueError('Neplatný embedding vektor Spark.')
         return [float(v) for v in vec]
 
 
@@ -1051,6 +1082,7 @@ class SparkIntelligence:
             'background_enabled': bool(st['background_enabled']),
             'daily_budget': int(st['daily_budget'] or self.config.daily_budget),
             'calls_today': self.store.calls_today(),
+            'transport':'direct' if self.config.direct else 'broker',
             'broker_configured': self.config.broker_configured(),
             'broker_healthy': broker_ok,
             'broker_state': self._broker_probe.get('state', 'unverified'),
@@ -1079,9 +1111,9 @@ class SparkIntelligence:
         if kind == 'background' and not cfg['background_enabled']:
             return False, 'Úlohy na pozadí Spark jsou vypnuté.'
         if not cfg['broker_configured']:
-            return False, 'Chybí sdílený CYRIS Spark admission broker (POLYGON_SPARK_BROKER_URL + POLYGON_SPARK_TOKEN).'
+            return False, 'Chybí adresa DGX Spark (POLYGON_SPARK_CHAT_URL).' if self.config.direct else 'Chybí konfigurace volitelného brokeru.'
         if require_verified_broker and not cfg['broker_healthy']:
-            return False, f"Sdílený Spark broker není ověřen jako zdravý ({cfg['broker_state']})."
+            return False, f"Spark API není dostupné ({cfg['broker_state']})."
         if cfg['calls_today'] >= cfg['daily_budget']:
             return False, 'Denní rozpočet volání Spark byl vyčerpán.'
         return True, ''
@@ -1280,7 +1312,7 @@ class SparkIntelligence:
             return self._deterministic_fallback(cleaned, reason, chunks=chunks, allowed_actions=valid_actions)
 
         if self._queued >= self.config.max_queue:
-            return self._deterministic_fallback(cleaned, 'Fronta Spark je plná (CYRIS má prioritu).', chunks=chunks, allowed_actions=valid_actions)
+            return self._deterministic_fallback(cleaned, 'Fronta Spark je plná.', chunks=chunks, allowed_actions=valid_actions)
 
         self._active_users.add(uid)
         self._user_cooldowns[uid] = now
@@ -1290,7 +1322,9 @@ class SparkIntelligence:
             cfg = self.effective_config()
             if cfg['spark_embedding_ready'] and not cfg['cyris_interactive_pressure']:
                 try:
-                    qvec = await asyncio.to_thread(self.client.embed, cleaned)
+                    async with self._sem:
+                        if not self.can_call_spark('qa')[0]:raise RuntimeError('Spark je vypnutý.')
+                        qvec = await asyncio.to_thread(self.client.embed, cleaned)
                     chunks = self.retrieve_public_context(cleaned, limit=5, query_embedding=qvec)
                 except Exception:
                     pass
@@ -1329,7 +1363,7 @@ class SparkIntelligence:
             return ans
         except Exception as exc:
             self.store.record_call('qa', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
-            return self._deterministic_fallback(cleaned, 'Sdílený Spark broker je momentálně zaneprázdněný nebo nedostupný.', chunks=chunks, allowed_actions=valid_actions)
+            return self._deterministic_fallback(cleaned, 'Spark je momentálně zaneprázdněný nebo nedostupný.', chunks=chunks, allowed_actions=valid_actions)
         finally:
             self._queued = max(0, self._queued - 1)
             self._active_users.discard(uid)

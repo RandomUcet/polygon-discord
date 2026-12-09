@@ -696,3 +696,29 @@ class SparkIntelligenceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class DirectSparkTests(unittest.TestCase):
+    def test_direct_default_and_separate_model_apis(self):
+        from spark import SparkHTTPClient,DEFAULT_SPARK_CHAT_REF,DEFAULT_SPARK_EMBEDDING_REF
+        cfg=SparkConfig.from_env({'POLYGON_SPARK_ENABLED':'1','POLYGON_SPARK_BROKER_URL':'http://old-broker.internal/v1','POLYGON_SPARK_TOKEN':'old-token'})
+        self.assertTrue(cfg.direct);self.assertEqual(cfg.chat_url,DEFAULT_SPARK_CHAT_REF);self.assertEqual(cfg.embedding_url,DEFAULT_SPARK_EMBEDDING_REF);self.assertEqual(cfg.service_token,'')
+        client=SparkHTTPClient(cfg);seen=[]
+        class Resp:
+            def __init__(self,data):self.data=data
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def read(self,n):return json.dumps(self.data).encode()[:n]
+        def open_req(req,timeout=None):
+            seen.append(req)
+            if req.full_url==cfg.chat_url+'/models':return Resp({'data':[{'id':cfg.chat_model}]})
+            if req.full_url==cfg.embedding_url+'/models':return Resp({'data':[{'id':cfg.embedding_model}]})
+            if req.full_url==cfg.chat_url+'/chat/completions':return Resp({'choices':[{'message':{'content':'{"ok":true}'}}]})
+            if req.full_url==cfg.embedding_url+'/embeddings':return Resp({'data':[{'embedding':[0.1,0.2]}]})
+            raise AssertionError(req.full_url)
+        client._opener=SimpleNamespace(open=open_req)
+        health=client.probe_broker_health();self.assertTrue(health['healthy']);self.assertTrue(health['spark_embedding_ready'])
+        self.assertEqual(client.chat_json('system','question'),{'ok':True});self.assertEqual(client.embed('text'),[0.1,0.2])
+        self.assertTrue(all('Authorization' not in dict(r.header_items()) for r in seen))
+        self.assertEqual(json.loads(seen[2].data)['chat_template_kwargs'],{'enable_thinking':False})
+        client._opener=SimpleNamespace(open=lambda *a,**kw:Resp({'data':[{'id':'other'}]}))
+        self.assertFalse(client.probe_broker_health()['healthy'])

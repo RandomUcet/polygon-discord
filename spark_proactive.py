@@ -218,7 +218,7 @@ def summarize_operational_health(*, health=None, workers=None, spark_cfg=None, s
             f"rozpočet: {spark_cfg.get('calls_today', 0)}/{spark_cfg.get('daily_budget', 0)}"
         )
         if spark_cfg.get('enabled') and not spark_cfg.get('broker_healthy'):
-            recommendations.append('Ověř sdílený CYRIS Spark admission broker (GET /internal/cylab-spark/v1/health) před dalším provozem.')
+            recommendations.append('Ověř dostupnost nakonfigurovaného Spark API a modelů před dalším provozem.')
 
     if not findings:
         findings.append('Všechny povolené workery běží v normálním stavu bez chyb.')

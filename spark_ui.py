@@ -236,14 +236,15 @@ def build_qa_view(answer: KnowledgeAnswer, uid, actions=None, check_access=None,
 
 
 def _spark_status_blocks(cfg, latest_digest=None, notice=None):
-    state_lbl = ('● Připraven k inferenci' if cfg['broker_healthy'] else '○ Zapnuto, broker nedostupný') if cfg['enabled'] else '○ AI inference vypnuta'
+    state_lbl = ('● Připraven k inferenci' if cfg['broker_healthy'] else '○ Zapnuto, API nedostupné') if cfg['enabled'] else '○ AI inference vypnuta'
+    transport_label='DGX Spark · přímé API' if cfg.get('transport','direct')=='direct' else 'Volitelný broker'
     broker_lbl = f"{cfg['broker_state']} ({'ověřeno' if cfg['broker_healthy'] else 'neověřeno / blokováno'})"
     q = cfg['queue']
     idx = cfg.get('index') or {'total': 0, 'embedded': 0}
     pressure_txt = (
         f" · CYRIS fronta: {cfg.get('cyris_support_waiting', 0)}/{cfg.get('cyris_regular_waiting', 0)}"
         + (' (priorita aktivní)' if cfg.get('cyris_interactive_pressure') else '')
-        if cfg['broker_healthy']
+        if cfg['broker_healthy'] and cfg.get('transport')=='broker'
         else ''
     )
     modules_txt = (
@@ -252,7 +253,7 @@ def _spark_status_blocks(cfg, latest_digest=None, notice=None):
         f"Pozadí: **{'ZAP' if cfg['background_enabled'] else 'VYP'}**"
     )
     blocks = [
-        v2_text(f'-# CYLAB  /  SPARK INTELLIGENCE\n## Provozní stav Spark\n-# {state_lbl} · Sdílený CYRIS broker: {broker_lbl}'),
+        v2_text(f'-# CYLAB  /  SPARK INTELLIGENCE\n## Provozní stav Spark\n-# {state_lbl} · {transport_label}: {broker_lbl}'),
     ]
     if notice:
         blocks.extend((v2_sep(), v2_text(f'**Výsledek akce**\n{safe_text(notice, 260)}')))
@@ -262,7 +263,7 @@ def _spark_status_blocks(cfg, latest_digest=None, notice=None):
             f"**Přepínače (oba musí být zapnuté)**\nNasazení (`POLYGON_SPARK_ENABLED`): **{'ZAP' if cfg['env_enabled'] else 'VYP'}** · "
             f"Vlastník (`/spark rezim`): **{'ZAP' if cfg['db_enabled'] else 'VYP'}**\n"
             f"**Nastavení modulů (pouze při aktivní inferenci)**\n{modules_txt}\n"
-            f"**Sdílený CYRIS broker**\n{safe_text(cfg.get('broker_detail') or 'Bez ověřeného stavu.', 200)}{pressure_txt}\n"
+            f"**Připojení k modelům**\n{safe_text(cfg.get('broker_detail') or 'Bez ověřeného stavu.', 200)}{pressure_txt}\n"
             f"**Modely & veřejný index**\nChat: `{cfg['chat_model']}` · Embedding: `{cfg['embedding_model']}`\n"
             f"Index: **{idx.get('total', 0)}** záznamů ({idx.get('embedded', 0)} s embeddingem)\n"
             f"**Rozpočet a fronta**\nDnešní volání: **{cfg['calls_today']} / {cfg['daily_budget']}** · "
@@ -484,7 +485,7 @@ def register(
                 v2_text(
                     'Aktivuje vlastnický přepínač Spark a synchronizuje pracovní smyčku.\n'
                     'Pro reálnou inferenci musí být současně nastaveno `POLYGON_SPARK_ENABLED=1` '
-                    'a ověřený sdílený CYRIS Spark broker.'
+                    'a dostupné API DGX Spark.'
                 ),
                 v2_sep(),
                 discord.ui.ActionRow(yes, no),
@@ -495,7 +496,7 @@ def register(
         blocks = _spark_status_blocks(cfg, latest_digest, notice=notice)
 
         # Row 1: Primary operational actions
-        ref_b = discord.ui.Button(label='Obnovit broker', style=discord.ButtonStyle.secondary)
+        ref_b = discord.ui.Button(label='Ověřit Spark', style=discord.ButtonStyle.secondary)
         tog_b = discord.ui.Button(
             label='Vypnout Spark' if cfg['db_enabled'] else 'Zapnout Spark',
             style=discord.ButtonStyle.danger if cfg['db_enabled'] else discord.ButtonStyle.success,
@@ -510,7 +511,7 @@ def register(
             res = await spark_service.refresh_broker_health(force=True)
             view.stop()
             await ev.edit_original_response(
-                view=build_spark_admin_view(uid, notice=f"Stav brokeru: {res['state']} — {res['detail']}"),
+                view=build_spark_admin_view(uid, notice=f"Stav Spark API: {res['state']} — {res['detail']}"),
                 allowed_mentions=none,
             )
 
@@ -633,7 +634,7 @@ def register(
 
     group = app_commands.Group(name='spark', description='Vlastník: správa Spark Intelligence (výchozí stav vypnuto)')
 
-    @group.command(name='stav', description='Zobrazit provozní stav, živý stav CYRIS brokeru a ovládání Spark')
+    @group.command(name='stav', description='Zobrazit provozní stav, dostupnost modelů DGX Spark a ovládání Spark')
     async def spark_status(i: discord.Interaction):
         await open_spark_admin(i)
 
@@ -652,7 +653,7 @@ def register(
             return await respond(
                 i,
                 f"Náhled změny Spark: **{'ZAPNOUT' if zapnuto else 'VYPNOUT'}**. "
-                'Pro skutečné zapnutí musí být současně nastaveno `POLYGON_SPARK_ENABLED=1` a ověřený sdílený CYRIS broker. '
+                'Pro skutečné zapnutí musí být současně nastaveno `POLYGON_SPARK_ENABLED=1` a dostupné API DGX Spark. '
                 'Pro uložení zopakuj příkaz s `potvrdit:True`.',
             )
         await i.response.defer(ephemeral=True,thinking=True)
