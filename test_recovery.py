@@ -90,6 +90,7 @@ class RecoveryTests(unittest.TestCase):
         from events import Events
         from challenges import Challenges
         from observatory import Observatory
+        from spark import SparkStore
         from recovery import DATABASES
         stores=[Editorial(self.data/'editorial.sqlite3'),Knowledge(self.data/'knowledge.sqlite3'),
             Moderation(self.data/'moderation.sqlite3'),Culture(self.data/'culture.sqlite3'),
@@ -189,7 +190,7 @@ class RecoveryTests(unittest.TestCase):
         from challenges import Challenges
         from learning import Learning
         d=Desk(self.data/'cases.sqlite3')
-        ed=Editorial(self.data/'editorial.sqlite3');Observatory(ed)
+        ed=Editorial(self.data/'editorial.sqlite3');Observatory(ed);SparkStore(ed)
         kn=Knowledge(self.data/'knowledge.sqlite3')
         mod=Moderation(self.data/'moderation.sqlite3')
         AuditStream(mod,d);Retention(mod);Guard(mod);Containment(mod);VerificationStore(mod)
