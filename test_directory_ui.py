@@ -16,8 +16,11 @@ from directory_ui import (
     OFFICIAL_LINKS,
     visible_public_channels,
     build_directory_view,
+    build_command_reference_view,
     register as register_directory,
+    register_moderation_context_menu,
 )
+from design import notice_embed
 from topology_migration import KEEP, PRIVATE_KEYS, PRIVATE_RUNTIME_KEYS, REDIRECTS
 
 
@@ -231,6 +234,90 @@ with tempfile.TemporaryDirectory() as tmp:
 """
         res = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True)
         self.assertIn('DIRECTORY_UPGRADE_OK', res.stdout)
+
+    def test_paused_open_lab_hides_channel_and_action_across_directory_and_help(self):
+        async def run():
+            guild, cmap, smap = _build_channels_fixture()
+            guild.owner_id = 999
+            member = SimpleNamespace(id=42, bot=False, pending=False, roles=[])
+            actions = {k: (lambda i: None) for k in ('learning', 'challenges', 'opportunities', 'radar', 'navigator', 'lab', 'ticket')}
+
+            # When Open Lab is paused, labaccess is excluded from visible channels & Lab tab
+            vis = visible_public_channels(guild, member, cmap, smap, lab_enabled=False)
+            self.assertNotIn('labaccess', vis)
+            self.assertIn('projects', vis)
+            lab_view = build_directory_view(guild, member, cmap, smap, actions, tab='lab', lab_enabled=False)
+            self.assertTrue(lab_view.has_components_v2())
+            self.assertLessEqual(lab_view.total_children_count, 40)
+            lab_txt = _extract_v2_texts(lab_view)
+            self.assertNotIn(f"<#{cmap['labaccess']}>", lab_txt)
+            # Button 'Žádost o Open Lab' must NOT appear in serialized components
+            payload_str = json.dumps(lab_view.to_components(), ensure_ascii=False)
+            self.assertNotIn('Žádost o Open Lab', payload_str)
+
+            # Ordinary member command reference shows ONLY Člen tab and hides /vyzvy lab when paused
+            roles_map = {'Moderator': 10, 'Community Manager': 11, 'Administrator': 12}
+            help_member = build_command_reference_view(guild, member, roles_map, tab='owner', lab_enabled=False)
+            self.assertTrue(help_member.has_components_v2())
+            hm_txt = _extract_v2_texts(help_member)
+            self.assertIn('Přehled pro členy', hm_txt)
+            self.assertNotIn('/vyzvy lab', hm_txt)
+            self.assertNotIn('/jmenovat', hm_txt)
+
+            # Moderator sees Člen + Moderace tabs, NOT Vlastník
+            mod = SimpleNamespace(id=50, bot=False, pending=False, roles=[SimpleNamespace(id=10)])
+            help_mod = build_command_reference_view(guild, mod, roles_map, tab='mod', lab_enabled=False)
+            self.assertIn('/moderace centrum', _extract_v2_texts(help_mod))
+            self.assertNotIn('/jmenovat', json.dumps(help_mod.to_components(), ensure_ascii=False))
+
+            # Owner sees Vlastník tab including /jmenovat and /vyzvy lab-rezim
+            owner = SimpleNamespace(id=999, bot=False, pending=False, roles=[])
+            help_owner = build_command_reference_view(guild, owner, roles_map, tab='owner', lab_enabled=False)
+            ho_txt = _extract_v2_texts(help_owner)
+            self.assertIn('/jmenovat', ho_txt)
+            self.assertIn('/vyzvy lab-rezim', ho_txt)
+
+        asyncio.run(run())
+
+    def test_readonly_moderation_context_menu_and_notice_embed(self):
+        async def run():
+            guild, _, _ = _build_channels_fixture()
+            guild.owner_id = 999
+            client = discord.Client(intents=discord.Intents.none())
+            client.tree = discord.app_commands.CommandTree(client)
+            gobj = discord.Object(id=guild.id)
+            roles_map = {'Moderator': 10, 'Community Manager': 11}
+            fake_store = SimpleNamespace(history=lambda uid: [{'id': 7, 'kind': 'warning', 'status': 'recorded', 'reason': 'Test důvod', 'created': 1700000000}])
+            denied = []
+            async def respond(i, msg):
+                denied.append(msg)
+            cmd = register_moderation_context_menu(client, gobj, roles_map, fake_store, respond, lambda i: True)
+
+            target = SimpleNamespace(id=88, display_name='TestUser')
+            # Ordinary member denied
+            ordinary = SimpleNamespace(id=42, bot=False, pending=False, roles=[], guild_permissions=discord.Permissions.none())
+            await cmd.callback(SimpleNamespace(guild=guild, user=ordinary), target)
+            self.assertEqual(len(denied), 1)
+
+            # Authorized moderator receives Components V2 read-only summary
+            sent = []
+            async def fake_send(*, view, ephemeral, allowed_mentions):
+                sent.append((view, ephemeral))
+            mod = SimpleNamespace(id=50, bot=False, pending=False, roles=[SimpleNamespace(id=10)], guild_permissions=discord.Permissions(moderate_members=True))
+            await cmd.callback(SimpleNamespace(guild=guild, user=mod, response=SimpleNamespace(send_message=fake_send)), target)
+            self.assertEqual(len(sent), 1)
+            self.assertTrue(sent[0][0].has_components_v2())
+            self.assertTrue(sent[0][1])
+            txt = _extract_v2_texts(sent[0][0])
+            self.assertIn('#7', txt)
+            self.assertIn('/moderace centrum', txt)
+
+            # Semantic notice_embed helper
+            for k in ('ok', 'info', 'warn', 'error'):
+                e = notice_embed(k, 'Stav', 'Popis akce', next_step='Otevři /rozcestnik')
+                self.assertIn('CYLAB', e.footer.text)
+
+        asyncio.run(run())
 
 
 if __name__ == '__main__':

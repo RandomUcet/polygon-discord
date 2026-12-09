@@ -15,7 +15,7 @@
     {
       "name": "Founder",
       "group": "GOVERNANCE",
-      "color": "#E5B968",
+      "color": "#F16521",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -25,7 +25,7 @@
     {
       "name": "Directorate",
       "group": "GOVERNANCE",
-      "color": "#DC7777",
+      "color": "#E07A4F",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -35,7 +35,7 @@
     {
       "name": "Administrator",
       "group": "GOVERNANCE",
-      "color": "#C46E7C",
+      "color": "#E05252",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -63,7 +63,7 @@
     {
       "name": "Community Manager",
       "group": "GOVERNANCE",
-      "color": "#D49572",
+      "color": "#E5A54B",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -86,7 +86,7 @@
     {
       "name": "Moderator",
       "group": "GOVERNANCE",
-      "color": "#72B5A0",
+      "color": "#4FB69A",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -117,7 +117,7 @@
     {
       "name": "Core Team",
       "group": "TEAMS",
-      "color": "#D4B16A",
+      "color": "#D99B52",
       "hoist": true,
       "assignment": "staff",
       "phase": 1,
@@ -127,7 +127,7 @@
     {
       "name": "Community Staff",
       "group": "TEAMS",
-      "color": "#72B5A0",
+      "color": "#6EC4AC",
       "hoist": true,
       "assignment": "staff",
       "phase": 1,
@@ -167,7 +167,7 @@
     {
       "name": "Education Team",
       "group": "TEAMS",
-      "color": null,
+      "color": "#6AA9E8",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -177,7 +177,7 @@
     {
       "name": "Events Team",
       "group": "TEAMS",
-      "color": null,
+      "color": "#7FAFD6",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -217,7 +217,7 @@
     {
       "name": "Polygon Fellow",
       "group": "RECOGNITION",
-      "color": "#CFB4E8",
+      "color": "#B5A6D6",
       "hoist": false,
       "assignment": "staff",
       "phase": 2,
@@ -227,7 +227,7 @@
     {
       "name": "Honorary Member",
       "group": "RECOGNITION",
-      "color": "#D3BE8A",
+      "color": "#D6B97A",
       "hoist": false,
       "assignment": "staff",
       "phase": 2,
@@ -237,7 +237,7 @@
     {
       "name": "Mentor",
       "group": "RECOGNITION",
-      "color": "#84C9A7",
+      "color": "#76C7A3",
       "hoist": true,
       "assignment": "staff",
       "phase": 1,
@@ -247,7 +247,7 @@
     {
       "name": "Contributor",
       "group": "RECOGNITION",
-      "color": "#91B2D0",
+      "color": "#8FB4D9",
       "hoist": true,
       "assignment": "staff",
       "phase": 1,

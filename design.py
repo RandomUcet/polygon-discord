@@ -220,6 +220,15 @@ def error_embed(title,detail,next_step=None,section='SYSTEM / NOTICE',command_id
         e.add_field(name='Co můžeš udělat',value=command_links(next_step,command_ids or {}),inline=False)
     return validate_embed(e)
 
+def notice_embed(kind,title,detail,next_step=None,section='CYLAB / OZNÁMENÍ',command_ids=None):
+    """Consistent semantic feedback embed for confirmations, errors and status notices."""
+    palette={'ok':SIGNAL_ORANGE,'info':GRAPHITE,'warn':DARK_ORANGE,'error':DARK_ORANGE}
+    prefix={'ok':'● ','info':'','warn':'▲ ','error':'✕ '}.get(kind,'')
+    e=embed(f'{prefix}{title}',detail,palette.get(kind,GRAPHITE),section)
+    if next_step:
+        e.add_field(name='Další krok',value=command_links(next_step,command_ids or {}),inline=False)
+    return validate_embed(e)
+
 PANEL_STATES={
     'updated':'Připojeno při inicializaci',
     'already-current':'Aktivní a ověřeno',

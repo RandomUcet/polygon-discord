@@ -68,7 +68,7 @@ def channel_plan(mapped,state,channels):
             'unmapped_channel_count':sum(cid not in protected for cid in channels),
             'protected_private_keys':sorted(PRIVATE_KEYS),'delete_count':0}
 
-async def collect(gid,installer,data,token,*,stage='stage1',reconcile_backup=None):
+async def collect(gid,installer,data,token,*,stage='stage1',reconcile_backup=None,compact=True,lab_enabled=False,include_role_colors=False):
     mapped,channel_ids=load_install(installer,gid)
     state=json.loads((data/'state.json').read_text())
     if state['guild']!=gid:raise ValueError('Runtime guild mismatch.')
@@ -89,6 +89,7 @@ async def collect(gid,installer,data,token,*,stage='stage1',reconcile_backup=Non
         migration=plan_migration(
             gid,bot_top,mapped,channel_ids,state,roles,channels,onboarding,
             stage=stage,existing_members_reviewed=False,catalog_path=catalog_path,
+            lab_enabled=lab_enabled,compact=compact,include_role_colors=include_role_colors,owner_id=g.owner_id,
         )
         return {'guild':gid,'read_only':True,'approved_for_apply':False,'role_count':len(roles),
                 'channel_count':len(channels),'roles':role_plan(mapped,roles,channels),
@@ -106,11 +107,19 @@ def main():
     p.add_argument('--installer',type=Path,required=True)
     p.add_argument('--data',type=Path,required=True)
     p.add_argument('--stage',choices=('stage1','stage2'),default='stage1')
+    p.add_argument('--full-topology',action='store_true',help='Preview 17-channel layout instead of compact 12-channel layout.')
+    p.add_argument('--lab-enabled',action='store_true',help='Preview with Open Lab active instead of paused/hidden.')
+    p.add_argument('--include-role-colors',action='store_true',help='Include organizational role color diff in preview.')
     p.add_argument('--format',choices=('json','text'),default='json')
     p.add_argument('--reconcile',type=Path,default=None,help='Read-only reconciliation against an existing backup JSON.')
     args=p.parse_args()
     token=os.environ.get('DISCORD_TOKEN') or getpass.getpass('Bot token (hidden): ')
-    result=asyncio.run(collect(args.guild,args.installer,args.data,token,stage=args.stage,reconcile_backup=args.reconcile))
+    result=asyncio.run(collect(
+        args.guild,args.installer,args.data,token,
+        stage=args.stage,reconcile_backup=args.reconcile,
+        compact=not args.full_topology,lab_enabled=args.lab_enabled,
+        include_role_colors=args.include_role_colors,
+    ))
     if args.format=='text' and 'migration_plan' in result:
         print(format_plan_summary(result['migration_plan']))
     else:

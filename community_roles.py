@@ -11,6 +11,14 @@ GROUPS={
  'notifications':('Odebíraná oznámení',('Notify · Announcements','Notify · Security Alerts','Notify · Tech News','Notify · CTF & Challenges','Notify · Workshops & Talks','Notify · Opportunities','Notify · Community Events','Notify · CzechCybertron','Notify · Open Source','Notify · Lab Updates','Notify · Surveys')),
 }
 ALLOWED=frozenset(name for _,names in GROUPS.values() for name in names)
+# Compact curated subset exposed first in /role (~21 meaningful profile choices; full GROUPS stays available for managing existing roles).
+COMPACT_GROUPS={
+ 'affiliation':('Kdo jsem',('Student · SŠ','Student · VŠ','Educator','IT Professional','Enthusiast')),
+ 'security':('Bezpečnost a sítě',('Cybersecurity','Networking','Red Team','Blue Team','OSINT')),
+ 'engineering':('Systémy, vývoj a AI',('Linux','Software Development','DevOps & Cloud','Homelab','Hardware','Artificial Intelligence')),
+ 'notifications':('Oznámení',('Notify · Announcements','Notify · Security Alerts','Notify · Tech News','Notify · CTF & Challenges','Notify · Community Events')),
+}
+COMPACT_ALLOWED=frozenset(name for _,names in COMPACT_GROUPS.values() for name in names)
 LABELS={
  'Educator':'Pedagog','IT Professional':'IT profesionál','Researcher':'Výzkumník','Career Starter':'Na začátku kariéry','Enthusiast':'Nadšenec',
  'Cybersecurity':'Kyberbezpečnost','Networking':'Počítačové sítě','Threat Intelligence':'Threat Intelligence','Digital Privacy':'Digitální soukromí',

@@ -6,7 +6,9 @@
 - Preserves official CYLAB links (@sposdk_cylab, SPOŠ, CzechCybertron) and CYLAB visual identity.
 """
 import discord
-from design import SIGNAL_ORANGE, GRAPHITE, DARK_ORANGE, v2_container, v2_text, v2_sep, v2_section
+from discord import app_commands
+from core import MODERATION_STAFF
+from design import SIGNAL_ORANGE, GRAPHITE, DARK_ORANGE, safe_text, v2_container, v2_text, v2_sep, v2_section
 from topology_migration import PRIVATE_KEYS, PRIVATE_RUNTIME_KEYS
 
 OFFICIAL_LINKS = (
@@ -74,10 +76,17 @@ TAB_LABELS = (
 )
 
 
-def visible_public_channels(guild, member, channels_map, state_map):
+def _lab_is_open(lab_enabled):
+    if lab_enabled is None:
+        return True
+    return bool(lab_enabled() if callable(lab_enabled) else lab_enabled)
+
+
+def visible_public_channels(guild, member, channels_map, state_map, *, lab_enabled=True):
     """Return {key: channel} containing ONLY retained public channels the member can actually view.
 
-    Strictly excludes PRIVATE_KEYS, PRIVATE_RUNTIME_KEYS and any channel without view_channel permission.
+    Strictly excludes PRIVATE_KEYS, PRIVATE_RUNTIME_KEYS, paused Open Lab (`labaccess` when
+    `not lab_enabled`), and any channel without view_channel permission.
     """
     forbidden_ids = {
         channels_map[k] for k in PRIVATE_KEYS if k in channels_map
@@ -85,6 +94,8 @@ def visible_public_channels(guild, member, channels_map, state_map):
         state_map[k] for k in PRIVATE_RUNTIME_KEYS if k in state_map
     }
     allowed_keys = {k for _, _, _, items in DIRECTORY_SECTIONS.values() for k, _ in items}
+    if not _lab_is_open(lab_enabled):
+        allowed_keys.discard('labaccess')
     result = {}
     for key in allowed_keys:
         cid = state_map.get('panel') if key == 'panel' else channels_map.get(key)
@@ -102,12 +113,13 @@ def visible_public_channels(guild, member, channels_map, state_map):
     return result
 
 
-def build_directory_view(guild, member, channels_map, state_map, actions=None, tab='overview', check_access=None):
+def build_directory_view(guild, member, channels_map, state_map, actions=None, tab='overview', check_access=None, lab_enabled=True):
     """Build a Discord Components V2 LayoutView for the interactive CYLAB community directory."""
     actions = actions or {}
     uid = member.id
     none = discord.AllowedMentions.none()
-    vis = visible_public_channels(guild, member, channels_map, state_map)
+    lab_open = _lab_is_open(lab_enabled)
+    vis = visible_public_channels(guild, member, channels_map, state_map, lab_enabled=lab_open)
 
     if tab != 'overview' and tab not in DIRECTORY_SECTIONS:
         tab = 'overview'
@@ -193,7 +205,10 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
                         await fn(ev)
                     b.callback = _cb; quick.append(b)
         elif tab == 'lab':
-            for lbl, key, sty in (('Praktické výzvy', 'challenges', discord.ButtonStyle.primary), ('Žádost o Open Lab', 'lab', discord.ButtonStyle.secondary)):
+            lab_actions = [('Praktické výzvy', 'challenges', discord.ButtonStyle.primary)]
+            if lab_open:
+                lab_actions.append(('Žádost o Open Lab', 'lab', discord.ButtonStyle.secondary))
+            for lbl, key, sty in lab_actions:
                 if actions.get(key):
                     b = discord.ui.Button(label=lbl, style=sty)
                     async def _cb(ev, fn=actions[key]):
@@ -224,7 +239,7 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
             if not _allowed(ev):
                 return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
             view.stop()
-            nxt = build_directory_view(ev.guild, ev.user, channels_map, state_map, actions, tab=target_tab, check_access=check_access)
+            nxt = build_directory_view(ev.guild, ev.user, channels_map, state_map, actions, tab=target_tab, check_access=check_access, lab_enabled=lab_enabled)
             await ev.response.edit_message(view=nxt, allowed_mentions=none)
         b.callback = _switch
         tab_buttons.append(b)
@@ -234,8 +249,166 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
     return view
 
 
-def register(bot, guild, channels_map, state_map, respond, check_guild, actions=None):
-    """Register interactive Components V2 /rozcestnik command and return opener callback."""
+def build_command_reference_view(guild, member, roles_map, actions=None, tab='member', check_access=None, lab_enabled=True):
+    """Compact Components V2 command reference tailored strictly to member / moderator / owner role."""
+    actions = actions or {}
+    uid = member.id
+    none = discord.AllowedMentions.none()
+    role_ids = {r.id for r in getattr(member, 'roles', ())}
+    is_owner = getattr(guild, 'owner_id', None) == uid
+    mod_ids = {roles_map[k] for k in MODERATION_STAFF if k in roles_map}
+    is_mod = is_owner or bool(role_ids & mod_ids)
+    lab_open = _lab_is_open(lab_enabled)
+
+    tabs = [('member', 'Člen')]
+    if is_mod:
+        tabs.append(('mod', 'Moderace'))
+    if is_owner:
+        tabs.append(('owner', 'Vlastník'))
+    allowed_tabs = {k for k, _ in tabs}
+    if tab not in allowed_tabs:
+        tab = 'member'
+
+    view = discord.ui.LayoutView(timeout=300)
+
+    def _allowed(ev):
+        if ev.user.id != uid:
+            return False
+        if check_access is not None:
+            return bool(check_access(ev))
+        return ev.guild is not None and ev.guild.id == guild.id and not ev.user.bot and not ev.user.pending
+
+    items = []
+    if tab == 'member':
+        accent = SIGNAL_ORANGE
+        items.append(v2_text(
+            '-# CYLAB  /  NÁPOVĚDA\n'
+            '## Přehled pro členy\n'
+            '-# Většinu služeb ovládáš tlačítky v panelech bez nutnosti pamatovat si příkazy.'
+        ))
+        items.append(v2_sep())
+        lab_line = '\n**/vyzvy lab** — žádost o izolované výukové prostředí Open Lab' if lab_open else ''
+        items.append(v2_text(
+            '**Orientace a profil**\n'
+            '**/rozcestnik** — interaktivní mapa tobě dostupných kanálů\n'
+            '**/cylab** — osobní přehled kurzů, výzev a aktualit\n'
+            '**/zacni** · **/role** · **/profil** — první kroky a dobrovolné zájmové role\n\n'
+            '**Vzdělávání a praxe**\n'
+            '**/uceni katalog** · **/uceni cesty** · **/uceni doporuceni** — kurzy a certifikace\n'
+            '**/vyzvy trasy** · **/vyzvy pokrok** — praktické výzvy a trénink'
+            + lab_line + '\n'
+            '**/znalosti hledat** — české návody a průvodce\n\n'
+            '**Komunita a podpora**\n'
+            '**/observatory novinky** — technologické aktuality a Security Radar\n'
+            '**/akce prehled** · **/akce prilezitosti** — workshopy, soutěže a CTF\n'
+            '**/ticket** · **/desk moje** — soukromá pomoc, bezpečnost či spolupráce\n'
+            '**/moderace moje** · **/moderace odvolani** — vlastní evidence a právo na odvolání'
+        ))
+    elif tab == 'mod':
+        accent = DARK_ORANGE
+        items.append(v2_text(
+            '-# CYLAB  /  MODERACE\n'
+            '## Moderace a provozní fronty\n'
+            '-# Všechny zásahy vyžadují čerstvá oprávnění, důvod a potvrzení.'
+        ))
+        items.append(v2_sep())
+        items.append(v2_text(
+            '**Rychlé moderátorské zásahy**\n'
+            '**/moderace centrum** — souhrn fronty případů a odvolání\n'
+            '**/moderace warn** · **/moderace mute** · **/moderace kick** · **/moderace ban**\n'
+            '**/moderace fronta** · **/moderace detail** · **/moderace historie**\n'
+            'Kontextové menu na člena: **Moderace · přehled člena** *(pouze čtení)*\n\n'
+            '**Ochrana a podpora**\n'
+            '**/guard fronta** · **/guard stav** — incidenty a pravidla ochrany\n'
+            '**/ticket-fronta** · **/desk prehled** — fronta Community Desku\n'
+            '**/prehledy moderace** — pracovní přehled moderace a odvolání'
+        ))
+    else:
+        accent = GRAPHITE
+        items.append(v2_text(
+            '-# CYLAB  /  SPRÁVA\n'
+            '## Nástroje vlastníka a administrace\n'
+            '-# Běžnou správu řeš v interaktivním Centru řízení místo desítek jednotlivých příkazů.'
+        ))
+        items.append(v2_sep())
+        items.append(v2_text(
+            '**Centrum řízení**\n'
+            '**/system centrum** — jednotné nastavení služeb, panelů, katalogů a diagnostiky\n'
+            '**/system kontrola** · **/system opravneni** · **/system audit**\n\n'
+            '**Organizace a provozní režimy**\n'
+            '**/jmenovat** — potvrzené přiřazení organizační role podle mapovaného ID\n'
+            '**/vyzvy lab-rezim** — zapnutí nebo pozastavení žádostí Open Lab\n'
+            '**/redakcni-fronta** · **/redakcni-overit** — schvalování a rekonciliace redakce\n'
+            '**/guard pravidla** · **/system retence** · **/voice diagnostika**'
+        ))
+
+    if len(tabs) > 1:
+        items.append(v2_sep())
+        btns = []
+        for t_key, t_lbl in tabs:
+            b = discord.ui.Button(
+                label=t_lbl,
+                style=discord.ButtonStyle.primary if t_key == tab else discord.ButtonStyle.secondary,
+                disabled=(t_key == tab),
+            )
+            async def _sw(ev, target_tab=t_key):
+                if not _allowed(ev):
+                    return await ev.response.send_message('Nápověda není dostupná.', ephemeral=True)
+                view.stop()
+                nxt = build_command_reference_view(ev.guild, ev.user, roles_map, actions, tab=target_tab, check_access=check_access, lab_enabled=lab_enabled)
+                await ev.response.edit_message(view=nxt, allowed_mentions=none)
+            b.callback = _sw
+            btns.append(b)
+        items.append(discord.ui.ActionRow(*btns))
+
+    view.add_item(v2_container(*items, accent=accent))
+    return view
+
+
+def register_moderation_context_menu(bot, guild, roles_map, moderation_store, respond, check_guild):
+    """Register strictly read-only user context menu delegating sanctions to ChatGPT's /moderace commands."""
+    none = discord.AllowedMentions.none()
+    staff_ids = {roles_map[k] for k in MODERATION_STAFF if k in roles_map}
+
+    def can_review(i):
+        if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False):
+            return False
+        if i.user.id == i.guild.owner_id:
+            return True
+        return bool(staff_ids & {r.id for r in i.user.roles}) and i.user.guild_permissions.moderate_members
+
+    @bot.tree.context_menu(name='Moderace · přehled člena', guild=guild)
+    async def member_mod_overview(i: discord.Interaction, member: discord.Member):
+        if not can_review(i):
+            return await respond(i, 'Tento přehled je dostupný pouze pověřeným moderátorům.')
+        rows = moderation_store.history(member.id)[:5]
+        view = discord.ui.LayoutView(timeout=180)
+        if rows:
+            lines = [
+                f"**#{r['id']}** · {r['kind']} ({r['status']}) — {safe_text(r['reason'], 120)} · <t:{r['created']}:d>"
+                for r in rows
+            ]
+            history_txt = '\n'.join(lines)
+        else:
+            history_txt = 'Bez evidovaných moderátorských záznamů.'
+        view.add_item(v2_container(
+            v2_text(f'-# CYLAB  /  MODERACE (POUZE ČTENÍ)\n## {safe_text(member.display_name, 80)}\n-# ID: `{member.id}` · Počet záznamů: {len(rows)}'),
+            v2_sep(),
+            v2_text(history_txt),
+            v2_sep(),
+            v2_text(
+                '**Navazující akce (vždy s čerstvým ověřením a potvrzením):**\n'
+                '`/moderace warn` · `/moderace mute` · `/moderace kick` · `/moderace ban` · `/moderace centrum`'
+            ),
+            accent=DARK_ORANGE,
+        ))
+        await i.response.send_message(view=view, ephemeral=True, allowed_mentions=none)
+
+    return member_mod_overview
+
+
+def register(bot, guild, channels_map, state_map, respond, check_guild, actions=None, *, lab_enabled=None, roles_map=None):
+    """Register interactive Components V2 /rozcestnik command and return opener callbacks."""
     none = discord.AllowedMentions.none()
 
     def eligible(i):
@@ -244,11 +417,18 @@ def register(bot, guild, channels_map, state_map, respond, check_guild, actions=
     async def open_directory(i, tab='overview'):
         if not eligible(i):
             return await respond(i, 'Rozcestník je dostupný členům po dokončení vstupu.')
-        view = build_directory_view(i.guild, i.user, channels_map, state_map, actions, tab=tab, check_access=eligible)
+        view = build_directory_view(i.guild, i.user, channels_map, state_map, actions, tab=tab, check_access=eligible, lab_enabled=lab_enabled)
+        await i.response.send_message(view=view, ephemeral=True, allowed_mentions=none)
+
+    async def open_help(i, tab='member'):
+        if not eligible(i):
+            return await respond(i, 'Nápověda je dostupná členům po dokončení vstupu.')
+        view = build_command_reference_view(i.guild, i.user, roles_map or {}, actions, tab=tab, check_access=eligible, lab_enabled=lab_enabled)
         await i.response.send_message(view=view, ephemeral=True, allowed_mentions=none)
 
     @bot.tree.command(name='rozcestnik', description='Interaktivní mapa kanálů a služeb CYLAB', guild=guild)
     async def directory_cmd(i: discord.Interaction):
         await open_directory(i, 'overview')
 
+    open_directory.open_help = open_help
     return open_directory

@@ -81,7 +81,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 if sec:highlights.append(f"Security Radar: **{safe_text(sec[0]['title'],85)}**")
             if highlights:
                 field('Aktuálně v CYLAB','\n'.join(highlights))
-            field('První kroky a profil','**/rozcestnik** · **/zacni** · **/role** · **/profil**',link(objects,'rules','directory','general','projects'))
+            field('První kroky a profil','**/rozcestnik** · **/napoveda** · **/zacni** · **/role** · **/profil**',link(objects,'rules','directory','general','projects'))
         elif key=='learn':
             learning=content.get('learning')
             n_learn=learning.count_published() if learning is not None else 0
@@ -95,7 +95,9 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         elif key=='lab':
             if visible&{'projects','journal'}:
                 field('Projekty a vývoj','Sdílené projekty, ukázky tvorby a technický deník.',link(objects,'projects','journal'))
-            if 'labaccess' in visible:
+            lab_fn=content.get('lab_enabled')
+            lab_open=True if lab_fn is None else bool(lab_fn() if callable(lab_fn) else lab_fn)
+            if 'labaccess' in visible and lab_open:
                 field('Open Lab','**/vyzvy lab** — žádost o izolované výukové prostředí.\n**/ticket** — podpora a přístup do laboratoře.',link(objects,'labaccess'))
             if visible&{'cyris','cylab'}:
                 field('Projektové kanály','Kanály dostupné podle tvého zapojení.',link(objects,'cyris','cylab'))

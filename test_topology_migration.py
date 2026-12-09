@@ -13,6 +13,12 @@ from community_roles import ALLOWED as PROFILE_ALLOWED
 from installer.config import PROMPTS as INSTALLER_PROMPTS
 from topology_migration import (
     PUBLIC_LAYOUT,
+    COMPACT_PRIMARY_LAYOUT,
+    COMPACT_KEEP,
+    ENTRY_ONLY_KEYS,
+    ALWAYS_ACCESSIBLE_KEYS,
+    ACTIVE_ROLE_CATALOG,
+    ROLE_COLOR_POLICY,
     KEEP,
     REDIRECTS,
     PRIVATE_KEYS,
@@ -27,6 +33,8 @@ from topology_migration import (
     ARCHIVE_VOICE_DENY,
     audit_role_catalog,
     audit_runtime_dependencies,
+    audit_entry_and_gate_overwrites,
+    build_grant_policy,
     plan_migration,
     apply_migration,
     reconcile_migration,
@@ -35,23 +43,27 @@ from topology_migration import (
     _perm_mask,
     _norm_overwrites,
 )
+from verification_grant import VIEW as GRANT_VIEW_BIT
 
 
 class FakeRole:
-    def __init__(self, rid, name, position=1, permissions=0, managed=False, guild=None):
+    def __init__(self, rid, name, position=1, permissions=0, managed=False, guild=None, color=0):
         self.id = rid
         self.name = name
         self.position = position
         self.permissions = discord.Permissions(permissions)
+        self.color = discord.Color(color)
         self.managed = managed
         self.guild = guild
         self.edit_calls = 0
 
-    async def edit(self, *, permissions=None, reason=None):
+    async def edit(self, *, permissions=None, color=None, reason=None):
         if self.guild and self.guild.fail_on_role == self.id:
             raise RuntimeError('Simulated Discord role edit failure')
         if permissions is not None:
             self.permissions = discord.Permissions(permissions.value)
+        if color is not None:
+            self.color = discord.Color(color.value)
         self.edit_calls += 1
 
 
@@ -559,6 +571,98 @@ class TopologyMigrationTests(unittest.TestCase):
         self.assertIn('Smazání: 0', summary)
         self.assertIn('Community Manager', summary)
         self.assertIn('Fáze 2 (ověřovací brána): BLOKOVÁNO', summary)
+
+    def test_compact_topology_paused_open_lab_grant_policy_and_overwrite_audit(self):
+        # 1. Compact launch topology sits squarely in 9-12 primary visible channels
+        self.assertTrue(9 <= len(COMPACT_KEEP) <= 12)
+        self.assertIn('rules', COMPACT_KEEP)
+        self.assertNotIn('welcome', COMPACT_KEEP)
+        self.assertNotIn('labaccess', COMPACT_KEEP)
+
+        # 2. Clean onboarding + reviewed members -> Stage 2 builds valid GrantPolicy matching verification_grant.py
+        guild, role_map, channel_map, state_map, _ = build_realistic_fixture(with_onboarding_bypass=False)
+        plan = plan_migration(
+            guild.id, 130, role_map, channel_map, state_map,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            stage='stage2', existing_members_reviewed=True,
+            lab_enabled=False, compact=True, owner_id=guild.owner_id,
+        )
+        self.assertEqual(plan['status'], 'ready')
+        self.assertTrue(plan['stage2_gate_ready'])
+        # Open Lab is paused & hidden (not deleted)
+        lab_ch = next(c for c in plan['channel_changes'] if c['key'] == 'labaccess')
+        self.assertEqual(lab_ch['kind'], 'pause_hide_open_lab')
+        # Verification-only welcome gets exact (welcome_id, 0, VIEW_CHANNEL) deny for Community
+        welcome_ch = next(c for c in plan['channel_changes'] if c['key'] == 'welcome')
+        self.assertEqual(welcome_ch['kind'], 'entry_only_hide_verified')
+        comm_ow = next(o for o in welcome_ch['after_overwrites'] if o['id'] == role_map['Community'])
+        self.assertEqual((comm_ow['allow'], comm_ow['deny']), (0, GRANT_VIEW_BIT))
+        # GrantPolicy passes verification_grant.GrantPolicy.checked_acl() cleanly!
+        gp = build_grant_policy(
+            guild.id, guild.owner_id, role_map, channel_map, state_map,
+            guild.channels_by_id, compact=True, lab_enabled=False,
+        )
+        acl = gp.checked_acl()
+        self.assertEqual(acl[channel_map['welcome']], (0, GRANT_VIEW_BIT))
+        self.assertNotIn(channel_map['rules'], acl)
+        self.assertNotIn(state_map['panel'], acl)
+        self.assertNotIn(channel_map['labaccess'], acl)
+
+        # 3. Member overwrite on welcome defeats entry-only hide -> Stage 2 MUST be blocked!
+        guild.channels_by_id[channel_map['welcome']].overwrites[discord.Object(id=777777, type=discord.Member)] = discord.PermissionOverwrite(view_channel=True)
+        findings = audit_entry_and_gate_overwrites(
+            guild.id, role_map, channel_map, state_map, guild.channels_by_id, compact=True, lab_enabled=False,
+        )
+        self.assertTrue(any(f['issue'] == 'member_overwrite_defeats_entry_hide' for f in findings))
+        blocked = plan_migration(
+            guild.id, 130, role_map, channel_map, state_map,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            stage='stage2', existing_members_reviewed=True,
+            lab_enabled=False, compact=True, owner_id=guild.owner_id,
+        )
+        self.assertEqual(blocked['status'], 'blocked')
+        self.assertFalse(blocked['stage2_gate_ready'])
+
+    def test_active_role_catalog_and_reversible_readable_role_colors(self):
+        async def run():
+            # Active catalog target sits in 30-40 meaningful roles
+            self.assertTrue(30 <= len(ACTIVE_ROLE_CATALOG) <= 40)
+            # Zero dark graphite usernames in color policy or installer/roles.json
+            for name, col in ROLE_COLOR_POLICY.items():
+                self.assertNotEqual(col, 0x313131, f'Dark graphite color forbidden on {name}')
+            catalog = json.loads((Path(__file__).resolve().parent / 'installer' / 'roles.json').read_text(encoding='utf-8'))['roles']
+            for row in catalog:
+                if row['assignment'] == 'self':
+                    self.assertIsNone(row['color'], f"Profile role {row['name']} must stay neutral")
+                if row['color']:
+                    self.assertNotEqual(row['color'].lower(), '#313131')
+
+            guild, role_map, channel_map, state_map, _ = build_realistic_fixture(with_onboarding_bypass=False)
+            # Give Founder a legacy pastel color so color diff triggers cleanly
+            guild.roles_by_id[role_map['Founder']].color = discord.Color(0xE5B968)
+            plan = plan_migration(
+                guild.id, 130, role_map, channel_map, state_map,
+                guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+                include_role_colors=True,
+            )
+            self.assertTrue(any(c['role'] == 'Founder' and c['after_color'] == 0xF16521 for c in plan['role_color_changes']))
+            with tempfile.TemporaryDirectory() as tmp:
+                bpath = Path(tmp) / 'colors-backup.json'
+                res = await apply_migration(
+                    guild, actor_id=guild.owner_id, bot_id=guild.bot_id,
+                    role_map=role_map, channel_map=channel_map, state_map=state_map,
+                    backup_path=bpath, expected_plan_hash=plan['plan_hash'],
+                    include_role_colors=True,
+                )
+                self.assertEqual(res['status'], 'applied')
+                self.assertEqual(guild.roles_by_id[role_map['Founder']].color.value, 0xF16521)
+                rec = await reconcile_migration(guild, bpath)
+                self.assertTrue(all(x['state'] == 'applied' for x in rec['role_colors']))
+                rb = await rollback_migration(guild, actor_id=guild.owner_id, backup_path=bpath)
+                self.assertEqual(rb['status'], 'rolled_back')
+                self.assertEqual(guild.roles_by_id[role_map['Founder']].color.value, 0xE5B968)
+
+        asyncio.run(run())
 
 
 if __name__ == '__main__':

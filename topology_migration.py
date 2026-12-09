@@ -22,8 +22,9 @@ from pathlib import Path
 import discord
 
 from core import PUBLISH, CHANNEL_KEYS, GUILD, load_install, snowflake
-from community_roles import ALLOWED as PROFILE_ALLOWED
+from community_roles import ALLOWED as PROFILE_ALLOWED, COMPACT_ALLOWED
 from recognition import SOURCE_KEYS as RECOGNITION_SOURCE_KEYS
+from verification_grant import GrantPolicy, VIEW as GRANT_VIEW_BIT
 
 # Canonical 17-channel public topology (matches docs/COMMUNITY_REFORM.md & scripts/community_reform.py).
 PUBLIC_LAYOUT = {
@@ -47,6 +48,51 @@ REDIRECTS = {
     'schools': 'opportunities',
     'cct': 'projects',
     'support': 'panel',
+}
+
+# Compact launch topology (~9–12 primary visible verified channels; entry-only welcome hidden after verification).
+COMPACT_PRIMARY_LAYOUT = {
+    '00 / INFO': ('rules', 'directory', 'news'),
+    '01 / KOMUNITA': ('general', 'help', 'lobby'),
+    '02 / VZDĚLÁVÁNÍ': ('archive', 'challenges', 'brief', 'security'),
+    '03 / PROJEKTY & AKCE': ('projects', 'events'),
+}
+COMPACT_KEEP = frozenset(k for group in COMPACT_PRIMARY_LAYOUT.values() for k in group)
+ENTRY_ONLY_KEYS = frozenset(('welcome',))
+ALWAYS_ACCESSIBLE_KEYS = frozenset(('rules',))
+PAUSED_BY_DEFAULT_KEYS = frozenset(('labaccess',))
+SECONDARY_SERVICE_KEYS = frozenset(('suggestions', 'journal', 'opportunities'))
+
+# Target ~38-role active catalog (preserving all live assignments; zero deletions).
+ACTIVE_ROLE_CATALOG = frozenset((
+    # Governance (5)
+    'Founder', 'Directorate', 'Administrator', 'Community Manager', 'Moderator',
+    # Teams (4)
+    'Core Team', 'Community Staff', 'Education Team', 'Events Team',
+    # Recognition (3)
+    'Honorary Member', 'Mentor', 'Contributor',
+    # Core profile & subscriptions (21, matches COMPACT_ALLOWED)
+    *COMPACT_ALLOWED,
+    # System & project ACL (6)
+    'Community', 'ACL · CYLAB', 'ACL · CYRIS', 'ACL · EXCON', 'ACL · Editorial', 'ACL · Internal',
+))
+
+# High-contrast, readable organizational colors on Discord dark theme (#313338).
+# No dark graphite usernames, no rainbow styling, neutral (None/0) on all profile/interest roles.
+ROLE_COLOR_POLICY = {
+    'Founder': 0xF16521,
+    'Directorate': 0xE07A4F,
+    'Administrator': 0xE05252,
+    'Community Manager': 0xE5A54B,
+    'Moderator': 0x4FB69A,
+    'Core Team': 0xD99B52,
+    'Community Staff': 0x6EC4AC,
+    'Education Team': 0x6AA9E8,
+    'Events Team': 0x7FAFD6,
+    'Honorary Member': 0xD6B97A,
+    'Mentor': 0x76C7A3,
+    'Contributor': 0x8FB4D9,
+    'Polygon Fellow': 0xB5A6D6,
 }
 
 # Private operations, project and runtime channels: never exposed, never mixed with public/profile roles.
@@ -265,8 +311,101 @@ def audit_role_catalog(role_map, roles, channels, catalog_path=None):
         'profile_drift': profile_drift,
         'missing_mapped_roles': missing_from_guild,
         'unknown_live_roles': unknown_live_roles,
+        'active_catalog_target_count': len(ACTIVE_ROLE_CATALOG),
+        'inactive_catalog_review_count': sum(1 for row in catalog_rows if row['name'] not in ACTIVE_ROLE_CATALOG),
         'delete_count': 0,
     }
+
+
+def audit_entry_and_gate_overwrites(guild_id, role_map, channel_map, state_map, channels, *, compact=False, lab_enabled=True):
+    """Audit ALL role and member overwrites on entry-only and gated channels.
+
+    Verifies that no secondary role overwrite or per-member overwrite can defeat hiding
+    the verification-only entry channel (`welcome`) after verification OR bypass the
+    verified `Community` gate on protected channels.
+    """
+    findings = []
+    staff_exempt_ids = {
+        role_map[k] for k in ('Founder', 'Directorate', 'Administrator', 'Community Manager', 'Moderator', 'Core Team', 'Community Staff')
+        if k in role_map
+    }
+    community_id = role_map.get('Community')
+    view_bit = _perm_mask(('view_channel',))
+
+    # 1. Entry-only channels (`welcome`): must NOT grant view_channel via Community or non-staff/member overwrites.
+    for key in sorted(ENTRY_ONLY_KEYS):
+        cid = channel_map.get(key)
+        ch = channels.get(cid)
+        if ch is None:
+            continue
+        for o in _norm_overwrites(ch):
+            if o['type'] == 'member' and (o['allow'] & view_bit):
+                findings.append({'channel_key': key, 'channel_id': ch.id, 'target_type': 'member', 'target_id': o['id'], 'issue': 'member_overwrite_defeats_entry_hide'})
+            elif o['type'] == 'role' and o['id'] not in (guild_id, community_id) and o['id'] not in staff_exempt_ids and (o['allow'] & view_bit):
+                findings.append({'channel_key': key, 'channel_id': ch.id, 'target_type': 'role', 'target_id': o['id'], 'issue': 'non_staff_role_defeats_entry_hide'})
+
+    # 2. Rules & Community Desk panel must NEVER be denied to Community or marked entry-only.
+    for key, cid in (('rules', channel_map.get('rules')), ('panel', state_map.get('panel'))):
+        ch = channels.get(cid)
+        if ch is None or not community_id:
+            continue
+        for o in _norm_overwrites(ch):
+            if o['type'] == 'role' and o['id'] == community_id and (o['deny'] & view_bit):
+                findings.append({'channel_key': key, 'channel_id': ch.id, 'target_type': 'role', 'target_id': community_id, 'issue': 'community_denied_rules_or_support'})
+
+    # 3. Gated verified channels + paused Open Lab: detect member or non-staff role allow bypasses.
+    gated_keys = set(COMPACT_KEEP if compact else KEEP) - ALWAYS_ACCESSIBLE_KEYS - ENTRY_ONLY_KEYS
+    if not lab_enabled:
+        gated_keys.add('labaccess')
+    for key in sorted(gated_keys):
+        cid = channel_map.get(key)
+        ch = channels.get(cid)
+        if ch is None:
+            continue
+        for o in _norm_overwrites(ch):
+            if o['type'] == 'member' and (o['allow'] & view_bit):
+                findings.append({'channel_key': key, 'channel_id': ch.id, 'target_type': 'member', 'target_id': o['id'], 'issue': 'member_overwrite_bypasses_gate'})
+            elif o['type'] == 'role' and o['id'] not in (guild_id, community_id) and o['id'] not in staff_exempt_ids and (o['allow'] & view_bit):
+                findings.append({'channel_key': key, 'channel_id': ch.id, 'target_type': 'role', 'target_id': o['id'], 'issue': 'non_staff_role_bypasses_gate'})
+    return findings
+
+
+def build_grant_policy(guild_id, owner_id, role_map, channel_map, state_map, channels, *, compact=False, lab_enabled=True):
+    """Build and validate a verification_grant.GrantPolicy matching the planned Stage 2 topology.
+
+    - Entry-only `welcome` gets exact `(welcome_id, 0, VIEW_CHANNEL)` deny for verified Community.
+    - `rules` and runtime `panel` (support) are NEVER designated entry-only.
+    - Paused `labaccess` (when `lab_enabled=False`) is excluded from Community allow overwrites.
+    """
+    community_id = role_map.get('Community')
+    if not community_id:
+        raise ValueError('Chybí namapovaná role Community.')
+    entry_ids = frozenset(channel_map[k] for k in ENTRY_ONLY_KEYS if k in channel_map and channel_map[k] in channels)
+    if not entry_ids:
+        raise ValueError('Chybí vstupní ověřovací kanál (welcome).')
+    if channel_map.get('rules') in entry_ids or state_map.get('panel') in entry_ids:
+        raise ValueError('Pravidla a podpora nesmí být vstupní ověřovací kanály.')
+
+    active_set = set(COMPACT_KEEP if compact else KEEP) - ENTRY_ONLY_KEYS - ALWAYS_ACCESSIBLE_KEYS
+    if not lab_enabled:
+        active_set.discard('labaccess')
+
+    acl = []
+    for cid in sorted(entry_ids):
+        acl.append((int(cid), 0, int(GRANT_VIEW_BIT)))
+    for key in sorted(active_set):
+        cid = channel_map.get(key)
+        if cid and cid in channels:
+            acl.append((int(cid), int(GRANT_VIEW_BIT), 0))
+    policy = GrantPolicy(
+        guild_id=int(guild_id),
+        owner_id=int(owner_id),
+        role_id=int(community_id),
+        entry_channels=entry_ids,
+        community_acl=tuple(acl),
+    )
+    policy.checked_acl()  # Fail closed against verification_grant.py invariants immediately.
+    return policy
 
 
 def audit_runtime_dependencies(channel_map, state_map, channels):
@@ -496,16 +635,23 @@ def plan_migration(
     stage='stage1',
     existing_members_reviewed=False,
     catalog_path=None,
+    lab_enabled=True,
+    compact=False,
+    include_role_colors=False,
+    owner_id=None,
 ):
     """Build a deterministic, reversible before/after migration plan from live guild snapshots.
 
     Stages:
     - 'stage1' (default, safe): governance role alignment (Manager > Moderator, no admin escalation),
-      11-channel non-destructive read-only archive + additive forum tags, native onboarding cleanup
-      (removes Community self-assignment & archived channel IDs). Zero lockout of existing members.
+      non-destructive read-only archive + additive forum tags, native onboarding cleanup
+      (removes Community self-assignment & archived channel IDs), optional Open Lab pause/hide
+      (`lab_enabled=False`), optional compact secondary collapse (`compact=True`), and optional
+      readable organizational role color alignment (`include_role_colors=True`). Zero lockout.
     - 'stage2' (verification gate preview): includes stage1 plus verified-Community ACL gating on
-      non-entry retained channels; HARD-BLOCKED until onboarding Community bypass is removed AND
-      existing_members_reviewed=True.
+      non-entry active channels AND entry-only hide `(welcome, 0, VIEW_CHANNEL)` matching
+      `verification_grant.GrantPolicy`; HARD-BLOCKED until onboarding Community bypass is removed,
+      entry/gate overwrite audit passes, AND `existing_members_reviewed=True`.
     """
     if stage not in ('stage1', 'stage2'):
         raise ValueError('Neplatná fáze migrace (povoleno: stage1, stage2).')
@@ -513,6 +659,7 @@ def plan_migration(
     blockers = []
     warnings = []
     role_changes = []
+    role_color_changes = []
     channel_changes = []
     tag_changes = []
 
@@ -578,6 +725,25 @@ def plan_migration(
                     'forbidden_removed': sorted(current & NEVER_MANAGER),
                 })
 
+    # 3b. Optional reversible organizational role color alignment (high-contrast org colors, neutral profile roles).
+    if include_role_colors:
+        for rname, rid in sorted(role_map.items()):
+            r = roles.get(rid)
+            if r is None or getattr(r, 'managed', False):
+                continue
+            desired_color = ROLE_COLOR_POLICY.get(rname, 0)
+            current_color = int(getattr(getattr(r, 'color', None), 'value', getattr(r, 'color', 0)) or 0)
+            if current_color != desired_color:
+                if r.position >= bot_top_position:
+                    warnings.append(f'role_color_above_bot:{rname}')
+                else:
+                    role_color_changes.append({
+                        'role': rname,
+                        'id': r.id,
+                        'before_color': current_color,
+                        'after_color': desired_color,
+                    })
+
     # 4. Native Discord Onboarding audit & cleanup plan.
     onboarding_plan = _plan_onboarding(onboarding, role_map, channel_map, state_map)
 
@@ -632,6 +798,37 @@ def plan_migration(
                 'redirect_notice': redirect_notice(src_key, dst_key, dst.id),
             })
 
+    # 5b. Open Lab service pause/hide when lab_enabled=False (never deletes channel, webhook or history).
+    if not lab_enabled:
+        lab_cid = channel_map.get('labaccess')
+        lab_ch = channels.get(lab_cid)
+        if lab_ch is not None:
+            view_bit = _perm_mask(('view_channel',))
+            before_ows = _norm_overwrites(lab_ch)
+            after_map = {(o['type'], o['id']): dict(o) for o in before_ows}
+            ev = after_map.get(('role', guild_id), {'id': guild_id, 'type': 'role', 'allow': 0, 'deny': 0})
+            after_map[('role', guild_id)] = {
+                'id': guild_id, 'type': 'role',
+                'allow': ev['allow'] & ~view_bit,
+                'deny': ev['deny'] | view_bit,
+            }
+            cid_comm = role_map.get('Community')
+            if cid_comm and ('role', cid_comm) in after_map:
+                cm = after_map[('role', cid_comm)]
+                cm['allow'] = cm['allow'] & ~view_bit
+                if cm['allow'] == 0 and cm['deny'] == 0:
+                    del after_map[('role', cid_comm)]
+            after_ows = sorted(after_map.values(), key=lambda x: (x['type'], x['id']))
+            if after_ows != before_ows:
+                channel_changes.append({
+                    'kind': 'pause_hide_open_lab',
+                    'key': 'labaccess',
+                    'id': lab_ch.id,
+                    'name': getattr(lab_ch, 'name', ''),
+                    'before_overwrites': before_ows,
+                    'after_overwrites': after_ows,
+                })
+
     # Additive forum tags for consolidated forums.
     for key, wanted in CONSOLIDATION_TAGS.items():
         cid = channel_map.get(key)
@@ -650,6 +847,9 @@ def plan_migration(
             })
 
     # 6. Optional Stage 2: Verification gate ACL preview (STRICTLY BLOCKED unless safe!).
+    entry_overwrite_findings = audit_entry_and_gate_overwrites(
+        guild_id, role_map, channel_map, state_map, channels, compact=compact, lab_enabled=lab_enabled,
+    )
     stage2_gate_blockers = []
     if onboarding_plan['community_bypass_detected'] or onboarding_plan['protected_role_bypasses']:
         stage2_gate_blockers.append('native_onboarding_self_assigns_community_or_protected_role')
@@ -658,14 +858,55 @@ def plan_migration(
     community_id = role_map.get('Community')
     if not community_id or community_id not in roles:
         stage2_gate_blockers.append('missing_community_role')
+    for ef in entry_overwrite_findings:
+        stage2_gate_blockers.append(f"overwrite_conflict:{ef['channel_key']}:{ef['issue']}")
+
+    grant_policy_preview = None
+    if community_id and community_id in roles and channel_map.get('welcome') in channels:
+        try:
+            gp = build_grant_policy(
+                guild_id, owner_id or guild_id, role_map, channel_map, state_map, channels,
+                compact=compact, lab_enabled=lab_enabled,
+            )
+            grant_policy_preview = {
+                'role_id': gp.role_id,
+                'entry_channels': sorted(gp.entry_channels),
+                'community_acl_count': len(gp.community_acl),
+                'community_acl': [list(x) for x in gp.community_acl],
+            }
+        except ValueError as exc:
+            stage2_gate_blockers.append(f'grant_policy_invalid:{exc}')
 
     if stage == 'stage2':
         blockers.extend(stage2_gate_blockers)
         if not stage2_gate_blockers:
-            # Non-entry retained public channels require verified Community role to view, keeping welcome/rules/panel reachable.
             view_bit = _perm_mask(('view_channel',))
-            entry_exempt = {'welcome', 'rules'}
-            for key in sorted(KEEP - entry_exempt):
+            # 6a. Hide verification-only entry (`welcome`) once Community is granted: exact (welcome_id, 0, VIEW_CHANNEL).
+            for key in sorted(ENTRY_ONLY_KEYS):
+                cid = channel_map.get(key)
+                ch = channels.get(cid)
+                if ch is None:
+                    continue
+                before_ows = _norm_overwrites(ch)
+                after_map = {(o['type'], o['id']): dict(o) for o in before_ows}
+                after_map[('role', community_id)] = {
+                    'id': community_id, 'type': 'role', 'allow': 0, 'deny': view_bit,
+                }
+                after_ows = sorted(after_map.values(), key=lambda x: (x['type'], x['id']))
+                if after_ows != before_ows:
+                    channel_changes.append({
+                        'kind': 'entry_only_hide_verified',
+                        'key': key,
+                        'id': ch.id,
+                        'name': getattr(ch, 'name', ''),
+                        'before_overwrites': before_ows,
+                        'after_overwrites': after_ows,
+                    })
+            # 6b. Verified active channels require Community role; rules & panel stay always accessible; paused labaccess stays hidden.
+            active_gated = set(COMPACT_KEEP if compact else KEEP) - ENTRY_ONLY_KEYS - ALWAYS_ACCESSIBLE_KEYS
+            if not lab_enabled:
+                active_gated.discard('labaccess')
+            for key in sorted(active_gated):
                 cid = channel_map.get(key)
                 ch = channels.get(cid)
                 if ch is None:
@@ -701,19 +942,24 @@ def plan_migration(
     plan_core = {
         'guild': guild_id,
         'stage': stage,
+        'compact': bool(compact),
+        'lab_enabled': bool(lab_enabled),
         'role_changes': role_changes,
+        'role_color_changes': role_color_changes,
         'channel_changes': channel_changes,
         'tag_changes': tag_changes,
         'onboarding_changes': onboarding_plan['changes'],
     }
     plan_hash = _plan_hash(plan_core)
     changes_count = (
-        len(role_changes) + len(channel_changes) + len(tag_changes) + len(onboarding_plan['changes'])
+        len(role_changes) + len(role_color_changes) + len(channel_changes) + len(tag_changes) + len(onboarding_plan['changes'])
     )
 
     return {
         'guild': guild_id,
         'stage': stage,
+        'compact': bool(compact),
+        'lab_enabled': bool(lab_enabled),
         'plan_hash': plan_hash,
         'status': 'blocked' if blockers else ('already_current' if changes_count == 0 else 'ready'),
         'changes_count': changes_count,
@@ -723,13 +969,20 @@ def plan_migration(
         'warnings': warnings,
         'stage2_gate_ready': not stage2_gate_blockers,
         'stage2_gate_blockers': stage2_gate_blockers,
+        'grant_policy_preview': grant_policy_preview,
+        'entry_overwrite_findings': entry_overwrite_findings,
         'role_changes': role_changes,
+        'role_color_changes': role_color_changes,
         'channel_changes': channel_changes,
         'tag_changes': tag_changes,
         'onboarding': onboarding_plan,
         'channels_summary': {
             'keep_count': len(KEEP),
+            'compact_primary_count': len(COMPACT_KEEP),
             'redirect_count': len(REDIRECTS),
+            'entry_only_keys': sorted(ENTRY_ONLY_KEYS),
+            'paused_keys': sorted(PAUSED_BY_DEFAULT_KEYS) if not lab_enabled else [],
+            'secondary_service_keys': sorted(SECONDARY_SERVICE_KEYS),
             'mapped_public': mapped_public_summary,
             'unmanaged_channel_ids': unmanaged_channel_ids,
             'protected_private_keys': sorted(PRIVATE_KEYS),
@@ -795,6 +1048,9 @@ async def apply_migration(
     existing_members_reviewed=False,
     apply_onboarding=True,
     catalog_path=None,
+    lab_enabled=True,
+    compact=False,
+    include_role_colors=False,
 ):
     """Owner-only, fresh-state validated, backup-first migration executor with readback verification."""
     # 1. Fresh guild / owner / role / channel / onboarding snapshot.
@@ -811,7 +1067,8 @@ async def apply_migration(
         guild.id, bot_top, role_map, channel_map, state_map,
         fresh_roles, fresh_channels, onboarding,
         stage=stage, existing_members_reviewed=existing_members_reviewed,
-        catalog_path=catalog_path,
+        catalog_path=catalog_path, lab_enabled=lab_enabled,
+        compact=compact, include_role_colors=include_role_colors, owner_id=guild.owner_id,
     )
     if plan['blockers']:
         raise ValueError('Migrace je blokována: ' + '; '.join(plan['blockers']))
@@ -822,12 +1079,15 @@ async def apply_migration(
 
     # 2. Persist atomic 0o600 pre-change backup BEFORE any Discord mutation.
     backup = {
-        'version': 1,
+        'version': 2,
         'guild': guild.id,
         'stage': stage,
+        'compact': bool(compact),
+        'lab_enabled': bool(lab_enabled),
         'plan_hash': plan['plan_hash'],
         'created': datetime.now(timezone.utc).isoformat(),
         'roles': plan['role_changes'],
+        'role_colors': plan['role_color_changes'],
         'channels': plan['channel_changes'],
         'tags': plan['tag_changes'],
         'onboarding': {
@@ -873,6 +1133,26 @@ async def apply_migration(
                 step['status'] = 'uncertain'
                 _write_private(backup_path, backup)
                 raise RuntimeError(f"Readback role {item['role']} nesouhlasí.")
+            step['status'] = 'verified'
+            _write_private(backup_path, backup)
+            applied += 1
+
+        # 3b2. Optional organizational role colors.
+        for item in plan['role_color_changes']:
+            step = {'kind': 'role_color', 'id': item['id'], 'role': item['role'], 'status': 'pending'}
+            backup['steps'].append(step)
+            _write_private(backup_path, backup)
+            r = fresh_roles[item['id']]
+            await asyncio.wait_for(
+                r.edit(color=discord.Color(item['after_color']), reason='CYLAB 3.0.1: sjednocení barev organizačních rolí'),
+                timeout=15,
+            )
+            after_roles = {x.id: x for x in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
+            obs_col = int(getattr(getattr(after_roles.get(item['id']), 'color', None), 'value', getattr(after_roles.get(item['id']), 'color', 0)) or 0)
+            if after_roles.get(item['id']) is None or obs_col != item['after_color']:
+                step['status'] = 'uncertain'
+                _write_private(backup_path, backup)
+                raise RuntimeError(f"Readback barvy role {item['role']} nesouhlasí.")
             step['status'] = 'verified'
             _write_private(backup_path, backup)
             applied += 1
@@ -934,7 +1214,7 @@ async def reconcile_migration(guild, backup_path):
         raise ValueError('Záloha patří k jinému serveru.')
     fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
     fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
-    report = {'roles': [], 'channels': [], 'onboarding': None}
+    report = {'roles': [], 'role_colors': [], 'channels': [], 'onboarding': None}
     for item in backup.get('roles', ()):
         r = fresh_roles.get(item['id'])
         if r is None:
@@ -946,6 +1226,19 @@ async def reconcile_migration(guild, backup_path):
         else:
             st = 'drifted'
         report['roles'].append({'id': item['id'], 'role': item['role'], 'state': st})
+    for item in backup.get('role_colors', ()):
+        r = fresh_roles.get(item['id'])
+        if r is None:
+            st = 'missing'
+        else:
+            obs_col = int(getattr(getattr(r, 'color', None), 'value', getattr(r, 'color', 0)) or 0)
+            if obs_col == item['after_color']:
+                st = 'applied'
+            elif obs_col == item['before_color']:
+                st = 'still_original'
+            else:
+                st = 'drifted'
+        report['role_colors'].append({'id': item['id'], 'role': item['role'], 'state': st})
     for item in backup.get('channels', ()):
         ch = fresh_channels.get(item['id'])
         if ch is None:
@@ -985,10 +1278,11 @@ async def rollback_migration(guild, actor_id, backup_path):
     fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
 
     restored_roles = 0
+    restored_role_colors = 0
     restored_channels = 0
     restored_onboarding = False
 
-    # Restore in reverse order: channels -> roles -> onboarding.
+    # Restore in reverse order: channels -> role colors -> roles -> onboarding.
     for item in reversed(backup.get('channels', ())):
         ch = fresh_channels.get(item['id'])
         if ch is None:
@@ -996,6 +1290,16 @@ async def rollback_migration(guild, actor_id, backup_path):
         ows = _build_discord_overwrites(guild, item['before_overwrites'], fresh_roles, guild.id)
         await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: vrácení migrace ze zálohy'), timeout=15)
         restored_channels += 1
+
+    for item in reversed(backup.get('role_colors', ())):
+        r = fresh_roles.get(item['id'])
+        if r is None:
+            continue
+        await asyncio.wait_for(
+            r.edit(color=discord.Color(item['before_color']), reason='CYLAB 3.0.1: vrácení barvy role ze zálohy'),
+            timeout=15,
+        )
+        restored_role_colors += 1
 
     for item in reversed(backup.get('roles', ())):
         r = fresh_roles.get(item['id'])
@@ -1014,6 +1318,7 @@ async def rollback_migration(guild, actor_id, backup_path):
     return {
         'status': 'rolled_back',
         'restored_roles': restored_roles,
+        'restored_role_colors': restored_role_colors,
         'restored_channels': restored_channels,
         'restored_onboarding': restored_onboarding,
     }
@@ -1021,11 +1326,13 @@ async def rollback_migration(guild, actor_id, backup_path):
 
 def format_plan_summary(plan):
     """Concise human-readable Czech summary of a migration plan for owner review."""
+    mode = 'kompaktní (12 primárních)' if plan.get('compact') else f"plný ({plan['channels_summary']['keep_count']} zachovaných)"
+    lab_txt = 'aktivní' if plan.get('lab_enabled', True) else 'pozastaven a skryt'
     lines = [
-        f"CYLAB 3.0.1 — Náhled migrace topologie a oprávnění (fáze: {plan['stage']})",
+        f"CYLAB 3.0.1 — Náhled migrace topologie a oprávnění (fáze: {plan['stage']}, režim: {mode}, Open Lab: {lab_txt})",
         f"Stav: {plan['status']} · Změn: {plan['changes_count']} · Smazání: {plan['delete_count']} · Hash: {plan['plan_hash'][:12]}",
-        f"Kanály: {plan['channels_summary']['keep_count']} zachováno primárních · {plan['channels_summary']['redirect_count']} archiv/přesměrování · {len(plan['channels_summary']['unmanaged_channel_ids'])} nespravovaných nedotčeno",
-        f"Role: katalog {plan['role_catalog_audit']['catalog_total']} · živých {plan['role_catalog_audit']['live_role_total']} · dekorativních oddělovačů {len(plan['role_catalog_audit']['decorative_separators'])}",
+        f"Kanály: {plan['channels_summary']['compact_primary_count']} kompaktních primárních · {plan['channels_summary']['redirect_count']} archiv/přesměrování · {len(plan['channels_summary']['unmanaged_channel_ids'])} nespravovaných nedotčeno",
+        f"Role: katalog {plan['role_catalog_audit']['catalog_total']} · cílově aktivních {plan['role_catalog_audit']['active_catalog_target_count']} · živých {plan['role_catalog_audit']['live_role_total']} · dekorativních oddělovačů {len(plan['role_catalog_audit']['decorative_separators'])}",
     ]
     if plan['blockers']:
         lines.append('Blokátory: ' + '; '.join(plan['blockers']))
@@ -1033,6 +1340,10 @@ def format_plan_summary(plan):
         lines.append('Oprávnění rolí:')
         for rc in plan['role_changes']:
             lines.append(f"  - {rc['role']} ({rc['id']}): +{rc['add'] or '—'} / -{rc['remove'] or '—'}")
+    if plan.get('role_color_changes'):
+        lines.append(f"Barvy organizačních rolí ({len(plan['role_color_changes'])} úprav):")
+        for col in plan['role_color_changes']:
+            lines.append(f"  - {col['role']} ({col['id']}): #{col['before_color']:06x} -> #{col['after_color']:06x}")
     if plan['onboarding']['changes']:
         lines.append(f"Nativní onboarding ({len(plan['onboarding']['changes'])} úprav, obejití Community: {'ANO' if plan['onboarding']['community_bypass_detected'] else 'ne'}):")
         for oc in plan['onboarding']['changes']:
@@ -1046,6 +1357,9 @@ def format_plan_summary(plan):
         lines.append('Štítky fór (pouze doplnění):')
         for tc in plan['tag_changes']:
             lines.append(f"  - {tc['key']}: +{', '.join(tc['add_tags'])}")
+    if plan.get('grant_policy_preview'):
+        gp = plan['grant_policy_preview']
+        lines.append(f"GrantPolicy náhled: entry_channels={gp['entry_channels']} · community_acl={gp['community_acl_count']} záznamů")
     lines.append(
         'Fáze 2 (ověřovací brána): '
         + ('připraveno k revizi' if plan['stage2_gate_ready'] else 'BLOKOVÁNO — ' + ', '.join(plan['stage2_gate_blockers']))
