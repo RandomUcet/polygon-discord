@@ -111,7 +111,9 @@ def analyze_security_clusters(*, observatory_store=None, learning=None, store=No
     by_cve = {}
     for r in items:
         for t in (r.get('technologies') or '').split(','):
-            t = t.strip()
+            t = t.strip().lower()
+            if t == 'networking':
+                t = 'network'
             if t in TECH_LABELS:
                 by_tech.setdefault(t, []).append(r)
         for cve in _CVE_RE.findall(f"{r.get('title', '')} {r.get('summary', '')}"):
@@ -205,14 +207,18 @@ def summarize_operational_health(*, health=None, workers=None, spark_cfg=None, s
             recommendations.append('Ověř běh úloh po restartu služby.')
         if disabled:
             findings.append('Vypnuté moduly (záměrně): ' + ', '.join(disabled))
+    else:
+        findings.append('Diagnostika pracovních smyček není připojena.')
     if spark_cfg is not None:
+        idx = spark_cfg.get('index') or {}
         findings.append(
             f"Spark: {'aktivní' if spark_cfg.get('enabled') else 'vypnuto'} · "
             f"broker: {spark_cfg.get('broker_state', 'unverified')} · "
+            f"index: {idx.get('embedded', 0)}/{idx.get('total', 0)} · "
             f"rozpočet: {spark_cfg.get('calls_today', 0)}/{spark_cfg.get('daily_budget', 0)}"
         )
         if spark_cfg.get('enabled') and not spark_cfg.get('broker_healthy'):
-            recommendations.append('Ověř sdílený CYRIS Spark admission broker (GET /v1/health) před dalším provozem.')
+            recommendations.append('Ověř sdílený CYRIS Spark admission broker (GET /internal/cylab-spark/v1/health) před dalším provozem.')
 
     if not findings:
         findings.append('Všechny povolené workery běží v normálním stavu bez chyb.')

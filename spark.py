@@ -221,48 +221,90 @@ class SparkHTTPClient:
                     raise ValueError('Odpověď Spark brokeru není JSON objekt.')
                 return data
         except HTTPError as exc:
+            if exc.code == 401:
+                raise PermissionError('Neplatný izolovaný token CYRIS Spark brokeru (HTTP 401).') from None
+            if exc.code == 400:
+                raise ValueError('Neplatný požadavek nebo model pro CYRIS Spark broker (HTTP 400).') from None
             if exc.code == 429:
                 raise TimeoutError('Sdílený Spark broker drží kapacitu pro CYRIS/EXCON (HTTP 429).') from None
             if exc.code == 503:
-                raise ConnectionError('Spark broker je v údržbě nebo degradovaném režimu (HTTP 503).') from None
+                raise ConnectionError('Spark broker je vypnutý, v údržbě nebo degradovaném režimu (HTTP 503).') from None
+            if exc.code == 504:
+                raise TimeoutError('Časový limit CYRIS Spark brokeru vypršel (HTTP 504).') from None
             raise RuntimeError(f'Spark broker HTTP {exc.code}') from None
         except (URLError, OSError, http.client.HTTPException) as exc:
             raise ConnectionError(f'Spark broker nedostupný ({type(exc).__name__})') from None
 
     def probe_broker_health(self):
-        """Verify actual broker health & CYRIS Redis admission readiness — never assume URL+token == healthy."""
+        """Verify actual CYRIS broker health (CylabSparkHealthResponse) — never assume URL+token == healthy."""
         if not self.config.broker_configured():
             return {'state': 'unconfigured', 'healthy': False, 'detail': 'Broker URL nebo izolovaný token není nastaven.'}
         try:
             data = self._request_json('health', method='GET', timeout=5.0)
+        except PermissionError as exc:
+            return {'state': 'unauthorized', 'healthy': False, 'detail': clean_untrusted(str(exc), 160)}
         except Exception as exc:
             return {'state': 'offline', 'healthy': False, 'detail': clean_untrusted(str(exc), 160)}
+        if any(type(data.get(k)) is not bool for k in ('cyris_admission_connected','maintenance','degraded','spark_chat_ready','spark_embedding_ready','cyris_interactive_pressure')) or any(type(data.get(k)) is not int or data[k]<0 for k in ('cyris_support_waiting','cyris_regular_waiting')) or not isinstance(data.get('chat_model'),str) or not data['chat_model'].strip() or not isinstance(data.get('embedding_model'),str):
+            return {'state':'degraded','healthy':False,'detail':'Neúplná nebo neplatná odpověď CYRIS brokeru.'}
+        chat_ready = data.get('spark_chat_ready')
+        embed_ready = data.get('spark_embedding_ready')
+        pressure = bool(data.get('cyris_interactive_pressure'))
+        support_w = int(data.get('cyris_support_waiting') or 0)
+        regular_w = int(data.get('cyris_regular_waiting') or 0)
+        broker_chat_model = str(data.get('chat_model') or '').strip()
+        broker_embed_model = str(data.get('embedding_model') or '').strip()
+        base_meta = {
+            'cyris_support_waiting': support_w,
+            'cyris_regular_waiting': regular_w,
+            'cyris_interactive_pressure': pressure,
+            'spark_chat_ready': chat_ready,
+            'spark_embedding_ready': embed_ready and broker_embed_model==self.config.embedding_model,
+            'broker_chat_model': broker_chat_model,
+            'broker_embedding_model': broker_embed_model,
+        }
         if data.get('maintenance') is True:
-            return {'state': 'maintenance', 'healthy': False, 'detail': 'Broker hlásí režim údržby.'}
+            return {'state': 'maintenance', 'healthy': False, 'detail': 'Broker hlásí režim údržby.', **base_meta}
         if data.get('degraded') is True:
-            return {'state': 'degraded', 'healthy': False, 'detail': 'Broker hlásí degradovaný stav GPU/CYRIS.'}
+            return {'state': 'degraded', 'healthy': False, 'detail': 'Broker hlásí degradovaný stav GPU/CYRIS.', **base_meta}
         if data.get('status') != 'ok' or data.get('cyris_admission_connected') is not True:
-            return {'state': 'degraded', 'healthy': False, 'detail': 'Broker nepotvrdil napojení na CYRIS Redis admission.'}
+            return {'state': 'degraded', 'healthy': False, 'detail': 'Broker nepotvrdil napojení na CYRIS Redis admission.', **base_meta}
+        if chat_ready is False:
+            return {'state': 'degraded', 'healthy': False, 'detail': 'Chat backend na DGX Spark není připraven.', **base_meta}
+        notes = []
+        if broker_chat_model and broker_chat_model != self.config.chat_model:
+            return {
+                'state': 'degraded',
+                'healthy': False,
+                'detail': f'Nesoulad chat modelu: broker vyžaduje {broker_chat_model}.',
+                **base_meta,
+            }
+        if embed_ready is False:
+            notes.append('embedding backend nedostupný (použije se lexikální vyhledávání)')
+        elif broker_embed_model and broker_embed_model != self.config.embedding_model:
+            notes.append(f'embedding model brokeru: {broker_embed_model}')
+        if pressure:
+            notes.append(f'CYRIS/EXCON aktivně využívá frontu ({support_w}/{regular_w})')
+        detail = 'Broker připraven (sdílená CYRIS priorita ověřena)' + ('; ' + '; '.join(notes) if notes else '.')
         return {
             'state': 'ok',
             'healthy': True,
-            'detail': 'Broker připraven (sdílená CYRIS priorita ověřena).',
-            'cyris_support_waiting': int(data.get('cyris_support_waiting') or 0),
-            'cyris_regular_waiting': int(data.get('cyris_regular_waiting') or 0),
+            'detail': detail,
+            **base_meta,
         }
 
     def chat_json(self, system_prompt, user_prompt, *, max_tokens=320, lane='background-low-priority'):
+        # Match CYRIS CylabSparkBrokerService validation strictly (<=16000 total chars, <=600 max_tokens).
+        sys_txt = str(system_prompt)[:5000]
+        usr_txt = str(user_prompt)[:10500]
         payload = {
             'model': self.config.chat_model,
             'messages': [
-                {'role': 'system', 'content': system_prompt},
-                {'role': 'user', 'content': user_prompt},
+                {'role': 'system', 'content': sys_txt},
+                {'role': 'user', 'content': usr_txt},
             ],
-            'max_tokens': int(max_tokens),
+            'max_tokens': max(64, min(600, int(max_tokens))),
             'temperature': 0.2,
-            # Exact Qwen3.8 vLLM recipe from CYRIS deploy/spark/setup.sh
-            'chat_template_kwargs': {'enable_thinking': False},
-            'metadata': {'lane': 'background', 'service': 'cylab-discord'},
         }
         res = self._request_json('chat/completions', method='POST', payload=payload, lane=lane)
         try:
@@ -274,10 +316,12 @@ class SparkHTTPClient:
         return _extract_json_object(content)
 
     def embed(self, text):
+        cleaned = clean_untrusted(text, 3800)
+        if not cleaned:
+            raise ValueError('Prázdný vstup pro embedding.')
         payload = {
             'model': self.config.embedding_model,
-            'input': clean_untrusted(text, 2000),
-            'metadata': {'lane': 'background', 'service': 'cylab-discord'},
+            'input': cleaned,
         }
         res = self._request_json('embeddings', method='POST', payload=payload, lane='background-low-priority')
         try:
@@ -286,10 +330,11 @@ class SparkHTTPClient:
             raise ValueError('Neplatná struktura odpovědi embeddings.') from None
         if (
             not isinstance(vec, list)
-            or len(vec) != EMBEDDING_DIM
+            or not vec
+            or len(vec) > 8192
             or not all(type(v) in (float, int) and math.isfinite(v) for v in vec)
         ):
-            raise ValueError(f'Neplatný embedding vektor (očekáváno {EMBEDDING_DIM} konečných čísel).')
+            raise ValueError('Neplatný embedding vektor z CYRIS Spark brokeru.')
         return [float(v) for v in vec]
 
 
@@ -679,6 +724,24 @@ class SparkStore:
                 (json.dumps(vector), int(time.time()), chunk_id, chunk_hash),
             )
 
+    def index_summary(self):
+        row = self.db.execute(
+            'SELECT COUNT(*) AS total, SUM(CASE WHEN embedding IS NOT NULL THEN 1 ELSE 0 END) AS embedded, '
+            'COALESCE(MAX(updated), 0) AS last_updated FROM spark_index'
+        ).fetchone()
+        return {
+            'total': int(row['total'] or 0),
+            'embedded': int(row['embedded'] or 0),
+            'last_updated': int(row['last_updated'] or 0),
+        }
+
+    def unembedded_chunks(self, limit=4):
+        rows = self.db.execute(
+            'SELECT chunk_id, title, body, chunk_hash FROM spark_index WHERE embedding IS NULL ORDER BY updated DESC LIMIT ?',
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def all_chunks(self):
         rows = self.db.execute('SELECT * FROM spark_index ORDER BY source_kind, chunk_id').fetchall()
         out = []
@@ -992,8 +1055,14 @@ class SparkIntelligence:
             'broker_healthy': broker_ok,
             'broker_state': self._broker_probe.get('state', 'unverified'),
             'broker_detail': self._broker_probe.get('detail', ''),
+            'spark_chat_ready': bool(self._broker_probe.get('spark_chat_ready', False)) if broker_ok else False,
+            'spark_embedding_ready': bool(self._broker_probe.get('spark_embedding_ready', False)) if broker_ok else False,
+            'cyris_interactive_pressure': bool(self._broker_probe.get('cyris_interactive_pressure', False)),
+            'cyris_support_waiting': int(self._broker_probe.get('cyris_support_waiting') or 0),
+            'cyris_regular_waiting': int(self._broker_probe.get('cyris_regular_waiting') or 0),
             'chat_model': self.config.chat_model,
             'embedding_model': self.config.embedding_model,
+            'index': self.store.index_summary(),
             'queue': self.store.queue_summary(),
         }
 
@@ -1151,47 +1220,80 @@ class SparkIntelligence:
             self.store.record_call('editorial', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
             raise
 
-    async def answer_question(self, user_id, question, *, visible_channels_text=''):
+    async def embed_missing_chunks(self, limit=4):
+        """Incrementally embed unembedded public index chunks when embedding backend & budget allow."""
+        cfg = self.effective_config()
+        if not cfg['broker_healthy'] or not cfg['spark_embedding_ready'] or cfg['cyris_interactive_pressure']:
+            return 0
+        headroom = max(0, cfg['daily_budget'] - cfg['calls_today'])
+        if headroom <= 5:
+            return 0
+        pending = self.store.unembedded_chunks(limit=min(limit, headroom - 5))
+        done = 0
+        for ch in pending:
+            t0 = time.monotonic()
+            try:
+                async with self._sem:
+                    vec = await asyncio.to_thread(self.client.embed, f"{ch['title']}\n{ch['body']}")
+                self.store.save_embedding(ch['chunk_id'], ch['chunk_hash'], vec)
+                self.store.record_call('embed', 'ok', int((time.monotonic() - t0) * 1000))
+                done += 1
+            except Exception as exc:
+                self.store.record_call('embed', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
+                break
+        return done
+
+    def recommend_public_resources(self, query_or_topics, *, limit=3):
+        """Deterministic recommendations over published CYLAB learning, challenges & knowledge only."""
+        chunks = self.retrieve_public_context(query_or_topics, limit=limit * 3)
+        recs = [c for c in chunks if c['source_kind'] in ('learning', 'challenge', 'knowledge', 'opportunity', 'event')]
+        return recs[:limit]
+
+    async def answer_question(self, user_id, question, *, visible_channels_text='', allowed_actions=None):
         uid = int(user_id)
         cleaned = clean_untrusted(question, MAX_QUESTION_LEN)
         if len(cleaned) < 3:
             raise ValueError('Zadej prosím srozumitelnou otázku (alespoň 3 znaky).')
 
+        valid_actions = ALLOWLISTED_ACTIONS if allowed_actions is None else (ALLOWLISTED_ACTIONS & set(allowed_actions))
+
         now = time.monotonic()
         if uid in self._active_users:
-            return self._deterministic_fallback(cleaned, 'Tvůj předchozí dotaz se ještě zpracovává.')
+            return self._deterministic_fallback(cleaned, 'Tvůj předchozí dotaz se ještě zpracovává.', allowed_actions=valid_actions)
         last = self._user_cooldowns.get(uid, 0.0)
         if now - last < self.config.user_cooldown_seconds:
             wait_s = max(1, int(self.config.user_cooldown_seconds - (now - last)))
-            return self._deterministic_fallback(cleaned, f'Chvilku počkej ({wait_s} s) nebo použij přímé příkazy.')
+            return self._deterministic_fallback(cleaned, f'Chvilku počkej ({wait_s} s) nebo použij přímé příkazy.', allowed_actions=valid_actions)
 
         chunks = self.retrieve_public_context(cleaned, limit=5)
 
         if has_prompt_injection_signal(cleaned):
-            return self._deterministic_fallback(cleaned, 'Dotaz obsahuje nepovolené řídicí instrukce; zobrazen deterministický přehled.', chunks=chunks)
+            return self._deterministic_fallback(cleaned, 'Dotaz obsahuje nepovolené řídicí instrukce; zobrazen deterministický přehled.', chunks=chunks, allowed_actions=valid_actions)
 
         ok_pre, reason_pre = self.can_call_spark('qa', require_verified_broker=False)
         if not ok_pre:
-            return self._deterministic_fallback(cleaned, reason_pre, chunks=chunks)
+            return self._deterministic_fallback(cleaned, reason_pre, chunks=chunks, allowed_actions=valid_actions)
 
         await self.refresh_broker_health()
         ok, reason = self.can_call_spark('qa', require_verified_broker=True)
         if not ok:
-            return self._deterministic_fallback(cleaned, reason, chunks=chunks)
+            return self._deterministic_fallback(cleaned, reason, chunks=chunks, allowed_actions=valid_actions)
 
         if self._queued >= self.config.max_queue:
-            return self._deterministic_fallback(cleaned, 'Fronta Spark je plná (CYRIS má prioritu).', chunks=chunks)
+            return self._deterministic_fallback(cleaned, 'Fronta Spark je plná (CYRIS má prioritu).', chunks=chunks, allowed_actions=valid_actions)
 
         self._active_users.add(uid)
         self._user_cooldowns[uid] = now
         self._queued += 1
         t0 = time.monotonic()
         try:
-            try:
-                qvec = await asyncio.to_thread(self.client.embed, cleaned)
-                chunks = self.retrieve_public_context(cleaned, limit=5, query_embedding=qvec)
-            except Exception:
-                pass
+            cfg = self.effective_config()
+            if cfg['spark_embedding_ready'] and not cfg['cyris_interactive_pressure']:
+                try:
+                    qvec = await asyncio.to_thread(self.client.embed, cleaned)
+                    chunks = self.retrieve_public_context(cleaned, limit=5, query_embedding=qvec)
+                except Exception:
+                    pass
 
             context_rows = [
                 {'id': c['chunk_id'], 'kind': c['source_kind'], 'title': c['title'], 'body': c['body'][:420]}
@@ -1205,7 +1307,7 @@ class SparkIntelligence:
                 '3. Pokud odpověď chybí v kontextu, stručně to uveď a odkaž na /rozcestnik nebo /ticket.\n'
                 '4. Vrať POUZE JSON objekt: '
                 '{"title": str, "answer_cs": str, "key_points": [str], "cited_source_ids": [str], "suggested_actions": [str]}.\n'
-                f"Povolené suggested_actions (pouze čtení): {sorted(ALLOWLISTED_ACTIONS)}."
+                f"Povolené suggested_actions (pouze čtení): {sorted(valid_actions)}."
             )
             user_prompt = (
                 f"<CYLAB_CONTEXT>\n{json.dumps(context_rows, ensure_ascii=False)}\n"
@@ -1222,28 +1324,45 @@ class SparkIntelligence:
                     lane='background-low-priority',
                 )
             ans = validate_qa_payload(raw, allowed_chunks=chunks, model=self.config.chat_model)
+            ans.suggested_actions = tuple(a for a in ans.suggested_actions if a in valid_actions)
             self.store.record_call('qa', 'ok', int((time.monotonic() - t0) * 1000))
             return ans
         except Exception as exc:
             self.store.record_call('qa', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
-            return self._deterministic_fallback(cleaned, 'Sdílený Spark broker je momentálně zaneprázdněný nebo nedostupný.', chunks=chunks)
+            return self._deterministic_fallback(cleaned, 'Sdílený Spark broker je momentálně zaneprázdněný nebo nedostupný.', chunks=chunks, allowed_actions=valid_actions)
         finally:
             self._queued = max(0, self._queued - 1)
             self._active_users.discard(uid)
 
-    def _deterministic_fallback(self, cleaned_question, reason, *, chunks=None):
+    def _deterministic_fallback(self, cleaned_question, reason, *, chunks=None, allowed_actions=None):
         rows = chunks if chunks is not None else self.retrieve_public_context(cleaned_question, limit=3)
         cites = tuple({'id': c['chunk_id'], 'title': c['title'], 'kind': c['source_kind'], 'url': c.get('url', '')} for c in rows[:3])
         pts = tuple(f"{c['title']}: {c['body'][:150]}" for c in rows[:3])
+        valid_actions = ALLOWLISTED_ACTIONS if allowed_actions is None else (ALLOWLISTED_ACTIONS & set(allowed_actions))
+        kind_to_action = {
+            'learning': 'learning',
+            'knowledge': 'learning',
+            'challenge': 'challenges',
+            'event': 'events',
+            'opportunity': 'opportunities',
+        }
+        picked = []
+        for c in rows[:3]:
+            act = kind_to_action.get(c.get('source_kind'))
+            if act and act in valid_actions and act not in picked:
+                picked.append(act)
+        for default_act in ('directory', 'learning'):
+            if default_act in valid_actions and default_act not in picked and len(picked) < 3:
+                picked.append(default_act)
         return KnowledgeAnswer(
             title='Výsledky z veřejného katalogu CYLAB',
             answer_cs=(
                 'Níže jsou nejrelevantnější publikované záznamy CYLAB k tvému dotazu. '
-                'Pro přímou navigaci použij `/rozcestnik`, `/uceni katalog` nebo `/napoveda`.'
+                'Pro přímou navigaci použij tlačítka níže nebo `/rozcestnik`.'
             ),
             key_points=pts,
             citations=cites,
-            suggested_actions=('directory', 'learning'),
+            suggested_actions=tuple(picked[:3]),
             ai_generated=False,
             label='',
             fallback_reason=reason,
@@ -1314,14 +1433,21 @@ class SparkIntelligence:
         return queued
 
     async def run_background_cycle(self, observatory_store=None, max_items=MAX_BG_ITEMS_PER_CYCLE):
-        """Bounded, low-priority background cycle. Zero-cost no-op when disabled or broker unhealthy."""
+        """Bounded, low-priority background cycle. Zero-cost no-op when disabled, unhealthy, or CYRIS busy."""
         ok_pre, _ = self.can_call_spark('background', require_verified_broker=False)
         if not ok_pre:
-            return {'ran': False, 'processed': 0, 'skipped': 0, 'errors': 0}
+            return {'ran': False, 'processed': 0, 'skipped': 0, 'errors': 0, 'embedded': 0}
         await self.refresh_broker_health()
         ok, _ = self.can_call_spark('background', require_verified_broker=True)
         if not ok:
-            return {'ran': False, 'processed': 0, 'skipped': 0, 'errors': 0}
+            return {'ran': False, 'processed': 0, 'skipped': 0, 'errors': 0, 'embedded': 0}
+        # Respect CYRIS/EXCON priority proactively when broker reports interactive pressure.
+        if self._broker_probe.get('cyris_interactive_pressure'):
+            return {'ran': False, 'processed': 0, 'skipped': 0, 'errors': 0, 'embedded': 0, 'deferred': 'cyris_pressure'}
+
+        idx = self.store.index_summary()
+        if idx['total'] == 0 or (time.time() - idx['last_updated']) > 3600:
+            self.sync_public_index()
 
         if observatory_store is not None:
             self.enqueue_observatory_candidates(observatory_store, limit=max_items * 2)
@@ -1355,4 +1481,5 @@ class SparkIntelligence:
             except Exception as exc:
                 self.store.finish_job(job['id'], 'failed', type(exc).__name__)
                 errors += 1
-        return {'ran': True, 'processed': processed, 'skipped': skipped, 'errors': errors}
+        embedded = await self.embed_missing_chunks(limit=min(4, max_items))
+        return {'ran': True, 'processed': processed, 'skipped': skipped, 'errors': errors, 'embedded': embedded}

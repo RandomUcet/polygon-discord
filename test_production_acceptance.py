@@ -76,7 +76,7 @@ class AutomaticUpgradeTests(unittest.TestCase):
         from unittest.mock import patch
         from production import prepare_once,GUILD
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);data=root/'runtime';inst=root/'installer';work=root/'work'
+            root=Path(tmp).resolve();data=root/'runtime';inst=root/'installer';work=root/'work'
             with patch('production.validate_installer'),patch('production.validate_state'),patch('recovery.backup') as b,patch('prepare_upgrade.prepare') as p:
                 snapshot,rehearsal=prepare_once(inst,data,GUILD,work)
                 self.assertEqual(snapshot.parent,root/'backups')
