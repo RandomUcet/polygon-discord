@@ -174,6 +174,9 @@ async def sync_all_panels(g):
         except asyncio.TimeoutError:bot.panel_results[name]='timeout'
         LOG.info('Panel %s: %s',name,bot.panel_results[name])
     for key in ENTRY_PANELS.views:
+        # setup() owns panel_message and is the authoritative Community Desk check.
+        # Preserve any old entry_desk message without replacing the canonical result.
+        if key=='desk':continue
         status=await ENTRY_PANELS.existing(g,key)
         if status is not None:bot.panel_results[key]=status
         else:bot.panel_results.setdefault(key,'not-configured')
@@ -184,7 +187,7 @@ async def initialize_entry_panels(g):
     async with bot.lock:
         await sync_all_panels(g)
         for key in ENTRY_PANELS.views:
-            if key=='rules':continue  # Community policy requires its own explicit approval.
+            if key in ('rules','desk'):continue  # Rules need explicit approval; setup owns Desk.
             if bot.panel_results.get(key)=='already-current' and STATE.get('entry_'+key):
                 try:
                     status=await asyncio.wait_for(ENTRY_PANELS.refresh_known_legacy(g,key),timeout=30)

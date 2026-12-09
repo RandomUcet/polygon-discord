@@ -20,6 +20,20 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {p.name for p in bot.bot.tree.get_command('ticket-fronta',guild=bot.GUILD_OBJ).parameters}=={'strana','stav','moje'}
         for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel(),bot.ChallengePanel.ForumView(),bot.KnowledgePanel(),bot.OpportunitiesPanel(),bot.OpenLabPanel(),bot.RulesPanel(),bot.DirectoryPanel()):
             assert view.is_persistent(), type(view).__name__
+        from unittest.mock import AsyncMock,patch
+        from types import SimpleNamespace
+        # The core ticket message has its own persistent ID. A generic entry
+        # panel check must never overwrite that result or create a second desk.
+        existing=AsyncMock(return_value=None)
+        with patch.object(bot,'setup',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_welcome_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_ideas_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_events_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_challenge_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot.ENTRY_PANELS,'existing',existing):
+            result=await bot.sync_all_panels(SimpleNamespace())
+            assert result['desk']=='already-current'
+            assert all(call.args[1]!='desk' for call in existing.await_args_list)
         rules=bot.rules_embed()
         assert len(rules)<=6000 and not rules.fields and all(f'`{n:02}`' in rules.description for n in range(1,10))
         assert rules.author.name=='CYLAB  /  Community Safety'

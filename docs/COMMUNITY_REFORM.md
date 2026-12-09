@@ -49,3 +49,6 @@ The read-only inventory uses discord.py `Guild.onboarding()` and raw role/channe
 
 ## Identity & Presence
 See `docs/IDENTITY.md`. No permission changes, Spark not included.
+
+## Production feedback: Community Desk
+The existing ticket panel (`panel_message`) remains authoritative. Generic entry-panel initialization and status checks no longer overwrite the Desk result or create a duplicate `entry_desk`. Existing extra messages remain untouched; their optional removal needs explicit review. Control Centre initialization/resync notices no longer repeat the full panel list.
