@@ -14,6 +14,19 @@ class ChallengeTests(unittest.TestCase):
         return self.s.create(A,'Práce s daty','Vysvětli postup zpracování vlastního vzorku.','Pouze vlastní lokální data.','Ověřitelné vysvětlení výsledku.','data',level)['id']
     def opened(self,level='beginner'):
         cid=self.create(level);self.s.publish(cid,B,True,'Ověřeno');return cid
+    def test_lab_pause_persists_and_preserves_existing_requests(self):
+        from challenges import LAB_ENVS
+        env=next(iter(LAB_ENVS))
+        self.assertTrue(self.s.lab_enabled())
+        request=self.s.create_lab_request(C,env,'Vlastní izolovaný vzdělávací experiment',24)
+        self.s.set_lab_enabled(False,A)
+        with self.assertRaises(ValueError):self.s.create_lab_request(D,env,'Vlastní izolovaný vzdělávací experiment',24)
+        with self.assertRaises(ValueError):self.s.review_lab_request(request['id'],B,True,'Ověřeno')
+        self.assertEqual(self.s.lab_request(request['id'])['status'],'pending')
+        self.s.db.close();self.s=Challenges(self.path)
+        self.assertFalse(self.s.lab_enabled())
+        self.s.set_lab_enabled(True,A)
+        self.assertEqual(self.s.review_lab_request(request['id'],B,True,'Ověřeno')['status'],'approved')
     def test_draft_private(self):
         cid=self.create()
         self.assertEqual(self.s.listing('public'),[])

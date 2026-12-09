@@ -3,7 +3,7 @@ import sqlite3,time
 from pathlib import Path
 from dataclasses import dataclass
 
-ACTIONS={'warning':'Evidované varování','timeout':'Dočasné omezení komunikace'}
+ACTIONS={'warning':'Evidované varování','timeout':'Dočasné omezení komunikace','kick':'Vyloučení ze serveru','ban':'Zákaz vstupu na server'}
 STATUS={'executing':'Čeká na ověření zásahu','applied':'Provedeno','uncertain':'Nutná ruční kontrola','not_applied':'Neprovedeno'}
 APPEALS={'pending':'Čeká na nezávislé posouzení','upheld':'Rozhodnutí potvrzeno','accepted':'Odvolání uznáno'}
 REMEDIES={'warning_invalidated':'Varování zneplatněno','timeout_inactive':'Ověřeno: člen již nemá aktivní timeout'}
@@ -22,9 +22,11 @@ class Actor:
     administrator:bool=False
     bot:bool=False
     moderate:bool=False
+    kick:bool=False
+    ban:bool=False
 
 def validate(actor,target,bot,owner,kind,minutes,active_timeout=False):
-    if kind not in ACTIONS or (kind=='warning' and minutes!=0) or (kind=='timeout' and not 1<=minutes<=1440):
+    if kind not in ACTIONS or (kind!='timeout' and minutes!=0) or (kind=='timeout' and not 1<=minutes<=1440):
         raise ValueError('Varování nemá délku; timeout musí být 1 až 1440 minut.')
     if actor.bot or (actor.id!=owner and not (actor.staff and actor.moderate)):
         raise ValueError('Chybí oprávnění moderátora.')
@@ -32,6 +34,11 @@ def validate(actor,target,bot,owner,kind,minutes,active_timeout=False):
         raise ValueError('Tento účet nelze tímto nástrojem sankcionovat. Obrať se na vedení.')
     if actor.id!=owner and actor.position<=target.position:
         raise ValueError('Hierarchie moderátora nedovoluje zásah.')
+    if kind in ('kick','ban'):
+        if actor.id!=owner and not (getattr(actor,kind) or actor.administrator):
+            raise ValueError('Chybí konkrétní oprávnění k zásahu.')
+        if not (getattr(bot,kind) or bot.administrator) or bot.position<=target.position:
+            raise ValueError('Bot nemá potřebné oprávnění nebo postavení.')
     if kind=='timeout':
         if not (bot.moderate or bot.administrator) or bot.position<=target.position:
             raise ValueError('Bot nemá potřebné oprávnění nebo postavení.')
@@ -82,7 +89,7 @@ class Moderation:
         return dict(row)
     def create(self,target,actor,kind,minutes,reason):
         reason=text(reason)
-        if str(target)==str(actor) or kind not in ACTIONS or (kind=='warning' and minutes!=0) or (kind=='timeout' and not 1<=minutes<=1440):
+        if str(target)==str(actor) or kind not in ACTIONS or (kind!='timeout' and minutes!=0) or (kind=='timeout' and not 1<=minutes<=1440):
             raise ValueError('Neplatný zásah.')
         now=int(time.time())
         try:
@@ -90,7 +97,7 @@ class Moderation:
                 cur=self.db.execute('INSERT INTO sanctions(target,actor,kind,minutes,reason,status,created,updated) VALUES(?,?,?,?,?,?,?,?)',
                   (str(target),str(actor),kind,minutes,reason,'applied' if kind=='warning' else 'executing',now,now))
                 cid=cur.lastrowid
-                self.event(cid,actor,'warning_recorded' if kind=='warning' else 'timeout_requested')
+                self.event(cid,actor,'warning_recorded' if kind=='warning' else kind+'_requested')
         except sqlite3.IntegrityError:
             raise ValueError('Pro tohoto člena už existuje neověřený zásah. Nejdříve jej prověř.') from None
         return self.get(cid)
@@ -100,7 +107,7 @@ class Moderation:
             status='applied' if confirmed else 'uncertain'
             cur=self.db.execute("UPDATE sanctions SET status=?,updated=? WHERE id=? AND status='executing'",(status,int(time.time()),cid))
             if cur.rowcount!=1:raise ValueError('Stav případu se mezitím změnil.')
-            self.event(cid,row['actor'],'timeout_confirmed' if confirmed else 'timeout_uncertain')
+            self.event(cid,row['actor'],row['kind']+('_confirmed' if confirmed else '_uncertain'))
         return self.get(cid)
     def recover(self):
         with self.db:
@@ -166,6 +173,8 @@ class Moderation:
         r=self.get(cid);a=self.get_appeal(cid)
         if r['status']!='applied' or not a or a['status']!='accepted' or self.remedy(cid):
             raise ValueError('Náprava je dostupná jen pro uznané a dosud nevyřízené odvolání.')
+        if r['kind'] not in ('warning','timeout'):
+            raise ValueError('Kick a ban vyžadují ruční nápravu vedením; tento nástroj je automaticky nezruší.')
         if str(actor) in (r['actor'],r['target']):
             raise ValueError('Nápravu musí uzavřít nezávislý moderátor.')
         return r

@@ -103,6 +103,10 @@ class Challenges:
           created INTEGER NOT NULL, reviewed INTEGER
         );
         CREATE INDEX IF NOT EXISTS lab_requests_status ON lab_requests(status,id);
+        CREATE TABLE IF NOT EXISTS lab_service_policy(
+          id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+          actor TEXT NOT NULL, changed INTEGER NOT NULL
+        );
         """)
         cols={r['name'] for r in self.db.execute('PRAGMA table_info(challenges)')}
         for name,defn in (
@@ -289,6 +293,14 @@ class Challenges:
           SUM(CASE c.level WHEN 'beginner' THEN 100 WHEN 'intermediate' THEN 200 ELSE 300 END) points
           FROM attempts a JOIN challenges c ON c.id=a.challenge JOIN leaderboard_members l ON l.member=a.member
           WHERE a.status='accepted' GROUP BY a.member ORDER BY points DESC,solved DESC,a.member LIMIT 20""")]
+    def lab_enabled(self):
+        row=self.db.execute('SELECT enabled FROM lab_service_policy WHERE id=1').fetchone()
+        return bool(row['enabled']) if row else True
+    def set_lab_enabled(self,enabled,actor):
+        if type(enabled) is not bool:raise ValueError('Neplatný režim Open Lab.')
+        actor=str(snowflake(actor))
+        with self.db:
+            self.db.execute('INSERT INTO lab_service_policy(id,enabled,actor,changed) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,actor=excluded.actor,changed=excluded.changed',(int(enabled),actor,int(time.time())))
     def create_lab_request(self,requester,env_type,purpose,duration_hours,challenge_id=None):
         """Record an authorized Open Lab resource request; never auto-provisions VMs."""
         requester=str(snowflake(requester))
@@ -299,6 +311,7 @@ class Challenges:
             ch=self.get(challenge_id)
             if ch['status']!='open':raise ValueError('Lze navázat pouze otevřenou výzvu.')
         with self.db:
+            if not self.lab_enabled():raise ValueError('Open Lab je dočasně pozastaven. Nové žádosti nepřijímáme.')
             if self.db.execute("SELECT COUNT(*) FROM lab_requests WHERE requester=? AND status='pending'",(requester,)).fetchone()[0]>=2:
                 raise ValueError('Můžeš mít nejvýše dvě čekající laboratorní žádosti.')
             cur=self.db.execute('INSERT INTO lab_requests(requester,env_type,purpose,duration_hours,challenge_id,created) VALUES(?,?,?,?,?,?)',
@@ -320,6 +333,7 @@ class Challenges:
     def review_lab_request(self,rid,reviewer,approve,note):
         reviewer=str(snowflake(reviewer));note=clean(note,500)
         with self.db:
+            if approve and not self.lab_enabled():raise ValueError('Open Lab je pozastaven. Žádost nyní nelze schválit.')
             r=self.lab_request(rid)
             if r['status']!='pending' or r['requester']==reviewer:
                 raise ValueError('Posoudit lze pouze cizí čekající laboratorní žádost.')

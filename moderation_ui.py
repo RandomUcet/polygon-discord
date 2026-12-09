@@ -12,6 +12,8 @@ EVENT_NAMES={
     'timeout_requested':'Timeout připraven',
     'timeout_confirmed':'Timeout potvrzen',
     'timeout_uncertain':'Timeout neověřen',
+    'kick_requested':'Kick připraven','kick_confirmed':'Kick potvrzen','kick_uncertain':'Kick neověřen',
+    'ban_requested':'Ban připraven','ban_confirmed':'Ban potvrzen','ban_uncertain':'Ban neověřen',
     'restart_uncertain':'Přerušeno restartem',
     'manual_verified':'Ručně potvrzeno',
     'manual_not_applied':'Ručně označeno jako neprovedené',
@@ -58,7 +60,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             bits=0
             for r in assigned:bits|=r.permissions.value
             p=discord.Permissions(bits)
-            out.append((m,Actor(m.id,top,bool(protected & ids),p.administrator,m.bot,p.moderate_members or p.administrator),ids))
+            out.append((m,Actor(m.id,top,bool(protected & ids),p.administrator,m.bot,p.moderate_members or p.administrator,p.kick_members,p.ban_members),ids))
         return out
     async def fresh_staff(i,admin=False,targets=()):
         if not (administrator(i) if admin else permitted(i)):raise ValueError('Oprávnění už není dostupné.')
@@ -110,13 +112,14 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
             if self.used or i.user.id!=self.uid:return await respond(i,'Toto potvrzení není dostupné.')
             self.used=True;self.stop();await i.response.edit_message(content='Rozhodnutí zrušeno.',embed=None,view=None)
     @group.command(name='zasah',description='Připravit evidované varování nebo dočasný timeout')
-    @app_commands.choices(opatreni=[app_commands.Choice(name=v,value=k) for k,v in ACTIONS.items()])
+    @app_commands.choices(opatreni=[app_commands.Choice(name=v,value=k) for k,v in ACTIONS.items() if k in ('warning','timeout')])
     @app_commands.describe(duvod='Důvod viditelný dotčenému členovi; bez citlivých údajů',minuty='0 pro varování, 1–1440 pro timeout')
     async def sanction(i:discord.Interaction,clen:discord.Member,opatreni:app_commands.Choice[str],duvod:str,minuty:app_commands.Range[int,0,1440]=0):
         if not permitted(i):return await respond(i,'Moderátorské centrum není dostupné.')
         try:
             reason=text(duvod)
             kind=opatreni.value
+            if kind not in ('warning','timeout'):raise ValueError('Použij samostatný příkaz kick nebo ban.')
             if (kind=='warning' and minuty!=0) or (kind=='timeout' and not 1<=minuty<=1440):raise ValueError('Varování má délku 0, timeout 1 až 1440 minut.')
         except ValueError as exc:return await respond(i,str(exc))
         uid=clen.id
@@ -146,6 +149,61 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
         e.add_field(name='Důvod pro člena',value=safe(reason),inline=False)
         e.add_field(name='Soukromí',value='Důvod se ukládá do neveřejné evidence a uvidí jej dotčený člen. Neuváděj identitu oznamovatele, soukromé zprávy ani citlivé údaje.',inline=False)
         await i.response.send_message(embed=e,view=Confirm(i.user.id,operation),ephemeral=True,allowed_mentions=none)
+    # Discoverable shortcuts share exactly the existing confirmation, evidence and REST checks.
+    @group.command(name='mute',description='Dočasně omezit komunikaci člena (timeout)')
+    @app_commands.describe(minuty='Délka omezení v minutách (1–1440)',duvod='Důvod omezení viditelný členovi')
+    async def mute(i:discord.Interaction,clen:discord.Member,minuty:app_commands.Range[int,1,1440],duvod:str):
+        await sanction.callback(i,clen,app_commands.Choice(name='Timeout',value='timeout'),duvod,minuty)
+    @group.command(name='warn',description='Uložit evidované varování člena')
+    async def warn(i:discord.Interaction,clen:discord.Member,duvod:str):
+        await sanction.callback(i,clen,app_commands.Choice(name='Varování',value='warning'),duvod,0)
+    async def removal(i,clen,duvod,kind):
+        if not permitted(i):return await respond(i,'Moderátorské centrum není dostupné.')
+        try:reason=text(duvod)
+        except ValueError as exc:return await respond(i,str(exc))
+        uid=clen.id
+        async def operation(j):
+            (am,a,_),(tm,t,_),(bm,b,_)=await fresh_staff(j,targets=(uid,bot.user.id))
+            if tm.pending or not bm.bot:raise ValueError('Identita člena nebo bota není ověřena.')
+            validate(a,t,b,j.guild.owner_id,kind,0)
+            r=store.create(uid,j.user.id,kind,0,reason)
+            confirmed=False
+            try:
+                audit_reason=f"CYLAB case #{r['id']}"
+                if kind=='ban':
+                    await asyncio.wait_for(tm.ban(reason=audit_reason,delete_message_seconds=0),timeout=15)
+                    checked=await asyncio.wait_for(j.guild.fetch_ban(discord.Object(id=uid)),timeout=10)
+                    confirmed=checked.user.id==uid
+                else:
+                    await asyncio.wait_for(tm.kick(reason=audit_reason),timeout=15)
+                    try:await asyncio.wait_for(j.guild.fetch_member(uid),timeout=10)
+                    except discord.NotFound as exc:confirmed=exc.code==10007
+            except asyncio.CancelledError:
+                store.finish(r['id'],False);raise
+            except Exception:
+                LOG.warning('Moderation removal case %s requires reconciliation',r['id'])
+            store.finish(r['id'],confirmed)
+            return f"Případ #{r['id']}: "+('zásah potvrzen.' if confirmed else 'zásah není ověřen. Zkontroluj audit Discordu; neopakuj akci naslepo.')
+        e=embed('CYLAB | '+('Ban' if kind=='ban' else 'Kick'),'Před potvrzením ověř přiměřenost a důvod. Bot znovu načte role a hierarchii. Zprávy člena nemaže.',0xAB400D,'OPERATIONS / MODERATION')
+        e.add_field(name='Člen',value=f'<@{uid}>',inline=False)
+        e.add_field(name='Důvod',value=safe(reason),inline=False)
+        await i.response.send_message(embed=validate_embed(e),view=Confirm(i.user.id,operation),ephemeral=True,allowed_mentions=none)
+    @group.command(name='kick',description='Vyloučit člena ze serveru bez trvalého zákazu')
+    async def kick(i:discord.Interaction,clen:discord.Member,duvod:str):
+        await removal(i,clen,duvod,'kick')
+    @group.command(name='ban',description='Zakázat členovi vstup na server bez mazání zpráv')
+    async def ban(i:discord.Interaction,clen:discord.Member,duvod:str):
+        await removal(i,clen,duvod,'ban')
+    @group.command(name='centrum',description='Moderace: rychlý přehled akcí a evidence')
+    async def centre(i:discord.Interaction):
+        if not await verified(i):return await respond(i,'Moderátorské centrum není dostupné.')
+        copy=('**Rychlé zásahy**\n**/moderace mute** — dočasně omezit komunikaci\n'
+              '**/moderace warn** — evidované varování\n\n'
+              '**Případy a odvolání**\n**/moderace historie** — historie konkrétního člena\n'
+              '**/moderace fronta** — otevřít přehled a posoudit případy\n\n'
+              '**/moderace kick** — vyloučit člena\n**/moderace ban** — zakázat vstup\n*Zrušení timeoutu nebo banu zatím proveď v Discordu.*')
+        e=embed('CYLAB | Moderace',command_links(copy,getattr(bot,'command_ids',{})),0xAB400D,'OPERATIONS / MODERATION')
+        await send_private(i,embed=validate_embed(e))
     QUEUES={'all':'Všechny cizí případy','appeals':'Odvolání k nezávislému posouzení','uncertain':'Zásahy k ověření','remedies':'Uznaná odvolání – náprava'}
     def read_rows(i,queue,page=1,before=None,case_id=None):
         scope={'target':i.user.id} if queue is None else {'queue':queue,'viewer':i.user.id}
@@ -289,7 +347,7 @@ def register(bot,guild,roles,store,embed,respond,check_guild):
                     modal.on_submit=submitted
                     await j.response.send_modal(modal)
                 btn.callback=review_modal;v.add_item(btn)
-        elif staff_view and not own and a and a['status']=='accepted' and not store.remedy(r['id']) and str(uid)!=r['actor']:
+        elif staff_view and not own and a and a['status']=='accepted' and r['kind'] in ('warning','timeout') and not store.remedy(r['id']) and str(uid)!=r['actor']:
             btn=discord.ui.Button(label='Dokončit nápravu',style=discord.ButtonStyle.primary,row=0)
             async def remedy_modal(j):
                 if j.user.id!=uid or not permitted(j):return await respond(j,'Tento přehled není dostupný.')
