@@ -33,10 +33,11 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
             c.permissions_for.return_value=discord.Permissions(view_channel=True);self.channels[cid]=c
         self.guild.get_channel=lambda cid:self.channels.get(cid)
         self.nav=AsyncMock()
+        self.verified=True
         async def respond(i,text):await i.response.send_message(text,ephemeral=True)
         self.view=register(self.bot,self.gobj,self.role_map,{'rules':200,'general':201},
             lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,
-            lambda i:i.guild.id==self.guild_id,self.nav)
+            lambda i:i.guild.id==self.guild_id,self.nav,member_verified=lambda g,m:self.verified)
 
     async def asyncTearDown(self):
         await self.client.close()
@@ -148,6 +149,19 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         other=self.interaction(user=self.make_member(11,[]))
         await view.children[0].callback(other)
         self.guild.fetch_roles.assert_not_awaited()
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_verification_gate_blocks_profile_and_roles_but_not_guide(self):
+        self.verified=False
+        for cmd in ('role','profil'):
+            i=self.interaction();await self.command(cmd,i)
+            self.assertNotIn('view',i.response.send_message.call_args.kwargs)
+        i=self.interaction();await self.command('zacni',i)
+        self.assertIn('embed',i.response.send_message.call_args.kwargs)
+    async def test_verification_revoked_after_role_preview(self):
+        i=self.interaction();view=await self.confirm_view(i)
+        self.verified=False
+        await view.children[0].callback(i)
         self.member.add_roles.assert_not_awaited()
 
     async def test_pending_at_fresh_fetch(self):

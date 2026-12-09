@@ -162,3 +162,18 @@ class VerificationServiceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class VerificationReadinessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_member_coverage_separates_humans_and_bots(self):
+        from unittest.mock import AsyncMock
+        from verification_service import member_coverage
+        rows=[{'user':{'id':str(uid),'bot':bot},'roles':ids,'pending':pending} for uid,bot,ids,pending in [
+            (1,False,[],False),(2,False,['20'],False),(3,False,['10'],False),(4,False,[],True),(5,False,[],False),(6,True,[],False)]]
+        g=SimpleNamespace(id=100,owner_id=1,_state=SimpleNamespace(http=SimpleNamespace(get_members=AsyncMock(return_value=rows))))
+        counts=await member_coverage(g,{10:None,20:None},{'Community':20,'Administrator':10})
+        self.assertEqual(counts,{'verified':1,'staff_or_owner':2,'pending':1,'unverified':1,'bots':1})
+        rows[-1]['roles']=['999']
+        with self.assertRaises(ValueError):await member_coverage(g,{10:None,20:None},{'Community':20})
+    async def test_missing_role_fails_closed(self):
+        from verification_service import gate_findings
+        self.assertTrue(gate_findings(100,{'Community':20},{},{},{100:None},{},None))

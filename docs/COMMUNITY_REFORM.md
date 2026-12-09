@@ -64,3 +64,6 @@ Preserve the existing audit and moderation category and all 17 individual audit 
 
 ## Member-facing UI iteration
 /cylab now uses native Components V2 rather than an embed with a separate control stack. Per-user navigation remains private, selected sections are recalculated on interaction, and direct service actions are checked against current access. Observatory and Security Radar automatic publications use a source-first branded card with explicit unknown severity, without changing audit webhooks, role notifications, publishing identities, receipt behavior or previously posted messages. Live desktop/mobile visual approval still pending.
+
+## Verification readiness, read-only
+The owner-only /overeni kontrola command checks actual mapped retained public channels (including suggestions, journal and opportunities), stored Community ACLs, native onboarding protected role bypasses and aggregate member coverage. No audit or archive changes. It does not activate the production gate. The profile/role UI now honors the verification gate even via persistent welcome buttons and rechecks fresh membership before mutation; the entry guide remains accessible.
