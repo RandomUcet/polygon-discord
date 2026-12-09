@@ -19,12 +19,13 @@ class DynamicVoice:
         self.lock=asyncio.Lock()
         self.none=discord.AllowedMentions.none()
         self.store.reset_observations()
+        self.verification_role=lambda:None
     def base_acl(self,g,locked=False,*,mode=None,owner_id=None,access=None):
         # Preserve legacy ACL shape for default public/locked rooms without explicit member rules.
         out={g.me:discord.PermissionOverwrite(view_channel=True,connect=True,move_members=True,manage_channels=True)}
         if mode is None and not access:
             if locked:out[g.default_role]=discord.PermissionOverwrite(connect=False)
-            return out
+            return self.gated_acl(g,out,private=False)
         effective=mode or ('locked' if locked else 'public')
         if effective=='private':
             out[g.default_role]=discord.PermissionOverwrite(view_channel=False,connect=False)
@@ -37,6 +38,13 @@ class DynamicVoice:
         for uid in (access or {}).get('deny',()):
             ow=discord.PermissionOverwrite(view_channel=False,connect=False) if effective=='private' else discord.PermissionOverwrite(connect=False)
             out[discord.Object(id=int(uid),type=discord.Member)]=ow
+        return self.gated_acl(g,out,private=effective=='private')
+    def gated_acl(self,g,out,*,private):
+        rid=self.verification_role()
+        if rid is not None:
+            ow=out.setdefault(g.default_role,discord.PermissionOverwrite())
+            ow.view_channel=False
+            if not private:out[discord.Object(id=rid,type=discord.Role)]=discord.PermissionOverwrite(view_channel=True)
         return out
     def settings_acl(self,g,settings):
         mode=settings['mode'];access=settings['access']

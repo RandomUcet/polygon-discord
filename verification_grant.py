@@ -25,6 +25,7 @@ class GrantPolicy:
     entry_channels:frozenset
     # (channel ID, allow bits, deny bits), including category and synced children.
     community_acl:tuple
+    dynamic_voice_category:int|None=None
 
     def checked_acl(self):
         acl={}
@@ -61,6 +62,11 @@ def check_channel_acl(channels,policy):
         for ow in raw:
             if ow.id==policy.role_id and ow.is_role():
                 if ch.id in observed:raise ValueError('Duplicitní ACL role Community.')
+                if (ch.id not in expected and policy.dynamic_voice_category is not None
+                        and getattr(ch,'category_id',None)==policy.dynamic_voice_category
+                        and isinstance(ch,discord.VoiceChannel) and (ow.allow,ow.deny)==(VIEW,0)
+                        and any(x.is_role() and x.id==policy.guild_id and x.deny&VIEW and not x.allow&VIEW for x in raw)):
+                    continue
                 observed[ch.id]=(ow.allow,ow.deny)
     if observed!=expected or not policy.entry_channels<=seen:
         raise ValueError('Oprávnění Community se změnila. Kontaktuj správce.')

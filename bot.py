@@ -162,7 +162,7 @@ class CYLAB(discord.Client):
     async def on_member_join(self, member):
         if AUDIT_MEMBERS:AUDIT.member_event(member,'member_join')
         await GUARD.join_with_attribution(member)
-        if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed:return
+        if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed or VERIFICATION.is_enabled():return
         try:
             ch=member.guild.get_channel(CHANNELS['general'])
             if isinstance(ch,discord.TextChannel):
@@ -1125,6 +1125,8 @@ DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_gui
 CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_verified)
 
 VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_verified)
+VERIFICATION.voice=VOICE
+VOICE.verification_role=lambda: (p.role_id if (p:=VERIFICATION.active_policy()) and p.dynamic_voice_category else None)
 VOICE.register()
 
 @tasks.loop(seconds=30)

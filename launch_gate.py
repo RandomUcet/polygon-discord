@@ -1,0 +1,176 @@
+"""Single owner action for the existing CYLAB public entry. Only mapped public ACLs."""
+import asyncio,copy
+import discord
+from core import MODERATION_STAFF
+from topology_migration import KEEP,_norm_overwrites,_build_discord_overwrites,effective_bits,_fetch_onboarding_safe,_plan_onboarding,_edit_onboarding,PROTECTED_ROLES
+from verification_grant import GrantPolicy,VIEW,check_channel_acl,raw_ids
+
+NONE=discord.AllowedMentions.none()
+READ=discord.Permissions(read_message_history=True,use_application_commands=True).value
+
+def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False):
+    cid=rm.get('Community')
+    role=roles.get(cid)
+    if not role or role.managed or role.permissions.value or role.position<=0 or gid not in roles or roles[gid].permissions.administrator:
+        raise ValueError('Role Community nebo @everyone není bezpečná.')
+    targets={k:cm.get(k) for k in sorted(KEEP)}
+    targets['panel']=sm.get('panel')
+    vc,ve=sm.get('voice_category'),sm.get('voice_entry')
+    if vc or ve:
+        if not vc or not ve:raise ValueError('Dynamic Voice nemá úplnou mapu.')
+        targets.update(voice_category=vc,voice_entry=ve)
+    if any(v is None or v not in channels for v in targets.values()) or len(set(targets.values()))!=len(targets):
+        raise ValueError('Chybí mapovaný veřejný kanál.')
+    if any(ch.guild.id!=gid or ch.id!=id or getattr(ch,'_overwrites',None) is None for id,ch in channels.items()):
+        raise ValueError('Neúplný seznam kanálů.')
+    if vc and (not isinstance(channels[vc],discord.CategoryChannel) or not isinstance(channels[ve],discord.VoiceChannel) or channels[ve].category_id!=vc):
+        raise ValueError('Mapa Dynamic Voice nesouhlasí.')
+    if any(isinstance(channels[v],discord.CategoryChannel) for k,v in targets.items() if k!='voice_category'):
+        raise ValueError('Mapa veřejného kanálu nesmí odkazovat na kategorii.')
+    # Never edit audit, internal or ticket channels (nor public categories other than the managed voice category).
+    known=set(targets.values())
+    staff={rm[k] for k in MODERATION_STAFF if k in rm}
+    staff|={rm[k] for k in ('Founder','Directorate') if k in rm}
+    changes=[];acl=[];expected={}
+    def row_change(rows,typ,id,allow=0,deny=0,clear=VIEW):
+        row=next((x for x in rows if x['type']==typ and x['id']==id),None)
+        if row is None:
+            row={'type':typ,'id':id,'allow':0,'deny':0};rows.append(row)
+        row['allow']=(row['allow']&~clear)|allow
+        row['deny']=(row['deny']&~clear)|deny
+    for key,id in targets.items():
+        ch=channels[id];before=_norm_overwrites(ch);after=copy.deepcopy(before)
+        entry=key=='welcome';always=key in ('rules','panel');paused=key=='labaccess' and not lab_enabled
+        voice=key in ('voice_category','voice_entry')
+        # Preserve non-visibility permissions, especially read-only publishers and voice controls.
+        row_change(after,'role',gid,allow=(VIEW|READ) if entry or always else 0,deny=0 if entry or always else VIEW,clear=(VIEW|READ) if entry or always else VIEW)
+        after=[x for x in after if not (x['type']=='role' and x['id']==cid)]
+        if entry:row_change(after,'role',cid,deny=VIEW)
+        elif not always and not paused:row_change(after,'role',cid,allow=VIEW)
+        if not voice:
+            for x in after:
+                if x['type']=='role' and x['id'] in (gid,cid):continue
+                if x['type']=='role' and x['id'] in staff:
+                    x['allow']|=VIEW;x['deny']&=~VIEW
+                elif x['type']=='member' and x['id']==bot_id:pass
+                else:
+                    # No side role or individual override may bypass public entry.
+                    x['allow']&=~VIEW;x['deny']&=~VIEW
+            if not always and not paused:
+                for sid in staff:row_change(after,'role',sid,allow=VIEW)
+        else:
+            # DynamicVoice's managed shape deliberately contains only bot/everyone/Community.
+            if any(x['id'] not in {gid,cid,bot_id} for x in after):raise ValueError('Dynamic Voice obsahuje vlastní ACL; nejprve ukonči vlastní konfiguraci vstupu.')
+        after=sorted([x for x in after if x['allow'] or x['deny']],key=lambda x:(x['type'],x['id']))
+        expected[id]=(entry or always,always or (not entry and not paused))
+        if before!=after:changes.append((id,before,after))
+        for x in after:
+            if x['type']=='role' and x['id']==cid:acl.append((id,x['allow'],x['deny']))
+    # Current managed temporary rooms keep their private/locked mode.
+    for id in voice_rooms:
+        if id not in channels or id in known or not vc or not isinstance(channels[id],discord.VoiceChannel) or channels[id].category_id!=vc:
+            raise ValueError('Nesouhlasí evidence dočasné hlasové místnosti.')
+        known.add(id);before=_norm_overwrites(channels[id]);after=copy.deepcopy(before)
+        private=any(x['type']=='role' and x['id']==gid and x['deny']&VIEW for x in before) and not any(x['type']=='role' and x['id']==cid and x['allow']&VIEW for x in before)
+        row_change(after,'role',gid,deny=VIEW)
+        if not private:row_change(after,'role',cid,allow=VIEW)
+        after=sorted([x for x in after if x['allow'] or x['deny']],key=lambda x:(x['type'],x['id']))
+        if before!=after:changes.append((id,before,after))
+    # Do not silently grant access outside the explicit public set.
+    for id,ch in channels.items():
+        if id in known:continue
+        rows=_norm_overwrites(ch)
+        if any(x['type']=='role' and x['id']==cid for x in rows):
+            raise ValueError('Community má oprávnění mimo veřejné kanály: '+ch.name)
+        if not isinstance(ch,discord.CategoryChannel) and any(discord.Permissions(effective_bits(gid,ids,roles,rows)).view_channel for ids in (set(),{cid})):
+            raise ValueError('Další veřejný kanál mimo známou mapu: '+ch.name)
+    policy=GrantPolicy(gid,owner,cid,frozenset({targets['welcome']}),tuple(sorted(acl)),vc)
+    policy.checked_acl()
+    for id,before,after in changes:
+        if id in expected:
+            pair=tuple(discord.Permissions(effective_bits(gid,ids,roles,after)).view_channel for ids in (set(),{cid}))
+            if pair!=expected[id]:raise ValueError('Přístup nelze nastavit: '+channels[id].name)
+    return policy,changes,expected
+
+async def ensure_panel(s,ch):
+    from verification_service import verification_panel_embed
+    mid=s.state.get('verification_panel')
+    e=verification_panel_embed(s.channels.get('rules'),s.state.get('panel'))
+    if mid:
+        try:m=await ch.fetch_message(mid)
+        except discord.NotFound:m=None
+        if m is not None:
+            if m.author.id!=s.bot.user.id or m.webhook_id is not None or len(m.embeds)!=1 or not (m.embeds[0].footer.text or '').startswith('CYLAB / OVĚŘENÍ PŘÍSTUPU'):
+                raise ValueError('Evidovaný panel nepatří ověřování.')
+            await m.edit(embed=e,view=s.panel_view(),allowed_mentions=NONE)
+            return m
+    m=await ch.send(embed=e,view=s.panel_view(),allowed_mentions=NONE)
+    s.state.put('verification_panel',m.id)
+    return m
+
+async def launch(s,i):
+    g=await s.bot.fetch_guild(s.guild_id)
+    if g.id!=s.guild_id or g.owner_id!=i.user.id:raise ValueError('Nesouhlasí vlastník serveru.')
+    owner=await g.fetch_member(i.user.id)
+    if owner.id!=i.user.id or owner.bot or owner.pending or owner.is_timed_out():raise ValueError('Vlastník není dostupný.')
+    roles={r.id:r for r in await g.fetch_roles()}
+    channels={c.id:c for c in await g.fetch_channels()}
+    me=await g.fetch_member(s.bot.user.id)
+    from verification_service import bot_grant_findings
+    findings=bot_grant_findings(g.id,s.roles,roles,me,s.bot.user.id)
+    if findings:raise ValueError(findings[0])
+    sm=s.state.data['objects']
+    voice_ids=[int(r['channel']) for r in s.voice.store.all() if r['channel']] if s.voice else []
+    policy,changes,expected=public_plan(g.id,g.owner_id,s.roles,s.channels,sm,roles,channels,s.bot.user.id,voice_rooms=voice_ids)
+    raw=await _fetch_onboarding_safe(g,timeout=90)
+    ob=_plan_onboarding(raw,s.roles,s.channels,sm)
+    if not ob['available']:raise ValueError('Discord Onboarding nelze načíst.')
+    # Disable the native wizard, but keep safe prompts and existing metadata. Rules screening is independent.
+    original=ob['before'];desired=copy.deepcopy(original);desired['enabled']=False
+    protected={s.roles[k] for k in PROTECTED_ROLES if k in s.roles}
+    for prompt in desired['prompts']:
+        for option in prompt['options']:
+            option['role_ids']=[rid for rid in option['role_ids'] if rid not in protected]
+        prompt['options']=[o for o in prompt['options'] if o['role_ids'] or o['channel_ids']]
+    desired['prompts']=[p for p in desired['prompts'] if p['options']]
+    old_mode=s.store.state();old_policy=s.store.load_policy()
+    await ensure_panel(s,channels[s.channels['welcome']])
+    applied=[];onboarding_changed=False
+    try:
+        if desired!=original:
+            onboarding_changed=True
+            await _edit_onboarding(g,desired,'CYLAB: jednotný vstup přes ověřovací panel')
+        check=_plan_onboarding(await _fetch_onboarding_safe(g,timeout=90),s.roles,s.channels,sm)
+        if not check['available'] or check['enabled'] or check['protected_role_bypasses']:
+            raise ValueError('Nativní onboarding se nepodařilo vypnout.')
+        # Publish access before enabling commands. A failed operation restores only changed ACLs.
+        for id,before,after in changes:
+            current=await g.fetch_channel(id)
+            if _norm_overwrites(current)==after:continue
+            if _norm_overwrites(current)!=before:raise ValueError('Oprávnění kanálu se mezitím změnila: '+current.name)
+            applied.append((id,before,after))
+            await current.edit(overwrites=_build_discord_overwrites(g,after,roles,g.id),reason='CYLAB: komunitní ověření')
+        fresh={c.id:c for c in await g.fetch_channels()}
+        check_channel_acl(fresh.values(),policy)
+        for id,pair in expected.items():
+            if id not in fresh or tuple(discord.Permissions(effective_bits(g.id,ids,roles,_norm_overwrites(fresh[id]))).view_channel for ids in (set(),{policy.role_id}))!=pair:
+                raise ValueError('Přístup nebyl potvrzen: '+str(id))
+        s.store.save_policy(policy,i.user.id)
+        s.store.set_mode(i.user.id,enabled=True,enforce_commands=True)
+    except Exception:
+        # Keep the existing mode and restore known changes only. Do not retry uncertain writes.
+        failures=[]
+        for id,before,after in reversed(applied):
+            try:
+                current=await g.fetch_channel(id)
+                if _norm_overwrites(current)==after:await current.edit(overwrites=_build_discord_overwrites(g,before,roles,g.id),reason='CYLAB: návrat vstupního nastavení')
+                elif _norm_overwrites(current)!=before:failures.append(id)
+            except Exception:failures.append(id)
+        if onboarding_changed:
+            try:await _edit_onboarding(g,original,'CYLAB: návrat onboardingu')
+            except Exception:failures.append('onboarding')
+        if old_policy is not None:s.store.save_policy(old_policy,i.user.id)
+        s.store.set_mode(i.user.id,enabled=bool(old_mode['enabled']),enforce_commands=bool(old_mode['enforce_commands']))
+        if failures:raise ValueError('Změna se nezdařila a některé návraty nelze potvrdit; vstupní panel a Desk zůstávají k dispozici.')
+        raise
+    return {'welcome':s.channels['welcome'],'changed':len(changes)}
