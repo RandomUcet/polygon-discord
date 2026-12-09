@@ -3,7 +3,8 @@ import sqlite3,time
 from pathlib import Path
 from dataclasses import dataclass
 
-ACTIONS={'warning':'Evidované varování','timeout':'Dočasné omezení komunikace','kick':'Vyloučení ze serveru','ban':'Zákaz vstupu na server'}
+ACTIONS={'warning':'Evidované varování','timeout':'Dočasné omezení komunikace','kick':'Vyloučení ze serveru','ban':'Zákaz vstupu na server','unmute':'Zrušení timeoutu','unban':'Zrušení zákazu vstupu'}
+REVERSALS=frozenset(('unmute','unban'))
 STATUS={'executing':'Čeká na ověření zásahu','applied':'Provedeno','uncertain':'Nutná ruční kontrola','not_applied':'Neprovedeno'}
 APPEALS={'pending':'Čeká na nezávislé posouzení','upheld':'Rozhodnutí potvrzeno','accepted':'Odvolání uznáno'}
 REMEDIES={'warning_invalidated':'Varování zneplatněno','timeout_inactive':'Ověřeno: člen již nemá aktivní timeout'}
@@ -39,11 +40,13 @@ def validate(actor,target,bot,owner,kind,minutes,active_timeout=False):
             raise ValueError('Chybí konkrétní oprávnění k zásahu.')
         if not (getattr(bot,kind) or bot.administrator) or bot.position<=target.position:
             raise ValueError('Bot nemá potřebné oprávnění nebo postavení.')
-    if kind=='timeout':
+    if kind in ('timeout','unmute'):
         if not (bot.moderate or bot.administrator) or bot.position<=target.position:
             raise ValueError('Bot nemá potřebné oprávnění nebo postavení.')
-        if active_timeout:
+        if kind=='timeout' and active_timeout:
             raise ValueError('Člen už má aktivní timeout. Tento nástroj jej nepřepisuje.')
+        if kind=='unmute' and not active_timeout:
+            raise ValueError('Člen nemá aktivní timeout.')
 
 class Moderation:
     def __init__(self,path):
@@ -101,6 +104,14 @@ class Moderation:
         except sqlite3.IntegrityError:
             raise ValueError('Pro tohoto člena už existuje neověřený zásah. Nejdříve jej prověř.') from None
         return self.get(cid)
+    def recorded_ban(self,target,reason):
+        # A non-owner can reverse only an applied ban issued by this bot.
+        if not isinstance(reason,str) or not reason.startswith('CYLAB case #'):return False
+        suffix=reason.removeprefix('CYLAB case #')
+        if not suffix.isascii() or not suffix.isdecimal() or len(suffix)>18:return False
+        row=self.db.execute("SELECT id FROM sanctions WHERE id=? AND target=? AND kind='ban' AND status='applied'",(int(suffix),str(target))).fetchone()
+        if row is None:return False
+        return not self.db.execute("SELECT 1 FROM sanctions WHERE target=? AND kind='unban' AND status='applied' AND id>? LIMIT 1",(str(target),row['id'])).fetchone()
     def finish(self,cid,confirmed):
         with self.db:
             row=self.get(cid)
@@ -128,7 +139,7 @@ class Moderation:
         try:
             with self.db:
                 row=self.get(cid)
-                if row['target']!=str(author) or row['status']!='applied':raise ValueError('Případ není dostupný pro odvolání.')
+                if row['target']!=str(author) or row['status']!='applied' or row['kind'] in REVERSALS:raise ValueError('Případ není dostupný pro odvolání.')
                 self.db.execute("INSERT INTO appeals(case_id,author,reason,status,created) VALUES(?,?,?,'pending',?)",(cid,str(author),reason,int(time.time())))
                 self.event(cid,author,'appeal_submitted')
         except sqlite3.IntegrityError:raise ValueError('K tomuto případu již existuje odvolání.') from None
@@ -149,7 +160,7 @@ class Moderation:
         return self.db.execute('SELECT COUNT(*) FROM moderation_ticket_links WHERE case_id=? AND active=1',(cid,)).fetchone()[0]
     def ticket_link_check(self,cid,ticket,actor,reporter,unlink=False):
         r=self.get(cid)
-        if str(actor) in (str(reporter),r['target']) or r['status']!='applied':
+        if str(actor) in (str(reporter),r['target']) or r['status']!='applied' or r['kind'] in REVERSALS:
             raise ValueError('Propojení vyžaduje nezávislého moderátora a evidovaný provedený zásah.')
         if type(ticket) is not int or ticket<=0:raise ValueError('Neplatná identita ticketu.')
         active=cid in self.ticket_links(ticket)

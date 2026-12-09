@@ -95,7 +95,7 @@ class FakeGuild:
         self.roles_by_id = {}
         self.channels_by_id = {}
         self.default_role = None
-        self.onboarding = None
+        self.onboarding_data = None
         self.bot_roles = []
         self.fail_on_role = None
         self.fail_on_channel = None
@@ -110,11 +110,11 @@ class FakeGuild:
     async def fetch_member(self, uid):
         return SimpleNamespace(id=uid, bot=(uid == self.bot_id), roles=list(self.bot_roles))
 
-    async def fetch_onboarding(self):
-        return self.onboarding
+    async def onboarding(self):
+        return self.onboarding_data
 
-    async def edit_onboarding(self, *, enabled, mode, default_channels, prompts, reason=None):
-        self.onboarding = {
+    async def edit_onboarding_exact(self, *, enabled, mode, default_channels, prompts, reason=None):
+        self.onboarding_data = {
             'enabled': enabled,
             'mode': mode,
             'default_channel_ids': [c.id for c in default_channels],
@@ -242,7 +242,7 @@ def build_realistic_fixture(*, with_onboarding_bypass=True, manager_extra_admin=
     if not with_onboarding_bypass:
         prompts[0]['options'] = [prompts[0]['options'][1]]
 
-    guild.onboarding = {
+    guild.onboarding_data = {
         'enabled': True,
         'mode': 0,
         'default_channel_ids': [channel_map['welcome'], channel_map['rules'], channel_map['intro'], channel_map['general']],
@@ -256,7 +256,7 @@ class TopologyMigrationTests(unittest.TestCase):
         guild, role_map, channel_map, state_map, _ = build_realistic_fixture()
         plan = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
             stage='stage1',
         )
         self.assertEqual(plan['status'], 'ready')
@@ -277,7 +277,7 @@ class TopologyMigrationTests(unittest.TestCase):
         guild, role_map, channel_map, state_map, _ = build_realistic_fixture(manager_extra_admin=True)
         plan = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
         )
         mgr = next(x for x in plan['role_changes'] if x['role'] == 'Community Manager')
         self.assertIn('administrator', mgr['remove'])
@@ -285,29 +285,79 @@ class TopologyMigrationTests(unittest.TestCase):
 
         # 2. Hierarchy inversion (Moderator >= Community Manager) blocks migration
         g_inv, rm, cm, sm, _ = build_realistic_fixture(hierarchy_inverted=True)
-        p_inv = plan_migration(g_inv.id, 130, rm, cm, sm, g_inv.roles_by_id, g_inv.channels_by_id, g_inv.onboarding)
+        p_inv = plan_migration(g_inv.id, 130, rm, cm, sm, g_inv.roles_by_id, g_inv.channels_by_id, g_inv.onboarding_data)
         self.assertEqual(p_inv['status'], 'blocked')
         self.assertTrue(any('governance_hierarchy_order' in b for b in p_inv['blockers']))
 
         # 3. Bot top role below Community Manager blocks migration
         g_low, rm, cm, sm, _ = build_realistic_fixture()
-        p_low = plan_migration(g_low.id, 10, rm, cm, sm, g_low.roles_by_id, g_low.channels_by_id, g_low.onboarding)
+        p_low = plan_migration(g_low.id, 10, rm, cm, sm, g_low.roles_by_id, g_low.channels_by_id, g_low.onboarding_data)
         self.assertEqual(p_low['status'], 'blocked')
         self.assertTrue(any('role_above_bot' in b for b in p_low['blockers']))
 
         # 4. Self-selected profile role with non-zero global permissions blocks migration
         g_prof, rm, cm, sm, _ = build_realistic_fixture()
         g_prof.roles_by_id[rm['Linux']].permissions = discord.Permissions(manage_channels=True)
-        p_prof = plan_migration(g_prof.id, 130, rm, cm, sm, g_prof.roles_by_id, g_prof.channels_by_id, g_prof.onboarding)
+        p_prof = plan_migration(g_prof.id, 130, rm, cm, sm, g_prof.roles_by_id, g_prof.channels_by_id, g_prof.onboarding_data)
         self.assertEqual(p_prof['status'], 'blocked')
         self.assertTrue(any('profile_role_escalation:Linux' in b for b in p_prof['blockers']))
 
+    def test_unavailable_onboarding_blocks_both_stages_and_no_mutation(self):
+        guild, rm, cm, sm, _ = build_realistic_fixture()
+        guild.onboarding_data = None
+        for stage in ('stage1','stage2'):
+            plan=plan_migration(guild.id,130,rm,cm,sm,guild.roles_by_id,guild.channels_by_id,None,stage=stage,existing_members_reviewed=True)
+            self.assertIn('native_onboarding_unavailable',plan['blockers'])
+            self.assertFalse(plan['stage2_gate_ready'])
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'backup.json'
+            async def go():
+                with self.assertRaises(ValueError):
+                    await apply_migration(guild,guild.owner_id,guild.bot_id,rm,cm,sm,path,expected_plan_hash='x')
+                with self.assertRaises(ValueError):
+                    await apply_migration(guild,guild.owner_id,guild.bot_id,rm,cm,sm,path,expected_plan_hash='x',stage='stage2',existing_members_reviewed=True)
+            asyncio.run(go())
+            self.assertFalse(path.exists())
+        self.assertEqual(guild.onboarding_edit_calls,0)
+    def test_public_onboarding_api_and_raw_ids_not_cached_resolution(self):
+        from topology_migration import _fetch_onboarding_safe,_plan_onboarding
+        guild,rm,cm,sm,_=build_realistic_fixture()
+        ob=SimpleNamespace(guild=guild,enabled=True,mode=discord.OnboardingMode.default,
+            default_channel_ids={cm['general'],cm['intro']},
+            default_channels=[SimpleNamespace(id=cm['general'])],
+            prompts=[SimpleNamespace(id=1,title='Test',type=discord.OnboardingPromptType.multiple_choice,
+                single_select=False,required=False,in_onboarding=True,options=[
+                    SimpleNamespace(id=2,title='Test',description=None,role_ids={rm['Community'],rm['Linux']},
+                        roles=[SimpleNamespace(id=rm['Linux'])],channel_ids={cm['intro'],cm['general']},
+                        channels=[SimpleNamespace(id=cm['general'])])])])
+        async def fetch():return ob
+        guild.onboarding=fetch
+        actual=asyncio.run(_fetch_onboarding_safe(guild))
+        self.assertIs(actual,ob)
+        plan=_plan_onboarding(actual,rm,cm,sm)
+        self.assertTrue(plan['community_bypass_detected'])
+        self.assertIn(cm['intro'],plan['before']['default_channel_ids'])
+        self.assertIn(cm['intro'],plan['before']['prompts'][0]['options'][0]['channel_ids'])
+    def test_missing_exact_writer_blocks_before_any_mutation(self):
+        guild,rm,cm,sm,_=build_realistic_fixture()
+        plan=plan_migration(guild.id,130,rm,cm,sm,guild.roles_by_id,guild.channels_by_id,guild.onboarding_data)
+        guild.edit_onboarding_exact=None
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'backup.json'
+            async def go():
+                with self.assertRaises(ValueError):
+                    await apply_migration(guild,guild.owner_id,guild.bot_id,rm,cm,sm,path,expected_plan_hash=plan['plan_hash'])
+            asyncio.run(go())
+            self.assertFalse(path.exists())
+        self.assertEqual(guild.onboarding_edit_calls,0)
+        self.assertTrue(all(r.edit_calls==0 for r in guild.roles_by_id.values()))
+        self.assertTrue(all(c.edit_calls==0 for c in guild.channels_by_id.values()))
     def test_native_onboarding_bypass_detection_cleanup_and_stage2_gate(self):
         guild, role_map, channel_map, state_map, _ = build_realistic_fixture(with_onboarding_bypass=True)
         # Stage 1 detects Community bypass and plans removal + channel retargeting
         p1 = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding, stage='stage1',
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data, stage='stage1',
         )
         self.assertTrue(p1['onboarding']['community_bypass_detected'])
         self.assertFalse(p1['stage2_gate_ready'])
@@ -329,7 +379,7 @@ class TopologyMigrationTests(unittest.TestCase):
         # Stage 2 MUST be strictly blocked while onboarding bypass is active, even if existing_members_reviewed=True
         p2_blocked = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
             stage='stage2', existing_members_reviewed=True,
         )
         self.assertEqual(p2_blocked['status'], 'blocked')
@@ -338,7 +388,7 @@ class TopologyMigrationTests(unittest.TestCase):
         # Stage 2 MUST also be blocked if onboarding bypass is gone but existing_members_reviewed=False
         g_clean, rm, cm, sm, _ = build_realistic_fixture(with_onboarding_bypass=False)
         p2_unreviewed = plan_migration(
-            g_clean.id, 130, rm, cm, sm, g_clean.roles_by_id, g_clean.channels_by_id, g_clean.onboarding,
+            g_clean.id, 130, rm, cm, sm, g_clean.roles_by_id, g_clean.channels_by_id, g_clean.onboarding_data,
             stage='stage2', existing_members_reviewed=False,
         )
         self.assertEqual(p2_unreviewed['status'], 'blocked')
@@ -346,7 +396,7 @@ class TopologyMigrationTests(unittest.TestCase):
 
         # Once bypass is removed AND existing_members_reviewed=True, Stage 2 becomes ready
         p2_ok = plan_migration(
-            g_clean.id, 130, rm, cm, sm, g_clean.roles_by_id, g_clean.channels_by_id, g_clean.onboarding,
+            g_clean.id, 130, rm, cm, sm, g_clean.roles_by_id, g_clean.channels_by_id, g_clean.onboarding_data,
             stage='stage2', existing_members_reviewed=True,
         )
         self.assertEqual(p2_ok['status'], 'ready')
@@ -369,7 +419,7 @@ class TopologyMigrationTests(unittest.TestCase):
         guild, role_map, channel_map, state_map, unmanaged_id = build_realistic_fixture()
         plan = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
         )
         self.assertEqual(plan['delete_count'], 0)
         self.assertEqual(plan['private_isolation_findings'], [])
@@ -395,7 +445,7 @@ class TopologyMigrationTests(unittest.TestCase):
         cylab_ch.overwrites[guild.roles_by_id[role_map['Community']]] = discord.PermissionOverwrite(view_channel=True)
         bad_plan = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
         )
         self.assertEqual(bad_plan['status'], 'blocked')
         self.assertTrue(any(f['channel_key'] == 'cylab' and f['issue'] == 'public_or_profile_role_granted_private_access' for f in bad_plan['private_isolation_findings']))
@@ -403,7 +453,7 @@ class TopologyMigrationTests(unittest.TestCase):
         # Also test missing @everyone view_channel=False on private ticket log
         g2, rm2, cm2, sm2, _ = build_realistic_fixture()
         g2.channels_by_id[sm2['ticketlog']].overwrites[g2.default_role] = discord.PermissionOverwrite(view_channel=True)
-        bad2 = plan_migration(g2.id, 130, rm2, cm2, sm2, g2.roles_by_id, g2.channels_by_id, g2.onboarding)
+        bad2 = plan_migration(g2.id, 130, rm2, cm2, sm2, g2.roles_by_id, g2.channels_by_id, g2.onboarding_data)
         self.assertEqual(bad2['status'], 'blocked')
         self.assertTrue(any(f['channel_key'] == 'ticketlog' and f['issue'] == 'missing_everyone_view_deny' for f in bad2['private_isolation_findings']))
 
@@ -413,11 +463,11 @@ class TopologyMigrationTests(unittest.TestCase):
             orig_unmanaged_ows = _norm_overwrites(guild.channels_by_id[unmanaged_id])
             orig_cylab_ows = _norm_overwrites(guild.channels_by_id[channel_map['cylab']])
             orig_mgr_mask = guild.roles_by_id[role_map['Community Manager']].permissions.value
-            orig_ob = json.loads(json.dumps(guild.onboarding))
+            orig_ob = json.loads(json.dumps(guild.onboarding_data))
 
             plan = plan_migration(
                 guild.id, 130, role_map, channel_map, state_map,
-                guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+                guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
             )
             with tempfile.TemporaryDirectory() as tmp:
                 bpath = Path(tmp) / 'migration-backup.json'
@@ -463,7 +513,7 @@ class TopologyMigrationTests(unittest.TestCase):
                 # Repeat-run safety (idempotency): re-plan shows 0 changes, re-apply makes 0 Discord writes
                 plan2 = plan_migration(
                     guild.id, 130, role_map, channel_map, state_map,
-                    guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+                    guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
                 )
                 self.assertEqual(plan2['status'], 'already_current')
                 self.assertEqual(plan2['changes_count'], 0)
@@ -493,7 +543,7 @@ class TopologyMigrationTests(unittest.TestCase):
                 self.assertEqual(rb['status'], 'rolled_back')
                 self.assertTrue(rb['restored_onboarding'])
                 self.assertEqual(guild.roles_by_id[role_map['Community Manager']].permissions.value, orig_mgr_mask)
-                self.assertEqual(guild.onboarding, plan['onboarding']['before'])
+                self.assertEqual(guild.onboarding_data, plan['onboarding']['before'])
 
                 rec_after_rb = await reconcile_migration(guild, bpath)
                 self.assertEqual(rec_after_rb['onboarding'], 'still_original')
@@ -510,7 +560,7 @@ class TopologyMigrationTests(unittest.TestCase):
             guild.fail_on_channel = fail_cid
             plan = plan_migration(
                 guild.id, 130, role_map, channel_map, state_map,
-                guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+                guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
             )
             with tempfile.TemporaryDirectory() as tmp:
                 bpath = Path(tmp) / 'partial-backup.json'
@@ -564,13 +614,102 @@ class TopologyMigrationTests(unittest.TestCase):
 
         plan = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
         )
         summary = format_plan_summary(plan)
         self.assertIn('CYLAB 3.0.1', summary)
         self.assertIn('Smazání: 0', summary)
         self.assertIn('Community Manager', summary)
         self.assertIn('Fáze 2 (ověřovací brána): BLOKOVÁNO', summary)
+
+    def test_discord_http_exact_onboarding_preserves_ids_emojis_and_compact_hiding(self):
+        async def run():
+            guild, role_map, channel_map, state_map, _ = build_realistic_fixture(with_onboarding_bypass=True)
+            # Attach custom emoji metadata to surviving onboarding option AND use real HTTPClient wire path (no edit_onboarding_exact shortcut!)
+            guild.onboarding_data['prompts'][0]['options'][1]['emoji_id'] = '123456789012345678'
+            guild.onboarding_data['prompts'][0]['options'][1]['emoji_name'] = 'cylab_y'
+            guild.onboarding_data['prompts'][0]['options'][1]['emoji_animated'] = False
+            guild.edit_onboarding_exact = None
+
+            wire_store = {'data': json.loads(json.dumps(guild.onboarding_data))}
+            wire_calls = []
+
+            async def get_guild_onboarding(gid):
+                return json.loads(json.dumps(wire_store['data']))
+
+            async def edit_guild_onboarding(gid, *, prompts, default_channel_ids, enabled, mode, reason):
+                wire_calls.append({'prompts': prompts, 'default_channel_ids': default_channel_ids, 'enabled': enabled, 'mode': mode})
+                wire_store['data'] = {
+                    'guild_id': str(gid),
+                    'enabled': enabled,
+                    'mode': mode,
+                    'default_channel_ids': default_channel_ids,
+                    'prompts': prompts,
+                }
+
+            guild._state = SimpleNamespace(http=SimpleNamespace(
+                get_guild_onboarding=get_guild_onboarding,
+                edit_guild_onboarding=edit_guild_onboarding,
+            ))
+
+            # Compact mode ACTUALLY hides obsolete 11 channels (archive_hidden) + optional secondary channels!
+            plan = plan_migration(
+                guild.id, 130, role_map, channel_map, state_map,
+                guild.roles_by_id, guild.channels_by_id, wire_store['data'],
+                stage='stage1', compact=True, hide_secondary=True, lab_enabled=False,
+            )
+            self.assertEqual(plan['status'], 'ready')
+            hidden = [c for c in plan['channel_changes'] if c['kind'] == 'archive_hidden']
+            self.assertEqual(len(hidden), 11)
+            sec_hidden = [c for c in plan['channel_changes'] if c['kind'] == 'secondary_hidden']
+            self.assertEqual(len(sec_hidden), 3)
+            # Verify view_channel is denied on hidden obsolete channels
+            ev_ow = next(o for o in hidden[0]['after_overwrites'] if o['id'] == guild.id)
+            self.assertTrue(discord.Permissions(ev_ow['deny']).view_channel)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                bpath = Path(tmp) / 'http-exact-backup.json'
+                res = await apply_migration(
+                    guild, actor_id=guild.owner_id, bot_id=guild.bot_id,
+                    role_map=role_map, channel_map=channel_map, state_map=state_map,
+                    backup_path=bpath, expected_plan_hash=plan['plan_hash'],
+                    stage='stage1', compact=True, hide_secondary=True, lab_enabled=False,
+                )
+                self.assertEqual(res['status'], 'applied')
+                self.assertEqual(len(wire_calls), 1)
+                # Exact prompt ID, option ID, and emoji metadata preserved as Discord wire strings!
+                sent_prompt = wire_calls[0]['prompts'][0]
+                self.assertEqual(sent_prompt['id'], '1')
+                self.assertEqual(len(sent_prompt['options']), 1)  # Community bypass option removed
+                kept_opt = sent_prompt['options'][0]
+                self.assertEqual(kept_opt['id'], '12')
+                self.assertEqual(kept_opt['emoji_id'], '123456789012345678')
+                self.assertEqual(kept_opt['emoji_name'], 'cylab_y')
+                self.assertEqual(kept_opt['emoji_animated'], False)
+
+                # Stage 2 now applies cleanly when verification_active=True AND existing_members_reviewed=True
+                p2 = plan_migration(
+                    guild.id, 130, role_map, channel_map, state_map,
+                    guild.roles_by_id, guild.channels_by_id, wire_store['data'],
+                    stage='stage2', existing_members_reviewed=True, compact=True, lab_enabled=False, owner_id=guild.owner_id,
+                )
+                self.assertEqual(p2['status'], 'ready')
+                res2 = await apply_migration(
+                    guild, actor_id=guild.owner_id, bot_id=guild.bot_id,
+                    role_map=role_map, channel_map=channel_map, state_map=state_map,
+                    backup_path=Path(tmp) / 'stage2-backup.json', expected_plan_hash=p2['plan_hash'],
+                    stage='stage2', existing_members_reviewed=True, verification_active=True,
+                    compact=True, lab_enabled=False,
+                )
+                self.assertEqual(res2['status'], 'applied')
+
+                # Rollback Stage 1 restores exact pre-change onboarding including Community option & emojis!
+                rb = await rollback_migration(guild, actor_id=guild.owner_id, backup_path=bpath)
+                self.assertEqual(rb['status'], 'rolled_back')
+                self.assertTrue(rb['restored_onboarding'])
+                self.assertEqual(len(wire_store['data']['prompts'][0]['options']), 2)
+
+        asyncio.run(run())
 
     def test_compact_topology_paused_open_lab_grant_policy_and_overwrite_audit(self):
         # 1. Compact launch topology sits squarely in 9-12 primary visible channels
@@ -583,7 +722,7 @@ class TopologyMigrationTests(unittest.TestCase):
         guild, role_map, channel_map, state_map, _ = build_realistic_fixture(with_onboarding_bypass=False)
         plan = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
             stage='stage2', existing_members_reviewed=True,
             lab_enabled=False, compact=True, owner_id=guild.owner_id,
         )
@@ -616,7 +755,7 @@ class TopologyMigrationTests(unittest.TestCase):
         self.assertTrue(any(f['issue'] == 'member_overwrite_defeats_entry_hide' for f in findings))
         blocked = plan_migration(
             guild.id, 130, role_map, channel_map, state_map,
-            guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+            guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
             stage='stage2', existing_members_reviewed=True,
             lab_enabled=False, compact=True, owner_id=guild.owner_id,
         )
@@ -642,7 +781,7 @@ class TopologyMigrationTests(unittest.TestCase):
             guild.roles_by_id[role_map['Founder']].color = discord.Color(0xE5B968)
             plan = plan_migration(
                 guild.id, 130, role_map, channel_map, state_map,
-                guild.roles_by_id, guild.channels_by_id, guild.onboarding,
+                guild.roles_by_id, guild.channels_by_id, guild.onboarding_data,
                 include_role_colors=True,
             )
             self.assertTrue(any(c['role'] == 'Founder' and c['after_color'] == 0xF16521 for c in plan['role_color_changes']))

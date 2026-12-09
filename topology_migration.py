@@ -491,6 +491,27 @@ def _plan_onboarding(onboarding, role_map, channel_map, state_map):
         if src_id and dst_id:
             redirect_id_map[int(src_id)] = int(dst_id)
 
+    def _opt_emoji_dict(o):
+        """Extract exact emoji metadata from either a raw Discord dict or discord.OnboardingPromptOption."""
+        if isinstance(o, dict):
+            em = o.get('emoji') if isinstance(o.get('emoji'), dict) else {}
+            eid = o.get('emoji_id') if o.get('emoji_id') is not None else em.get('id')
+            ename = o.get('emoji_name') if o.get('emoji_name') is not None else em.get('name')
+            eanim = o.get('emoji_animated') if o.get('emoji_animated') is not None else em.get('animated')
+        else:
+            em = getattr(o, 'emoji', None)
+            eid = getattr(em, 'id', None) if em is not None else None
+            ename = getattr(em, 'name', None) if em is not None else None
+            eanim = getattr(em, 'animated', None) if em is not None else None
+        out = {}
+        if eid is not None:
+            out['emoji_id'] = str(eid)
+        if ename is not None:
+            out['emoji_name'] = str(ename)
+        if eanim is not None:
+            out['emoji_animated'] = bool(eanim)
+        return out
+
     def _serialize_onboarding(ob):
         if isinstance(ob, dict):
             return {
@@ -512,6 +533,7 @@ def _plan_onboarding(onboarding, role_map, channel_map, state_map):
                                 'description': o.get('description'),
                                 'role_ids': [int(r) for r in o.get('role_ids', ())],
                                 'channel_ids': [int(c) for c in o.get('channel_ids', ())],
+                                **_opt_emoji_dict(o),
                             }
                             for o in p.get('options', ())
                         ],
@@ -519,11 +541,11 @@ def _plan_onboarding(onboarding, role_map, channel_map, state_map):
                     for p in ob.get('prompts', ())
                 ],
             }
-        # discord.Onboarding object
+        # discord.Onboarding object (discord.py 2.7.1)
         return {
             'enabled': bool(getattr(ob, 'enabled', False)),
             'mode': int(getattr(getattr(ob, 'mode', 0), 'value', getattr(ob, 'mode', 0))),
-            'default_channel_ids': [int(getattr(c, 'id', c)) for c in getattr(ob, 'default_channels', ()) or getattr(ob, 'default_channel_ids', ())],
+            'default_channel_ids': sorted(int(c) for c in ob.default_channel_ids),
             'prompts': [
                 {
                     'id': int(p.id) if getattr(p, 'id', None) is not None else None,
@@ -537,8 +559,9 @@ def _plan_onboarding(onboarding, role_map, channel_map, state_map):
                             'id': int(o.id) if getattr(o, 'id', None) is not None else None,
                             'title': str(getattr(o, 'title', '')),
                             'description': getattr(o, 'description', None),
-                            'role_ids': [int(getattr(r, 'id', r)) for r in getattr(o, 'roles', ()) or getattr(o, 'role_ids', ())],
-                            'channel_ids': [int(getattr(c, 'id', c)) for c in getattr(o, 'channels', ()) or getattr(o, 'channel_ids', ())],
+                            'role_ids': sorted(int(r) for r in o.role_ids),
+                            'channel_ids': sorted(int(c) for c in o.channel_ids),
+                            **_opt_emoji_dict(o),
                         }
                         for o in getattr(p, 'options', ())
                     ],
@@ -637,6 +660,7 @@ def plan_migration(
     catalog_path=None,
     lab_enabled=True,
     compact=False,
+    hide_secondary=False,
     include_role_colors=False,
     owner_id=None,
 ):
@@ -746,6 +770,8 @@ def plan_migration(
 
     # 4. Native Discord Onboarding audit & cleanup plan.
     onboarding_plan = _plan_onboarding(onboarding, role_map, channel_map, state_map)
+    if not onboarding_plan['available']:
+        blockers.append('native_onboarding_unavailable')
 
     # 5. Channel consolidation (11 archive/redirect channels -> read-only, preserve history, never delete).
     mapped_public_summary = []
@@ -777,17 +803,37 @@ def plan_migration(
         is_voice = isinstance(src, discord.VoiceChannel) or getattr(src, 'type', None) == discord.ChannelType.voice
         deny_bits = ARCHIVE_VOICE_DENY if is_voice else ARCHIVE_TEXT_DENY
         deny_mask = _perm_mask(deny_bits)
+        view_bit = _perm_mask(('view_channel',))
         before_ows = _norm_overwrites(src)
-        # Update only @everyone (guild_id) overwrite: deny posting/connecting while preserving read history.
         after_map = {(o['type'], o['id']): dict(o) for o in before_ows}
         ev = after_map.get(('role', guild_id), {'id': guild_id, 'type': 'role', 'allow': 0, 'deny': 0})
-        new_allow = ev['allow'] & ~deny_mask
-        new_deny = ev['deny'] | deny_mask
-        after_map[('role', guild_id)] = {'id': guild_id, 'type': 'role', 'allow': new_allow, 'deny': new_deny}
+        if compact:
+            # Compact mode ACTUALLY hides obsolete channels from ordinary members (never deleting IDs or history).
+            full_deny = deny_mask | view_bit
+            after_map[('role', guild_id)] = {
+                'id': guild_id, 'type': 'role',
+                'allow': ev['allow'] & ~full_deny,
+                'deny': ev['deny'] | full_deny,
+            }
+            cid_comm = role_map.get('Community')
+            if cid_comm and ('role', cid_comm) in after_map:
+                cm = after_map[('role', cid_comm)]
+                cm['allow'] = cm['allow'] & ~view_bit
+                if cm['allow'] == 0 and cm['deny'] == 0:
+                    del after_map[('role', cid_comm)]
+            change_kind = 'archive_hidden'
+        else:
+            # Legacy non-compact mode: read-only while preserving view & read_message_history.
+            after_map[('role', guild_id)] = {
+                'id': guild_id, 'type': 'role',
+                'allow': ev['allow'] & ~deny_mask,
+                'deny': ev['deny'] | deny_mask,
+            }
+            change_kind = 'archive_readonly'
         after_ows = sorted(after_map.values(), key=lambda x: (x['type'], x['id']))
         if after_ows != before_ows:
             channel_changes.append({
-                'kind': 'archive_readonly',
+                'kind': change_kind,
                 'key': src_key,
                 'id': src.id,
                 'name': getattr(src, 'name', ''),
@@ -797,6 +843,39 @@ def plan_migration(
                 'after_overwrites': after_ows,
                 'redirect_notice': redirect_notice(src_key, dst_key, dst.id),
             })
+
+    # 5a2. Optional compact hiding of secondary service endpoints (suggestions, journal, opportunities) without deleting IDs/webhooks.
+    if compact and hide_secondary:
+        view_bit = _perm_mask(('view_channel',))
+        cid_comm = role_map.get('Community')
+        for skey in sorted(SECONDARY_SERVICE_KEYS):
+            scid = channel_map.get(skey)
+            sch = channels.get(scid)
+            if sch is None:
+                continue
+            before_ows = _norm_overwrites(sch)
+            after_map = {(o['type'], o['id']): dict(o) for o in before_ows}
+            ev = after_map.get(('role', guild_id), {'id': guild_id, 'type': 'role', 'allow': 0, 'deny': 0})
+            after_map[('role', guild_id)] = {
+                'id': guild_id, 'type': 'role',
+                'allow': ev['allow'] & ~view_bit,
+                'deny': ev['deny'] | view_bit,
+            }
+            if cid_comm and ('role', cid_comm) in after_map:
+                cm = after_map[('role', cid_comm)]
+                cm['allow'] = cm['allow'] & ~view_bit
+                if cm['allow'] == 0 and cm['deny'] == 0:
+                    del after_map[('role', cid_comm)]
+            after_ows = sorted(after_map.values(), key=lambda x: (x['type'], x['id']))
+            if after_ows != before_ows:
+                channel_changes.append({
+                    'kind': 'secondary_hidden',
+                    'key': skey,
+                    'id': sch.id,
+                    'name': getattr(sch, 'name', ''),
+                    'before_overwrites': before_ows,
+                    'after_overwrites': after_ows,
+                })
 
     # 5b. Open Lab service pause/hide when lab_enabled=False (never deletes channel, webhook or history).
     if not lab_enabled:
@@ -851,6 +930,8 @@ def plan_migration(
         guild_id, role_map, channel_map, state_map, channels, compact=compact, lab_enabled=lab_enabled,
     )
     stage2_gate_blockers = []
+    if not onboarding_plan['available']:
+        stage2_gate_blockers.append('native_onboarding_unavailable')
     if onboarding_plan['community_bypass_detected'] or onboarding_plan['protected_role_bypasses']:
         stage2_gate_blockers.append('native_onboarding_self_assigns_community_or_protected_role')
     if not existing_members_reviewed:
@@ -1010,26 +1091,114 @@ def _build_discord_overwrites(guild, raw_list, roles, guild_id):
     return out
 
 
+def onboarding_wire_payload(state_dict):
+    """Build exact Discord PUT /guilds/{id}/onboarding payload preserving prompt IDs, option IDs and emojis.
+
+    discord.py 2.7.1 Guild.edit_onboarding() drops option IDs and overwrites prompt IDs with 0..N;
+    this wire payload preserves exact snowflakes and emoji metadata via HTTPClient.edit_guild_onboarding().
+    """
+    prompts_wire = []
+    for p in state_dict['prompts']:
+        opts_wire = []
+        for o in p['options']:
+            opt_payload = {
+                'title': str(o['title']),
+                'description': o.get('description'),
+                'channel_ids': [str(int(c)) for c in o.get('channel_ids', ())],
+                'role_ids': [str(int(r)) for r in o.get('role_ids', ())],
+            }
+            if o.get('id') is not None:
+                opt_payload['id'] = str(int(o['id']))
+            if o.get('emoji_id') is not None:
+                opt_payload['emoji_id'] = str(o['emoji_id'])
+            if o.get('emoji_name') is not None:
+                opt_payload['emoji_name'] = str(o['emoji_name'])
+            if o.get('emoji_animated') is not None:
+                opt_payload['emoji_animated'] = bool(o['emoji_animated'])
+            opts_wire.append(opt_payload)
+        p_payload = {
+            'title': str(p['title']),
+            'type': int(p.get('type', 0)),
+            'single_select': bool(p.get('single_select', False)),
+            'required': bool(p.get('required', False)),
+            'in_onboarding': bool(p.get('in_onboarding', True)),
+            'options': opts_wire,
+        }
+        if p.get('id') is not None:
+            p_payload['id'] = str(int(p['id']))
+        prompts_wire.append(p_payload)
+    return {
+        'enabled': bool(state_dict['enabled']),
+        'mode': int(state_dict['mode']),
+        'default_channel_ids': [str(int(c)) for c in state_dict['default_channel_ids']],
+        'prompts': prompts_wire,
+    }
+
+
+def _has_exact_onboarding_writer(guild):
+    if callable(getattr(guild, 'edit_onboarding_exact', None)):
+        return True
+    http = getattr(getattr(guild, '_state', None), 'http', None)
+    return callable(getattr(http, 'edit_guild_onboarding', None))
+
+
 async def _fetch_onboarding_safe(guild):
-    fn = getattr(guild, 'fetch_onboarding', None)
-    if fn is None:
+    """Fetch native onboarding preserving raw IDs and emoji metadata (discord.py 2.7.1)."""
+    # Prefer raw REST wire JSON from discord.py HTTPClient so exact option IDs & emoji fields survive.
+    http = getattr(getattr(guild, '_state', None), 'http', None)
+    raw_fn = getattr(http, 'get_guild_onboarding', None)
+    if callable(raw_fn):
+        try:
+            data = await asyncio.wait_for(raw_fn(guild.id), timeout=15)
+            if isinstance(data, dict) and {'enabled', 'mode', 'default_channel_ids', 'prompts'} <= data.keys():
+                if 'guild_id' in data and int(data['guild_id']) != int(guild.id):
+                    return None
+                return data
+        except (discord.HTTPException, asyncio.TimeoutError, AttributeError, TypeError, ValueError):
+            return None
+    # Fallback to discord.Guild.onboarding() (real discord.py >=2.6 or test double).
+    fn = getattr(guild, 'onboarding', None)
+    if not callable(fn):
         return None
     try:
-        return await asyncio.wait_for(fn(), timeout=15)
-    except (discord.HTTPException, asyncio.TimeoutError, AttributeError):
+        result = await asyncio.wait_for(fn(), timeout=15)
+        if isinstance(result, dict):
+            return result if {'enabled', 'mode', 'default_channel_ids', 'prompts'} <= result.keys() else None
+        if result is None or result.guild.id != guild.id:
+            return None
+        return result
+    except (discord.HTTPException, asyncio.TimeoutError, AttributeError, TypeError):
         return None
 
 
 async def _edit_onboarding(guild, state_dict, reason):
-    """Apply onboarding configuration via guild.edit_onboarding (discord.py 2.7+) or injected adapter."""
-    fn = getattr(guild, 'edit_onboarding', None)
-    if fn is None:
-        raise RuntimeError('Tento klient nepodporuje edit_onboarding.')
-    await asyncio.wait_for(fn(
-        enabled=state_dict['enabled'],
-        mode=state_dict['mode'],
-        default_channels=[discord.Object(id=cid) for cid in state_dict['default_channel_ids']],
-        prompts=state_dict['prompts'],
+    """Exact ID- and emoji-preserving native onboarding writer for discord.py 2.7.1.
+
+    Uses injected `guild.edit_onboarding_exact` (tests) or `guild._state.http.edit_guild_onboarding`
+    sending exact string snowflakes and emoji metadata via PUT /guilds/{id}/onboarding.
+    NEVER calls `Guild.edit_onboarding()` which strips option IDs and recreates prompts.
+    """
+    fn = getattr(guild, 'edit_onboarding_exact', None)
+    if callable(fn):
+        await asyncio.wait_for(fn(
+            enabled=state_dict['enabled'],
+            mode=state_dict['mode'],
+            default_channels=[discord.Object(id=cid) for cid in state_dict['default_channel_ids']],
+            prompts=state_dict['prompts'],
+            reason=reason,
+        ), timeout=20)
+        return
+    http = getattr(getattr(guild, '_state', None), 'http', None)
+    raw_edit = getattr(http, 'edit_guild_onboarding', None)
+    if not callable(raw_edit):
+        raise RuntimeError('Chybí ověřený adaptér zachovávající ID a metadata onboardingu.')
+    wire = onboarding_wire_payload(state_dict)
+    await asyncio.wait_for(raw_edit(
+        guild.id,
+        prompts=wire['prompts'],
+        default_channel_ids=wire['default_channel_ids'],
+        enabled=wire['enabled'],
+        mode=wire['mode'],
         reason=reason,
     ), timeout=20)
 
@@ -1046,13 +1215,18 @@ async def apply_migration(
     expected_plan_hash,
     stage='stage1',
     existing_members_reviewed=False,
+    verification_active=False,
     apply_onboarding=True,
     catalog_path=None,
     lab_enabled=True,
     compact=False,
+    hide_secondary=False,
     include_role_colors=False,
 ):
     """Owner-only, fresh-state validated, backup-first migration executor with readback verification."""
+    # Stage 2 requires explicit verification runtime activation AND existing-member review!
+    if stage == 'stage2' and not verification_active:
+        raise ValueError('Ověřovací brána zatím není aktivována v runtime; fáze 2 je pouze náhled.')
     # 1. Fresh guild / owner / role / channel / onboarding snapshot.
     fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
     fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
@@ -1068,10 +1242,13 @@ async def apply_migration(
         fresh_roles, fresh_channels, onboarding,
         stage=stage, existing_members_reviewed=existing_members_reviewed,
         catalog_path=catalog_path, lab_enabled=lab_enabled,
-        compact=compact, include_role_colors=include_role_colors, owner_id=guild.owner_id,
+        compact=compact, hide_secondary=hide_secondary,
+        include_role_colors=include_role_colors, owner_id=guild.owner_id,
     )
     if plan['blockers']:
         raise ValueError('Migrace je blokována: ' + '; '.join(plan['blockers']))
+    if plan['onboarding']['changes'] and (not apply_onboarding or not _has_exact_onboarding_writer(guild)):
+        raise ValueError('Nejprve je nutné bezpečně sjednotit nativní onboarding. Žádné změny nebyly provedeny.')
     if plan['plan_hash'] != expected_plan_hash:
         raise ValueError('Stav serveru se od náhledu změnil (nesouhlasí plan_hash). Vytvoř nový náhled.')
     if plan['changes_count'] == 0:
@@ -1110,7 +1287,7 @@ async def apply_migration(
             # Readback verification
             checked_ob = await _fetch_onboarding_safe(guild)
             recheck = _plan_onboarding(checked_ob, role_map, channel_map, state_map)
-            if recheck['community_bypass_detected'] or recheck['protected_role_bypasses']:
+            if not recheck['available'] or recheck['before'] != plan['onboarding']['after'] or recheck['community_bypass_detected'] or recheck['protected_role_bypasses']:
                 step['status'] = 'uncertain'
                 _write_private(backup_path, backup)
                 raise RuntimeError('Readback onboardingu nepotvrdil odstranění obejití rolí.')
@@ -1277,6 +1454,8 @@ async def rollback_migration(guild, actor_id, backup_path):
     fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
     fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
 
+    if backup.get('onboarding') and backup['onboarding'].get('before') and not _has_exact_onboarding_writer(guild):
+        raise ValueError('Vrácení onboardingu vyžaduje ověřený adaptér; žádné změny nebyly provedeny.')
     restored_roles = 0
     restored_role_colors = 0
     restored_channels = 0
@@ -1313,6 +1492,10 @@ async def rollback_migration(guild, actor_id, backup_path):
 
     if backup.get('onboarding') and backup['onboarding'].get('before'):
         await _edit_onboarding(guild, backup['onboarding']['before'], 'CYLAB 3.0.1: vrácení onboardingu ze zálohy')
+        checked_ob = await _fetch_onboarding_safe(guild)
+        recheck = _plan_onboarding(checked_ob, {}, {}, {})
+        if not recheck['available'] or recheck['before'] != backup['onboarding']['before']:
+            raise RuntimeError('Readback vrácení onboardingu nepotvrdil původní stav.')
         restored_onboarding = True
 
     return {

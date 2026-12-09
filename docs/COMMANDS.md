@@ -26,9 +26,9 @@ Většina běžných funkcí CYLAB je dostupná přímo tlačítky v panelech a 
 | Příkaz | Účel |
 |---|---|
 | `/moderace centrum` | Přehled fronty případů, odvolání a rychlých akcí |
-| `/moderace warn`, `mute`, `kick`, `ban` | Přímé moderátorské zásahy s čerstvou kontrolou oprávnění, důvodem a potvrzením *(legacy: `/moderace zasah`)* |
+| `/moderace warn`, `mute`, `unmute`, `kick`, `ban`, `unban` | Přímé moderátorské zásahy s čerstvou kontrolou oprávnění, důvodem a potvrzením *(legacy: `/moderace zasah`)* |
 | `/moderace fronta`, `detail`, `historie`, `posoudit`, `naprava`, `overit` | Správa případů, odvolání a náprav |
-| Kontextové menu **Moderace · přehled člena** | Pouze čtení: nedávná historie člena a rychlý odkaz na `/moderace` |
+| Kontextové menu **Moderace člena** | Warn, Mute, Unmute, Kick, Ban a historie; změny vyžadují důvod a potvrzení |
 | `/guard fronta`, `stav`, `detail`, `pravidla`, `ochrana` | Natívní ochrana komunity a incidenty |
 | `/ticket-fronta`, `/desk prehled`, `/ticket-prevzit`, `/ticket-stav` | Fronta a řízení Community Desku |
 | `/prehledy moderace` | Pracovní souhrn moderace a podpory |
