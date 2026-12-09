@@ -31,10 +31,13 @@ class GrantPolicy:
         for cid,allow,deny in self.community_acl:
             if cid in acl or type(cid) is not int or cid<=0 or type(allow) is not int or type(deny) is not int:
                 raise ValueError('Nejednoznačná politika přístupu.')
-            if deny or allow<0 or allow&~MEMBER_BITS or not allow&VIEW:
+            # Verified members lose access only to explicitly designated entry-only channels.
+            if cid in self.entry_channels:
+                if allow!=0 or deny!=VIEW:raise ValueError('Vstupní ACL smí pouze skrýt ověřovací kanál.')
+            elif deny or allow<0 or allow&~MEMBER_BITS or not allow&VIEW:
                 raise ValueError('Role Community nesmí obsahovat privilegované ACL.')
             acl[cid]=(allow,deny)
-        if not acl or not self.entry_channels or self.entry_channels&acl.keys():
+        if not self.entry_channels or not (acl.keys()-self.entry_channels):
             raise ValueError('Chybí schválené oddělení vstupu a komunity.')
         return acl
 

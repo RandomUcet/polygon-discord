@@ -62,6 +62,14 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
         self.s.policy=lambda:old if not self.g.fetch_channels.await_count else None
         with self.assertRaises(ValueError):await self.s(self.i)
         self.member.add_roles.assert_not_awaited()
+    async def test_entry_only_visibility_deny_supported(self):
+        self.p=GrantPolicy(1,99,10,frozenset({2}),((2,0,VIEW),(3,VIEW,0)))
+        self.channels[0]=self.ch(2,self.ow(0,VIEW))
+        self.assertEqual(await self.s(self.i),'granted')
+    def test_entry_role_allow_or_excess_deny_rejected(self):
+        for allow,deny in ((VIEW,0),(0,VIEW|discord.Permissions(send_messages=True).value)):
+            p=GrantPolicy(1,99,10,frozenset({2}),((2,allow,deny),(3,VIEW,0)))
+            with self.assertRaises(ValueError):p.checked_acl()
     def test_bad_acl_policy_rejected(self):
         p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW|discord.Permissions(manage_channels=True).value,0),))
         with self.assertRaises(ValueError):check_channel_acl(self.channels,p)
