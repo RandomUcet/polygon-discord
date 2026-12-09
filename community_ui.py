@@ -20,11 +20,11 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
         if lab_enabled is None:return True
         return bool(lab_enabled() if callable(lab_enabled) else lab_enabled)
 
-    def verified(g,member):
+    def passes_gate(g,member):
         return member_verified is None or bool(member_verified(g,member))
 
     def eligible(i):
-        return check_guild(i) and not getattr(i.user,'bot',False) and not getattr(i.user,'pending',False) and not i.user.is_timed_out() and verified(i.guild,i.user)
+        return check_guild(i) and not getattr(i.user,'bot',False) and not getattr(i.user,'pending',False) and not i.user.is_timed_out() and passes_gate(i.guild,i.user)
 
     def current_ids(member):return {r.id for r in member.roles}
 
@@ -105,7 +105,7 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             fresh={r.id:r for r in await g.fetch_roles()}
             target=fresh.get(available[key])
             if not target or g.id not in fresh:raise ValueError('Role není dostupná.')
-            if member.bot or member.pending or member.is_timed_out() or not verified(g,member):raise ValueError('Výběr rolí není nyní dostupný.')
+            if member.bot or member.pending or member.is_timed_out() or not passes_gate(g,member):raise ValueError('Výběr rolí není nyní dostupný.')
             bot_roles=[fresh[x] for x in current_ids(me) if x in fresh]
             if not bot_roles:raise ValueError('Bot nemá dostupnou roli.')
             bot_top=max(bot_roles,key=lambda r:(r.position,-r.id))

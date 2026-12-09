@@ -34,10 +34,11 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         self.guild.get_channel=lambda cid:self.channels.get(cid)
         self.nav=AsyncMock()
         self.verified=True
+        self.denied_members=set()
         async def respond(i,text):await i.response.send_message(text,ephemeral=True)
         self.view=register(self.bot,self.gobj,self.role_map,{'rules':200,'general':201},
             lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,
-            lambda i:i.guild.id==self.guild_id,self.nav,member_verified=lambda g,m:self.verified)
+            lambda i:i.guild.id==self.guild_id,self.nav,member_verified=lambda g,m:self.verified and id(m) not in self.denied_members)
 
     async def asyncTearDown(self):
         await self.client.close()
@@ -163,6 +164,15 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         self.verified=False
         await view.children[0].callback(i)
         self.member.add_roles.assert_not_awaited()
+
+    async def test_fresh_member_verification_loss_blocks_write(self):
+        i=self.interaction();view=await self.confirm_view(i)
+        fresh=self.make_member(10,[self.default,self.other])
+        self.denied_members.add(id(fresh))
+        self.guild.fetch_member.side_effect=lambda uid:self.me if uid==900 else fresh
+        await view.children[0].callback(i)
+        fresh.add_roles.assert_not_awaited()
+        self.assertIn('není nyní dostupný',i.followup.send.call_args.args[0])
 
     async def test_pending_at_fresh_fetch(self):
         i=self.interaction(user=self.make_member(10,[self.default,self.other]))
