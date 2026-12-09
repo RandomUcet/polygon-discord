@@ -123,7 +123,7 @@ class DynamicVoice:
             room=self.store.by_channel(after.channel.id)
             if room:self.store.observe(room['key'],True)
         if member.bot or member.pending or member.is_timed_out():return
-        if after.channel and getattr(after.channel,'category_id',None)==self.state.get('voice_category') and not self.member_verified(g,member):
+        if self.state.get('voice_category') and after.channel and getattr(after.channel,'category_id',None)==self.state.get('voice_category') and not self.member_verified(g,member):
             try:await member.move_to(None,reason='CYLAB: hlasové místnosti vyžadují ověření')
             except discord.HTTPException:LOG.warning('Unable to disconnect unverified voice member')
             return

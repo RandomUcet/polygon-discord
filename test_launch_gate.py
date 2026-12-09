@@ -27,3 +27,46 @@ class PublicLaunchTests(unittest.TestCase):
         roles,cm,sm,channels=self.fixture()
         channels[999]=S(id=999,guild=S(id=1),name='unknown',_overwrites=[])
         with self.assertRaisesRegex(ValueError,'mimo známou mapu'):public_plan(1,99,{'Community':10},cm,sm,roles,channels,55)
+
+class LaunchFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_one_action_publishes_panel_edits_public_acl_and_enables(self):
+        import sqlite3
+        from unittest.mock import AsyncMock,patch
+        from launch_gate import launch
+        from verification_service import VerificationStore
+        roles,cm,sm,channels=PublicLaunchTests().fixture()
+        roles[1].id=1;roles[1].position=0
+        roles[10].id=10
+        roles[11].id=11;roles[11].position=5
+        roles[11].permissions=discord.Permissions(manage_roles=True)
+        owner=S(id=99,bot=False,pending=False,is_timed_out=lambda:False)
+        bot_member=S(id=55,bot=True,_roles=[11])
+        g=S(id=1,owner_id=99,fetch_roles=AsyncMock(return_value=list(roles.values())),
+            fetch_channels=AsyncMock(side_effect=lambda:list(channels.values())),
+            fetch_channel=AsyncMock(side_effect=lambda id:channels[id]),
+            fetch_member=AsyncMock(side_effect=lambda id:owner if id==99 else bot_member))
+        def ow(row):
+            return S(id=row['id'],allow=row['allow'],deny=row['deny'],is_role=lambda:row['type']=='role',is_member=lambda:row['type']=='member')
+        for ch in channels.values():
+            ch.guild=g
+            async def edit(ch=ch,**kwargs):ch._overwrites=[ow(row) for row in kwargs['overwrites']]
+            ch.edit=AsyncMock(side_effect=edit)
+        db=sqlite3.connect(':memory:');db.row_factory=sqlite3.Row
+        try:
+            store=VerificationStore(S(db=db))
+            svc=S(bot=S(user=S(id=55),fetch_guild=AsyncMock(return_value=g)),guild_id=1,
+                  roles={'Community':10,'Moderator':11},channels=cm,state=S(data={'objects':sm}),
+                  voice=None,lab_enabled=lambda:False,store=store)
+            ob={'enabled':False,'mode':0,'default_channel_ids':[],'prompts':[]}
+            with patch('launch_gate.ensure_panel',new_callable=AsyncMock) as panel,patch('launch_gate._fetch_onboarding_safe',new_callable=AsyncMock,return_value=ob),patch('launch_gate._build_discord_overwrites',side_effect=lambda g,rows,roles,gid:rows):
+                result=await launch(svc,S(user=owner))
+                panel.assert_awaited_once()
+                self.assertEqual(result['welcome'],cm['welcome'])
+                self.assertEqual(store.state()['enabled'],1)
+                self.assertEqual(store.state()['enforce_commands'],1)
+                self.assertEqual(store.load_policy().checked_acl()[cm['general']],(VIEW,0))
+                from verification_grant import check_channel_acl
+                check_channel_acl(channels.values(),store.load_policy())
+                result2=await launch(svc,S(user=owner))
+                self.assertEqual(result2['changed'],0)
+        finally:db.close()
