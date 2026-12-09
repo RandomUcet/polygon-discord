@@ -164,6 +164,57 @@ class ComponentsV2ReaderTests(unittest.IsolatedAsyncioTestCase):
             await client.close();ch.db.close();ed.db.close()
 
 
+    async def test_learning_progress_navigation_and_stale_detail(self):
+        from discord import app_commands
+        from learning_ui import register as register_learning
+        with tempfile.TemporaryDirectory() as tmp:
+            ch=Challenges(Path(tmp)/'ch.sqlite3')
+            lr=Learning(ch);install_learning(lr,BOT_ID,OWNER_ID)
+            resources,_=lr.browse(page_size=10)
+            for r in resources[:8]:lr.set_progress(MEMBER_ID,r['id'],'saved')
+            client=discord.Client(intents=discord.Intents.none())
+            client.tree=app_commands.CommandTree(client)
+            async def respond(i,t):await i.response.send_message(t,ephemeral=True)
+            ui=register_learning(client,discord.Object(id=123),{},{},lr,lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),respond,lambda i:True)
+            def interaction(uid=MEMBER_ID,pending=False):
+                return SimpleNamespace(user=SimpleNamespace(id=uid,bot=False,pending=pending),response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock()))
+            def button(view,label):
+                return next(x for x in view.walk_children() if isinstance(x,discord.ui.Button) and x.label==label)
+            def edited(i):
+                return i.response.edit_message.call_args.kwargs['view']
+            i=interaction()
+            await ui['group'].get_command('moje').callback(i)
+            first=i.response.send_message.call_args.kwargs['view']
+            self.assertIn('strana 1/2',json.dumps(first.to_components()))
+            self.assertLessEqual(first.total_children_count,40)
+            next_btn=button(first,'Další strana')
+            outsider=interaction(OWNER_ID)
+            await next_btn.callback(outsider)
+            outsider.response.edit_message.assert_not_awaited()
+            outsider.response.send_message.assert_awaited_once()
+            j=interaction()
+            await next_btn.callback(j)
+            second=edited(j)
+            self.assertIn('strana 2/2',json.dumps(second.to_components()))
+            self.assertEqual(sum(isinstance(x,discord.ui.Button) and x.label=='Detail' for x in second.walk_children()),2)
+            detail=button(second,'Detail')
+            k=interaction();await detail.callback(k)
+            detail_view=edited(k)
+            rm=button(detail_view,'Odebrat')
+            m=interaction();await rm.callback(m)
+            back=button(edited(m),'Zpět')
+            n=interaction();await back.callback(n)
+            self.assertIn('strana 2/2',json.dumps(edited(n).to_components()))
+            self.assertEqual(lr.progress_summary(MEMBER_ID)['saved'],7)
+            # Withdraw all catalog records after rendering; stale buttons must not disclose a fresh detail.
+            i=interaction();await ui['open'](i)
+            catalog=i.response.send_message.call_args.kwargs['view']
+            with lr.db:lr.db.execute("UPDATE learning_resources SET status='draft'")
+            ev=interaction();await button(catalog,'Detail').callback(ev)
+            ev.response.edit_message.assert_not_awaited()
+            ev.response.send_message.assert_awaited_once()
+            await client.close();ch.db.close()
+
 class BrandMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_preview_apply_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
