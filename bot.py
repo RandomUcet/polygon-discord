@@ -65,6 +65,7 @@ from discord import app_commands
 from discord.ext import tasks
 from core import *
 from experience import VERSION, SERVICES, STATUS, EDITORIAL, valid_source
+from service_status import status_layout
 LOG=logging.getLogger('polygon')
 GUILD_ID=int(os.environ.get('POLYGON_GUILD', GUILD))
 GUILD_OBJ=discord.Object(id=GUILD_ID)
@@ -278,7 +279,7 @@ async def setup(g):
         else:
             LOG.warning('Ticket panel contains custom content or components; preserved without changes.')
             panel_result='custom-components-preserved'
-    LOG.info('Setup verified: statistics, ticket panel, private log and category')
+    LOG.info('Setup verified: ticket panel, private log and category')
     return panel_result
 
 def verify_private(g,ch,requester=None):
@@ -687,19 +688,22 @@ async def help_command(i:discord.Interaction):
 async def status_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na CYLAB.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('CYLAB | Stav služeb','Aktuální údaje o provozu Discord aplikace. Nejde o monitoring laboratorní infrastruktury ani CYRIS.',0x313131,'SYSTEM / LIVE')
-    e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
-    e.add_field(name='Platforma',value=f'CYLAB 3.0 · jádro {VERSION}',inline=True)
-    e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
-    e.add_field(name='Provozní stav',value=IDENTITY.last.health if IDENTITY.last else 'Dosud neověřen',inline=True)
-    e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
-    if bot.panel_checked_at:
-        e.add_field(name='Čas kontroly',value=f"<t:{int(bot.panel_checked_at.timestamp())}:R> · {'Všechny panely připojeny při kontrole' if panels_complete(bot.panel_results) else 'Některé panely vyžadují kontrolu'}; nejde o průběžný audit.",inline=False)
+    members=online=None
     try:
-        fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
-        e.add_field(name='Členové / online (odhad Discordu)',value=f'{fresh.approximate_member_count if fresh.approximate_member_count is not None else "—"} / {fresh.approximate_presence_count if fresh.approximate_presence_count is not None else "—"}',inline=False)
-    except discord.HTTPException:e.add_field(name='Statistiky',value='Discord aktuálně neposkytl údaje.',inline=False)
-    e.timestamp=discord.utils.utcnow();await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+        fresh=await asyncio.wait_for(bot.fetch_guild(GUILD_ID,with_counts=True),timeout=10)
+        if fresh.id==GUILD_ID:
+            members=fresh.approximate_member_count
+            online=fresh.approximate_presence_count
+    except (discord.HTTPException,asyncio.TimeoutError):pass
+    view=status_layout(version=VERSION,ready=bot.is_ready(),
+        latency=bot.latency,installed=bot.installed,
+        health=IDENTITY.last.health if IDENTITY.last else None,
+        results=bot.panel_results,checked_at=bot.panel_checked_at,
+        lab_enabled=CHALLENGES.lab_enabled(),
+        verification_enabled=VERIFICATION.is_enabled(),
+        gate_enabled=VERIFICATION.is_command_gate_active(),
+        observatory_enabled=OBSERVATORY.enabled,members=members,online=online)
+    await i.followup.send(view=view,ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 async def render_desk_queue(i,page,status_val,mine):
     if not bot.installed or not check_guild(i):return await respond(i,'Fronta není dostupná.')

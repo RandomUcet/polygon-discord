@@ -403,9 +403,9 @@ def render_opportunity_embed(row, *, kind_label, status_label=None, staff=False)
         color=SIGNAL_ORANGE if row.get('status') == 'published' else GRAPHITE,
     )
     e.set_author(name='CYLAB | Příležitosti')
-    e.add_field(name='Místo / forma', value=safe_text(row.get('location') or 'Online / dle pořadatele', 140), inline=True)
-    e.add_field(name='Cena / podmínky', value=safe_text(row.get('cost') or 'Zdarma', 100), inline=True)
-    e.add_field(name='Pro koho', value=safe_text(row.get('eligibility') or 'Studenti a členové komunity', 160), inline=False)
+    e.add_field(name='Místo / forma', value=safe_text(row.get('location') or 'Upřesní pořadatel', 140), inline=True)
+    e.add_field(name='Cena / podmínky', value=safe_text(row.get('cost') or 'Neuvedeno; ověř u pořadatele', 100), inline=True)
+    e.add_field(name='Pro koho', value=safe_text(row.get('eligibility') or 'Upřesní pořadatel', 160), inline=False)
     e.add_field(name='Termín a odkaz', value=f"{when}\n{format_source_link(row.get('url') or '', host or 'Oficiální stránka')}"[:1024], inline=False)
     if staff and status_label:
         e.add_field(name='Redakční stav', value=status_label, inline=True)
@@ -420,7 +420,7 @@ def render_opportunity_embed(row, *, kind_label, status_label=None, staff=False)
 # ---------------------------------------------------------------------------
 
 PUBLISHER_MODE_LABELS = {
-    'Evidováno': 'vlastní identita vydavatele (ověřený webhook)',
+    'Evidováno': 'evidovaná vlastní identita (ověření při doručení)',
     'Vyžaduje ověření': '⚠ vydavatel čeká na ověření — doručení bude pozastaveno',
     'Zprávy bota': 'zpráva aplikace CYLAB (výchozí identita)',
 }
@@ -461,7 +461,7 @@ def editorial_briefing(
     identity = IDENTITIES[service]
     pub_mode = PUBLISHER_MODE_LABELS.get(publisher_status, publisher_status or 'zpráva aplikace CYLAB')
     src_state = (
-        f'ověřený HTTPS ({source_host(source) or "odkaz"})'
+        f'HTTPS odkaz ({source_host(source) or "odkaz"}); obsah ověřuje redaktor'
         if source
         else ('chybí povinný zdroj' if service in ('brief', 'security') else 'bez externího odkazu (volitelné)')
     )
@@ -491,7 +491,7 @@ def editorial_briefing(
                 f"pokud v kanálu není, uzavři blokaci přes `/redakcni-overit cislo:{article['id']} neodeslano:true potvrdit:true`."
             )
     if approve is True:
-        timing = f'odklad +{delay_minutes} min od potvrzení' if delay_minutes else 'okamžitě v nejbližším cyklu (do 60 s)'
+        timing = f'odklad +{delay_minutes} min od potvrzení' if delay_minutes else 'v nejbližším dostupném publikačním cyklu'
         lines.append(f'Rozhodnutí: **schválit k publikaci** ({timing}).')
         if reviewer_id and article and str(reviewer_id) != article['author']:
             lines.append('Nezávislá kontrola: autor a recenzent jsou rozdílní.')
