@@ -21,7 +21,7 @@ def candidate_fingerprint(root=ROOT):
     h=hashlib.sha256(b'CYLAB-runtime-fingerprint-v1\0')
     for path in files:
         if path.is_symlink() or not path.is_file():raise ValueError('Neúplný nebo neplatný zdroj kandidáta.')
-        h.update(path.name.encode('utf-8')+b'\0'+digest(path).encode('ascii')+b'\0')
+        h.update(path.name.encode('utf-8')+b'\0'+hashlib.sha256(path.read_bytes()).hexdigest().encode('ascii')+b'\0')
     return h.hexdigest()
 
 def verify_candidate(report,root=ROOT):
