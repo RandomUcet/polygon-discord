@@ -64,18 +64,18 @@ ALWAYS_ACCESSIBLE_KEYS = frozenset(('rules',))
 PAUSED_BY_DEFAULT_KEYS = frozenset(('labaccess',))
 SECONDARY_SERVICE_KEYS = frozenset(('suggestions', 'journal', 'opportunities'))
 
-# Target ~38-role active catalog (preserving all live assignments; zero deletions).
+# Canonical 39-role physically consolidated catalog (matches installer/roles.json; zero decorative separators).
 ACTIVE_ROLE_CATALOG = frozenset((
     # Governance (5)
     'Founder', 'Directorate', 'Administrator', 'Community Manager', 'Moderator',
-    # Teams (4)
-    'Core Team', 'Community Staff', 'Education Team', 'Events Team',
+    # Functional Teams (3)
+    'Education Team', 'Events Team', 'Infrastructure',
     # Recognition (3)
     'Honorary Member', 'Mentor', 'Contributor',
     # Core profile & subscriptions (21, matches COMPACT_ALLOWED)
     *COMPACT_ALLOWED,
-    # System & project ACL (6)
-    'Community', 'ACL · CYLAB', 'ACL · CYRIS', 'ACL · EXCON', 'ACL · Editorial', 'ACL · Internal',
+    # System & project ACL (7)
+    'Community', 'ACL · Editorial', 'ACL · Internal', 'ACL · CYLAB', 'ACL · CYRIS', 'ACL · EXCON', 'ACL · Beta Testing',
 ))
 
 # Compact, Czech-first presentation. Stable IDs and existing ACLs remain authoritative.

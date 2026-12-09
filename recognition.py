@@ -3,7 +3,11 @@ import re,time
 from core import snowflake
 from audit_sources import emit
 
-SOURCE_KEYS=('show','discussion','development','general')
+# Canonical public nomination sources in the physically consolidated topology.
+# Legacy text channels (show, discussion, development) remain accepted only if still mapped pre-pruning.
+SOURCE_KEYS=('general',)
+FORUM_SOURCE_KEYS=('projects','help')
+LEGACY_SOURCE_KEYS=('show','discussion','development')
 THRESHOLD=3
 def parse_link(value,guild):
     m=re.fullmatch(r'https://discord\.com/channels/([0-9]{17,22})/([0-9]{17,22})/([0-9]{17,22})',value.strip())

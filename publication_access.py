@@ -23,10 +23,11 @@ class PublicationAccess:
         return current.owner_id,roles,members
     async def target(self,g,key,uids,snapshot=None):
         if key not in PUBLISH or not uids:raise ValueError('Neplatná služba.')
+        if key not in self.channels:raise ValueError('Cílový kanál služby není aktivní.')
         owner,roles,members=snapshot if snapshot is not None else await self.snapshot(g,uids)
         if owner!=g.owner_id or g.id!=self.guild or g.unavailable:raise ValueError('Server se změnil.')
-        allowed={self.roles[n] for n in PUBLISH[key][2]}
-        if not allowed<=roles.keys():raise ValueError('Redakční role chybí.')
+        allowed={self.roles[n] for n in PUBLISH[key][2] if n in self.roles}
+        if not allowed or not allowed<=roles.keys():raise ValueError('Redakční role chybí.')
         c=await self.bot.fetch_channel(self.channels[key])
         if not isinstance(c,discord.TextChannel) or c.id!=self.channels[key] or c.guild.id!=g.id:raise ValueError('Cílový kanál nedostupný.')
         ow=acl(c)

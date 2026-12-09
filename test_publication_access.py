@@ -13,7 +13,7 @@ class PublicationAccessTests(unittest.IsolatedAsyncioTestCase):
         self.g=SimpleNamespace(id=G,owner_id=OWNER,unavailable=False,fetch_roles=AsyncMock(return_value=self.roles),fetch_member=AsyncMock(side_effect=lambda uid:self.members[uid]))
         self.ch=MagicMock(spec=discord.TextChannel);self.ch.id=CHANNEL;self.ch.guild=self.g;self.ch.overwrites={}
         self.bot=SimpleNamespace(user=SimpleNamespace(id=BOT),is_ready=lambda:True,fetch_guild=AsyncMock(return_value=SimpleNamespace(id=G,owner_id=OWNER)),fetch_channel=AsyncMock(return_value=self.ch))
-        self.access=PublicationAccess(self.bot,G,{'Media & Design':EDITOR,'Administrator':ADMIN,'Community Manager':COMMUNITY},{'brief':CHANNEL})
+        self.access=PublicationAccess(self.bot,G,{'ACL · Editorial':EDITOR,'Administrator':ADMIN,'Community Manager':COMMUNITY},{'brief':CHANNEL})
     async def test_author_and_reviewer_fresh(self):
         self.assertIs(await self.access.target(self.g,'brief',[AUTHOR,REVIEWER]),self.ch)
         self.assertEqual(self.g.fetch_member.await_count,3)

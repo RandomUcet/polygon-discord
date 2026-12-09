@@ -263,7 +263,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.route_fixture()
         await self.confirm(self.interaction(self.technician))
         self.assertEqual(self.store.phase(300),'closed')
-        self.assertEqual({x.id for x in self.c.overwrites},{123,900,self.uid,111,112,113,114})
+        self.assertEqual({x.id for x in self.c.overwrites},{123,900,self.uid,111,112,113})
     async def test_route_role_revocation_denies_confirmation(self):
         self.route_fixture()
         i=self.interaction(self.technician);await self.cmd('uzavrit',i,'Hotovo')

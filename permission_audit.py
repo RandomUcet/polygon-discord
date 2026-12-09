@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import discord
 from community_roles import ALLOWED
-from core import PUBLISH
+from core import PUBLISH, REQUIRED_PUBLISH
 
 ADMIN=discord.Permissions(administrator=True).value
 VIEW=discord.Permissions(view_channel=True).value
@@ -120,9 +120,15 @@ def audit_private_issues(overwrites,default,bot_id,staff_ids):
 
 def channel_plan(mapped,state):
     out=[]
-    for k in PUBLISH:out.append((k,mapped.get(k),'text',TEXT))
-    for k,typ,perms in [('panel','text',TEXT),('ticketlog','text',TEXT),('cases','category',MANAGE+('manage_roles',)),('live','category',MANAGE),('members','voice',MANAGE),('online','voice',MANAGE)]:
+    for k in PUBLISH:
+        if k in REQUIRED_PUBLISH or k in mapped:
+            out.append((k,mapped.get(k),'text',TEXT))
+    for k,typ,perms in [('panel','text',TEXT),('ticketlog','text',TEXT),('cases','category',MANAGE+('manage_roles',))]:
         out.append((k,state.get(k),typ,perms))
+    # CYLAB LIVE stats voice channels are retired in favor of Identity & Presence; audit only if legacy objects exist.
+    if any(state.get(k) for k in ('live','members','online')):
+        for k,typ,perms in [('live','category',MANAGE),('members','voice',MANAGE),('online','voice',MANAGE)]:
+            out.append((k,state.get(k),typ,perms))
     if state.get('cases_archive'):out.append(('cases_archive',state.get('cases_archive'),'category',MANAGE+('manage_roles',)))
     if state.get('voice_category') or state.get('voice_entry'):
         out.extend([('voice_category',state.get('voice_category'),'category',MANAGE+('manage_roles',)),('voice_entry',state.get('voice_entry'),'voice',VOICE)])

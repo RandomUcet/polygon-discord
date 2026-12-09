@@ -218,8 +218,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # Archived channels show & schools must no longer appear in managed directory panel
     assert f"<#{channels['show']}>" not in d
     assert f"<#{channels['schools']}>" not in d
-    # Retained channels & /rozcestnik must appear
-    for k in ('general', 'help', 'suggestions', 'lobby', 'archive', 'challenges', 'brief', 'security', 'news', 'projects', 'journal', 'labaccess', 'opportunities', 'events'):
+    # Retained channels & /rozcestnik must appear (labaccess is paused & no longer required)
+    for k in ('general', 'help', 'suggestions', 'lobby', 'archive', 'challenges', 'brief', 'security', 'news', 'projects', 'journal', 'opportunities', 'events'):
         assert f"<#{channels[k]}>" in d, f'Missing retained channel {k}'
     assert '/rozcestnik' in d
     # Exact prior 6ca3844 snapshot (referencing show & schools) must remain in old_entry_embeds for in-place migration

@@ -31,8 +31,9 @@ class Fake:
         r=next(r for r in self.roles if r['id']==p.split('/')[-1]);r.update(b);return r.copy()
 class Test(unittest.TestCase):
     def test_manifest(self):
-        for phase,count in [(1,50),(2,94)]:
+        for phase,count in [(1,33),(2,39)]:
             rows,_=load_manifest(phase);self.assertEqual(len(rows),count)
+            self.assertTrue(all(not r['name'].startswith('──') for r in rows))
             self.assertTrue(all(not r['permissions'] for r in rows if r['assignment'] in ('self','never')))
             self.assertTrue(all(not mask(r['permissions'])&8 for r in rows))
     def test_apply_and_idempotence(self):

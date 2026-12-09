@@ -18,16 +18,20 @@ GUILD = 1579192544305221632
 STAFF = ('Administrator', 'Moderator')
 # Community supervision is distinct from access to pre-existing private ticket ACLs.
 MODERATION_STAFF = ('Administrator', 'Community Manager', 'Moderator')
+# Active core publishers in the consolidated topology; optional/legacy publishers remain
+# supported when mapped without forcing obsolete channels to exist on pruned/fresh servers.
+REQUIRED_PUBLISH = frozenset(('news', 'brief', 'security', 'events'))
+OPTIONAL_PUBLISH = frozenset(('journal', 'labaccess'))
 PUBLISH = {
-    'brief': ('CYLAB / Brief', 0x313131, ('Media & Design','Community Manager','Administrator')),
-    'security': ('CYLAB / Security Radar', 0xAB400D, ('Research','Community Manager','Administrator')),
-    'journal': ('CYLAB / Lab Journal', 0x313131, ('Infrastructure','Engineering','Administrator')),
-    'events': ('CYLAB / Events', 0xE15C19, ('Events Team','Community Manager','Administrator')),
-    'news': ('CYLAB / Bulletin', 0xE15C19, ('Media & Design','Community Manager','Administrator')),
-    'labaccess': ('CYLAB / Open Lab', 0x313131, ('Infrastructure','Administrator')),
+    'brief': ('CYLAB / Brief', 0x313131, ('ACL · Editorial', 'Community Manager', 'Administrator')),
+    'security': ('CYLAB / Security Radar', 0xAB400D, ('ACL · Editorial', 'Community Manager', 'Administrator')),
+    'events': ('CYLAB / Events', 0xE15C19, ('Events Team', 'Community Manager', 'Administrator')),
+    'news': ('CYLAB / Bulletin', 0xE15C19, ('ACL · Editorial', 'Community Manager', 'Administrator')),
+    'journal': ('CYLAB / Lab Journal', 0x313131, ('Infrastructure', 'ACL · Editorial', 'Administrator')),
+    'labaccess': ('CYLAB / Open Lab', 0x313131, ('Infrastructure', 'Administrator')),
 }
-ROLE_KEYS = set(STAFF).union(*(set(x[2]) for x in PUBLISH.values()))
-CHANNEL_KEYS = {'feedback','general','rules','directory','help','support',*PUBLISH}
+ROLE_KEYS = set(STAFF) | set(MODERATION_STAFF) | {n for k in REQUIRED_PUBLISH for n in PUBLISH[k][2]} | {'Infrastructure'}
+CHANNEL_KEYS = {'feedback', 'general', 'rules', 'directory', 'help', *REQUIRED_PUBLISH}
 TOPIC = 'POLYGON-TICKET:v1:'
 TICKET_TYPES = {'support':'Pomoc a dotazy','safety':'Bezpečnost a moderace','collab':'Spolupráce','lab':'Laboratoř a přístup'}
 
@@ -47,7 +51,7 @@ def load_install(root, guild):
     return {k:int(v) for k,v in roles.items()}, {k:int(v) for k,v in channels.items()}
 
 def authorized(user_id, owner_id, member_roles, role_ids, names):
-    return user_id == owner_id or bool(set(member_roles) & {role_ids[n] for n in names})
+    return user_id == owner_id or bool(set(member_roles) & {role_ids[n] for n in names if n in role_ids})
 
 def ticket_topic(owner, kind):
     if kind not in TICKET_TYPES: raise ValueError('Neplatný typ ticketu')

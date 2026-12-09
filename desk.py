@@ -8,10 +8,13 @@ def category_usage(channels,category_id):
     return sum(getattr(c,'category_id',None)==category_id for c in channels) if category_id is not None else 0
 from experience import Cases,SERVICES
 
-SPECIALISTS={'lab':('Infrastructure','Engineering'),'collab':('Community Manager',)}
+SPECIALISTS={'lab':('Infrastructure',),'collab':('Community Manager',)}
 def route_ids(kind,mapped,consent):
     if not consent:return set()
-    return {mapped[k] for k in SPECIALISTS.get(kind,())}
+    wanted=SPECIALISTS.get(kind,())
+    missing=[k for k in wanted if k not in mapped]
+    if missing:raise ValueError('Role specialistů nejsou namapovány.')
+    return {mapped[k] for k in wanted}
 
 PRIORITIES={'normal':'Standardní','high':'Zvýšená','urgent':'Naléhavá'}
 PHASES={'open':'Otevřený','closing':'Uzavírání — ověřit','closed':'Uzavřený','reopening':'Znovuotevření — ověřit'}

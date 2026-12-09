@@ -53,7 +53,7 @@ class LocalPreflightTests(unittest.TestCase):
             c.record_route(CASE,OWNER,'lab',mapped)
             c.db.execute('ALTER TABLE desk_routing DROP COLUMN revoking');c.db.commit();c.db.close()
             before=digest(p)
-            self.assertEqual(ReadOnlyDesk(p).route(CASE,'lab',mapped),set(mapped.values()))
+            self.assertEqual(ReadOnlyDesk(p).route(CASE,'lab',mapped),{G+1})
             self.assertEqual(digest(p),before)
 
 class LivePreflightTests(unittest.IsolatedAsyncioTestCase):
