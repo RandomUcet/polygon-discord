@@ -1,4 +1,4 @@
-import json,logging
+import asyncio,json,logging
 from pathlib import Path
 import discord
 from discord import app_commands
@@ -476,6 +476,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             e.add_field(name='Požadovaný kontrakt',value=b['required_contract'],inline=False)
             return await i.response.send_message(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
         if akce.value=='request':
+            if not store.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Nové žádosti nepřijímáme.')
             if not participate(i):return await respond(i,'Podání žádosti není dostupné.')
             if prostredi is None:return await respond(i,'Vyber typ laboratorního prostředí v parametru prostredi.')
             return await i.response.send_modal(LabRequestModal(i.user.id,prostredi.value,vyzva))
@@ -521,6 +522,24 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 await j.response.send_message(embed=validate_embed(re_e),view=rv,ephemeral=True,allowed_mentions=none)
             pick.callback=pick_req;v.add_item(pick)
         await i.response.send_message(embed=validate_embed(e),view=v if v.children else None,ephemeral=True,allowed_mentions=none)
+    @group.command(name='lab-rezim',description='Vlastník: pozastavit nebo obnovit nové laboratorní žádosti')
+    async def lab_mode(i:discord.Interaction,zapnuto:bool|None=None,potvrdit:bool=False):
+        if not check_guild(i) or i.user.bot or i.user.pending or i.user.is_timed_out() or i.user.id!=i.guild.owner_id:
+            return await respond(i,'Pouze vlastník serveru.')
+        if zapnuto is None:return await respond(i,'Open Lab: '+('aktivní' if store.lab_enabled() else 'pozastaven'))
+        if not potvrdit:return await respond(i,'Pro změnu režimu zopakuj příkaz s potvrdit:True. Existující žádosti a tickety zůstanou zachovány.')
+        await i.response.defer(ephemeral=True,thinking=True)
+        try:
+            async with bot.lock:
+                fresh=await asyncio.wait_for(bot.fetch_guild(guild.id),timeout=10)
+                member=await asyncio.wait_for(fresh.fetch_member(i.user.id),timeout=10)
+                if fresh.id!=guild.id or fresh.owner_id!=i.user.id or member.id!=i.user.id or member.bot or member.pending or member.is_timed_out():
+                    raise ValueError('Vlastnictví nelze ověřit.')
+                store.set_lab_enabled(zapnuto,i.user.id)
+                result='Open Lab: '+('aktivní' if store.lab_enabled() else 'pozastaven. Nové žádosti a schvalování jsou vypnuty.')
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,AttributeError):
+            result='Změnu režimu nelze ověřit.'
+        await i.followup.send(result,ephemeral=True,allowed_mentions=none)
     @group.command(name='startovni-balicek',description='Vlastník: zkontrolovat a schválit vzdělávací balíček CYLAB')
     @app_commands.choices(balicek=[app_commands.Choice(name='Základní výzvy',value='foundation-2026-01'),app_commands.Choice(name='Případové studie a projekty',value='case-studies-2026-01')])
     async def starter_pack(i:discord.Interaction,potvrdit:bool=False,balicek:app_commands.Choice[str]|None=None):
