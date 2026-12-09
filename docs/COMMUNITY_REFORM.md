@@ -61,3 +61,6 @@ The existing installer style manifest prefixes real role display names. ID-bound
 
 ## Owner scope decision — 2026-12-09
 Preserve the existing audit and moderation category and all 17 individual audit channels, their IDs, routing, webhooks, history and ACLs. No audit consolidation or automatic deletion is in scope. Initial Archive is handled manually by the owner; do not include it in further automated cleanup. Continue role governance, verified access and user-facing interaction/design work independently. This decision supersedes any earlier proposal to consolidate audit channels or automatically remove Initial Archive.
+
+## Member-facing UI iteration
+/cylab now uses native Components V2 rather than an embed with a separate control stack. Per-user navigation remains private, selected sections are recalculated on interaction, and direct service actions are checked against current access. Observatory and Security Radar automatic publications use a source-first branded card with explicit unknown severity, without changing audit webhooks, role notifications, publishing identities, receipt behavior or previously posted messages. Live desktop/mobile visual approval still pending.

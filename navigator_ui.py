@@ -163,8 +163,9 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             async def cb(ev):
                 if ev.user.id!=uid or not eligible(ev) or ev.user.is_timed_out():
                     return await respond(ev,'Tato akce není dostupná.')
-                available,t,_,_,_=snapshot(ev)
-                if required not in available or (action_key=='control' and 'control' not in t):
+                available,t,visible_now,_,_=snapshot(ev)
+                needed={'opportunities':'opportunities','radar':'security'}.get(action_key)
+                if required not in available or (needed and needed not in visible_now) or (action_key=='control' and 'control' not in t):
                     return await respond(ev,'Přístup k této službě se změnil.')
                 await fn(ev)
             button.callback=cb;buttons.append(button)
@@ -176,8 +177,9 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             add_action('Otevřít katalog','learning','learn',discord.ButtonStyle.primary)
             add_action('Doporučení','recommend','learn')
         elif key=='community':
-            add_action('Příležitosti','opportunities','community',discord.ButtonStyle.primary)
-            add_action('Security Radar','radar','community')
+            _,_,visible_now,_,_=snapshot(i)
+            if 'opportunities' in visible_now:add_action('Příležitosti','opportunities','community',discord.ButtonStyle.primary)
+            if 'security' in visible_now:add_action('Security Radar','radar','community')
         elif key=='support':
             add_action('Moje tickety','tickets','support',discord.ButtonStyle.primary)
         elif key=='control' or (key=='team' and 'control' in team):

@@ -15,22 +15,36 @@ from publication_hooks import PublicationHooks
 LOG=logging.getLogger('polygon.observatory')
 
 def format_auto_embed(r):
+    """Publication card, not an operator panel. Source and uncertainty stay prominent."""
     label,service,_=SOURCES[r['feed']]
     title=safe_text(r['title'],200)
     summary=safe_text(r.get('summary') or '',600)
-    meta=[f"**{label}**",f"<t:{r['published']}:D>"]
-    if service=='security':
-        cat=RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní informace')
-        sev=SEVERITY_LABELS.get(r.get('severity','unknown'),'Neuvedeno zdrojem')
-        meta.append(cat)
-        if r.get('severity') not in (None,'unknown'):meta.append(sev)
-    lines=[' · '.join(meta)]
-    if service=='security':
+    is_security=service=='security'
+    e=discord.Embed(title=title,url=r['url'],description=summary or None,
+                    color=DARK_ORANGE if is_security else GRAPHITE)
+    e.set_author(name='CYLAB Security Radar' if is_security else 'CYLAB Observatory')
+    if is_security:
+        category=RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní informace')
+        severity=SEVERITY_LABELS.get(r.get('severity','unknown'),'Neuvedeno zdrojem')
+        e.add_field(name='Kategorie',value=category,inline=True)
+        e.add_field(name='Závažnost podle zdroje',value=severity,inline=True)
         techs=[TECH_LABELS[t] for t in (r.get('technologies') or '').split(',') if t in TECH_LABELS]
-        if techs:lines.append('-# Oblasti: '+', '.join(techs))
-    if summary:lines.extend(('',summary))
-    lines.extend(('',f'[Otevřít původní zdroj]({r["url"]})'))
-    e=discord.Embed(title=title,url=r['url'],description='\n'.join(lines),color=DARK_ORANGE if service=='security' else GRAPHITE)
+        if techs:e.add_field(name='Dotčené oblasti',value=', '.join(techs),inline=False)
+    e.add_field(name='Zdroj',value=f'[{safe_text(label,100)}]({r["url"]}) · <t:{r["published"]}:D>',inline=False)
+    e.set_footer(text='Automatický výběr · otevři originál pro úplný kontext')
+    return validate_embed(e)
+
+def format_daily_digest(today,items):
+    """Compact numbered editorial index; one card, clickable source titles."""
+    lines=[]
+    for idx,r in enumerate(items,1):
+        line=f"`{idx:02}`  **[{safe_text(r['title'],120)}]({r['url']})**\n{SOURCES[r['feed']][0]} · <t:{r['published']}:d>"
+        if len('\n\n'.join(lines+[line]))>3800:break
+        lines.append(line)
+    if not lines:return None
+    e=discord.Embed(title='Denní přehled',description='\n\n'.join(lines),color=GRAPHITE)
+    e.set_author(name='CYLAB Observatory')
+    e.set_footer(text=f'{today} UTC · {len(lines)} zdrojů · automatický výběr')
     return validate_embed(e)
 
 def link_view(url,label='Číst u zdroje'):
@@ -109,13 +123,8 @@ class ObservatoryService:
         try:hook=await self.publishers.resolve(g,'brief',ch) if self.publishers else None
         except (ValueError,discord.HTTPException,asyncio.TimeoutError):
             LOG.warning('Daily digest publication identity unavailable');return
-        lines=[]
-        for idx,r in enumerate(items,1):
-            line=f"`{idx:02}`  **[{safe_text(r['title'],120)}]({r['url']})**\n{SOURCES[r['feed']][0]} · <t:{r['published']}:d>"
-            if len('\n\n'.join(lines+[line]))>3800:break
-            lines.append(line)
-        if not lines:return
-        e=validate_embed(discord.Embed(title='Denní přehled · '+today,description='\n\n'.join(lines),color=GRAPHITE))
+        e=format_daily_digest(today,items)
+        if e is None:return
         # Reserve the date before the network call; do not duplicate an uncertain digest.
         self.store.update_config(last_daily_digest=today)
         try:await asyncio.wait_for(PublicationHooks.send(ch,hook,embed=e,allowed_mentions=self.none),timeout=20)
