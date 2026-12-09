@@ -16,6 +16,46 @@ from topology_migration import (
     format_plan_summary,_fetch_onboarding_safe,
 )
 
+async def member_coverage(guild,role_map,role_ids,*,max_members=20000,page_size=1000):
+    """Read-only aggregate evidence, no member IDs/names in the result.
+    Discord REST List Guild Members requires the privileged GUILD_MEMBERS
+    entitlement. Do not silently substitute cache or a partial list.
+    """
+    report={'complete':False,'ready_for_review':False,'scanned':0,'bots':0,'pending':0,
+            'owner':0,'community':0,'missing_community':0,'issue':None}
+    rid=role_map.get('Community')
+    if not rid or rid not in role_ids or rid==guild.id:
+        report['issue']='community_role_unavailable';return report
+    getter=getattr(getattr(getattr(guild,'_state',None),'http',None),'get_members',None)
+    if not callable(getter):
+        report['issue']='member_inventory_unavailable';return report
+    after=0
+    try:
+        while True:
+            rows=await asyncio.wait_for(getter(guild.id,page_size,after or None),timeout=20)
+            if not isinstance(rows,list) or len(rows)>page_size:raise ValueError('invalid member page')
+            if not rows:break
+            for row in rows:
+                user=row['user'];uid=int(user['id']);ids={int(x) for x in row['roles']}
+                if uid<=after or not ids<=role_ids or report['scanned']>=max_members:raise ValueError('invalid or incomplete inventory')
+                after=uid;report['scanned']+=1
+                if user.get('bot',False):report['bots']+=1
+                elif uid==guild.owner_id:report['owner']+=1
+                elif row.get('pending',False):report['pending']+=1
+                elif rid in ids:report['community']+=1
+                else:report['missing_community']+=1
+            if len(rows)<page_size:break
+    except (discord.HTTPException,asyncio.TimeoutError,TypeError,ValueError,KeyError,AttributeError) as exc:
+        report['issue']='member_inventory_unverified:'+type(exc).__name__
+        return report
+    if report['owner']!=1:
+        report['issue']='owner_missing_from_inventory';return report
+    report['complete']=True
+    report['ready_for_review']=report['missing_community']==0
+    # This is a point-in-time scan, not approval of ACLs or proof that
+    # membership cannot change before the migration.
+    return report
+
 def role_plan(role_map,roles,channels):
     out=[]
     for key in ('Administrator','Community Manager','Moderator'):
@@ -75,7 +115,7 @@ async def collect(
     action='preview',stage='stage1',reconcile_backup=None,
     compact=True,hide_secondary=False,lab_enabled=False,include_role_colors=False,
     confirm_hash=None,owner_id=None,backup_path=None,
-    existing_members_reviewed=False,verification_active=False,confirm_rollback=False,
+    existing_members_reviewed=False,verification_active=False,confirm_rollback=False,check_members=False,
 ):
     if gid==GUILD and action in ('apply','rollback'):
         raise ValueError('Produkční zápisy zatím blokovány: vyžadují dokončenou živou akceptaci migrace.')
@@ -98,6 +138,11 @@ async def collect(
         if action=='apply':
             if not confirm_hash or not owner_id or not backup_path:
                 raise ValueError('Apply vyžaduje --confirm-hash, --owner-id a --backup.')
+            if stage=='stage2':
+                fresh_ids={r.id for r in await asyncio.wait_for(g.fetch_roles(),timeout=20)}
+                coverage=await member_coverage(g,mapped,fresh_ids)
+                if not existing_members_reviewed or not coverage['ready_for_review']:
+                    raise ValueError('Fáze 2 vyžaduje úplnou kontrolu stávajících členů a potvrzení vlastníka.')
             catalog_path=installer/'roles.json' if (installer/'roles.json').is_file() else None
             return await apply_migration(
                 g,owner_id,client.user.id,mapped,channel_ids,state,backup_path,
@@ -119,16 +164,18 @@ async def collect(
         if not bot_ids<=roles.keys():raise ValueError('Role bota chybí v aktuálním snímku.')
         bot_top=max(roles[rid].position for rid in bot_ids)
         catalog_path=installer/'roles.json' if (installer/'roles.json').is_file() else None
+        coverage=await member_coverage(g,mapped,set(roles)) if check_members or stage=='stage2' else None
+        reviewed=bool(existing_members_reviewed and coverage and coverage['ready_for_review'])
         migration=plan_migration(
             gid,bot_top,mapped,channel_ids,state,roles,channels,onboarding,
-            stage=stage,existing_members_reviewed=existing_members_reviewed,catalog_path=catalog_path,
+            stage=stage,existing_members_reviewed=reviewed,catalog_path=catalog_path,
             lab_enabled=lab_enabled,compact=compact,hide_secondary=hide_secondary,
             include_role_colors=include_role_colors,owner_id=g.owner_id,
         )
         return {'guild':gid,'read_only':True,'approved_for_apply':False,'role_count':len(roles),
                 'channel_count':len(channels),'roles':role_plan(mapped,roles,channels),
                 'channels':channel_plan(channel_ids,state,channels),
-                'migration_plan':migration,
+                'member_coverage':coverage,'migration_plan':migration,
                 'activation_blockers':['Review current role holders and explicit access policy.',
                     'Migrate bot authorization and private ticket ACLs together; never grant by name.',
                     'Replace native self-selection of Community before requiring verification.',
@@ -146,6 +193,7 @@ def main():
     p.add_argument('--hide-secondary',action='store_true',help='In compact mode, also hide secondary endpoints (suggestions/journal/opportunities).')
     p.add_argument('--lab-enabled',action='store_true',help='Preview with Open Lab active instead of paused/hidden.')
     p.add_argument('--include-role-colors',action='store_true',help='Include organizational role color diff in preview/apply.')
+    p.add_argument('--member-coverage',action='store_true',help='Read-only aggregate scan of existing Community coverage; requires Discord member-list entitlement.')
     p.add_argument('--existing-members-reviewed',action='store_true',help='Owner confirmation that existing members were reviewed for Community coverage.')
     p.add_argument('--verification-active',action='store_true',help='Confirm runtime verification panel/policy is ready for Stage 2.')
     p.add_argument('--confirm-hash',type=str,default=None,help='Exact plan_hash from preview required for --action apply.')
@@ -164,7 +212,7 @@ def main():
         lab_enabled=args.lab_enabled,include_role_colors=args.include_role_colors,
         confirm_hash=args.confirm_hash,owner_id=args.owner_id,backup_path=args.backup,
         existing_members_reviewed=args.existing_members_reviewed,
-        verification_active=args.verification_active,confirm_rollback=args.confirm_rollback,
+        verification_active=args.verification_active,confirm_rollback=args.confirm_rollback,check_members=args.member_coverage,
     ))
     if args.action in ('apply','rollback'):
         with exclusive_runtime(args.data):result=execute()
@@ -174,6 +222,7 @@ def main():
         with os.fdopen(fd,'w',encoding='utf-8') as out:json.dump(result,out,ensure_ascii=False,indent=2)
     if args.format=='text' and 'migration_plan' in result:
         print(format_plan_summary(result['migration_plan']))
+        if result.get('member_coverage') is not None:print('Pokrytí členů: '+json.dumps(result['member_coverage'],ensure_ascii=False))
     else:
         print(json.dumps(result,ensure_ascii=False,indent=2))
 if __name__=='__main__':main()

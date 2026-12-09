@@ -85,3 +85,6 @@ python3 -m scripts.community_reform \
   --confirm-rollback
 ```
 Restores channels, role colors, role permissions, and exact native onboarding IDs/emojis in reverse order with readback verification.
+
+## Member coverage evidence (read-only)
+Use `--member-coverage` on the preview CLI to count existing non-bot, non-pending members with/without Community. Stage 2 previews request this automatically. Discord REST List Guild Members requires the privileged member-list entitlement; missing permissions, partial pages or missing owner make the result incomplete, never safe. The report contains counts only, no member names or IDs. Even complete coverage is a point-in-time observation, not approval of the ACL migration. No automatic mass assignment. Stage 2 staging apply also requires complete fresh coverage and explicit owner review. Production apply remains blocked.

@@ -36,3 +36,24 @@ class CommunityReformTests(unittest.TestCase):
         self.assertIn('moderate_members',result['governance'][1]['add'])
         self.assertEqual(result['profile_findings'][0]['issues'],['nonzero_global_permissions'])
         self.assertFalse(role_plan({},roles,{})['hierarchy_position_ok'])
+
+class CoverageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_complete_inventory_and_missing_community(self):
+        from scripts.community_reform import member_coverage
+        from unittest.mock import AsyncMock
+        def row(uid,roles,**kw):return {'user':{'id':str(uid),'bot':kw.get('bot',False)},'roles':roles,'pending':kw.get('pending',False)}
+        getter=AsyncMock(side_effect=[[row(10,[]),row(11,['20'])],[row(12,[]),row(13,[],pending=True)],[]])
+        guild=SimpleNamespace(id=1,owner_id=10,_state=SimpleNamespace(http=SimpleNamespace(get_members=getter)))
+        report=await member_coverage(guild,{'Community':20},{1,20},page_size=2)
+        self.assertTrue(report['complete']);self.assertFalse(report['ready_for_review'])
+        self.assertEqual(report['missing_community'],1);self.assertEqual(report['pending'],1)
+        self.assertEqual(getter.await_args_list[1].args,(1,2,11))
+        self.assertNotIn('members',report)
+    async def test_unavailable_or_partial_member_inventory_blocks_review(self):
+        from scripts.community_reform import member_coverage
+        from unittest.mock import AsyncMock
+        import asyncio
+        getter=AsyncMock(side_effect=[[{'user':{'id':'10'},'roles':[]}],asyncio.TimeoutError()])
+        guild=SimpleNamespace(id=1,owner_id=10,_state=SimpleNamespace(http=SimpleNamespace(get_members=getter)))
+        report=await member_coverage(guild,{'Community':20},{1,20},page_size=1)
+        self.assertFalse(report['complete']);self.assertFalse(report['ready_for_review'])
