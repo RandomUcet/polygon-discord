@@ -17,8 +17,10 @@ from identity import IdentityStore, IdentityService, ProfileCatalog, health_stat
 from identity_ui import register as register_identity
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
-from directory_ui import register as register_directory
+from directory_ui import register as register_directory, visible_public_channels
 from verification_service import VerificationStore, VerificationService
+from spark import SparkStore, SparkIntelligence
+from spark_ui import register as register_spark
 from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
@@ -110,6 +112,7 @@ class CYLAB(discord.Client):
             if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
             if not voice_worker.is_running():voice_worker.start()
             if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
+            if SPARK.is_background_active() and not spark_worker.is_running():spark_worker.start()
             if not editorial_worker.is_running():
                 ARTICLES.recover();editorial_worker.start()
         except Exception:
@@ -1060,16 +1063,25 @@ OPPORTUNITIES=Opportunities(EVENTS)
 OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_verified)
 
 OBSERVATORY_STORE=Observatory(ARTICLES)
-OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_verified,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
+SPARK_STORE=SparkStore(OBSERVATORY_STORE)
+CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_verified)
+LEARNING=Learning(CHALLENGES)
+LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_verified,knowledge=KNOWLEDGE)
+SPARK=SparkIntelligence(SPARK_STORE,sources={
+    'learning':LEARNING,'knowledge':KNOWLEDGE,'challenges':CHALLENGES,
+    'events':EVENTS,'opportunities':OPPORTUNITIES,'lab_enabled':CHALLENGES.lab_enabled,
+})
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_verified,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS,spark=SPARK)
 OBSERVATORY.register()
 
 @tasks.loop(minutes=30)
 async def observatory_worker():
     if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
 
-CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_verified)
-LEARNING=Learning(CHALLENGES)
-LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_verified,knowledge=KNOWLEDGE)
+@tasks.loop(minutes=5)
+async def spark_worker():
+    if bot.installed and SPARK.is_background_active():
+        await HEALTH.run('spark',lambda:SPARK.run_background_cycle(OBSERVATORY_STORE))
 
 NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_verified,lambda:OBSERVATORY.enabled,actions={
     'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
@@ -1095,6 +1107,26 @@ DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_ver
     'lab':lambda i:begin_ticket(i,'lab'),
     'ticket':lambda i:begin_ticket(i,'support'),
 },lab_enabled=CHALLENGES.lab_enabled,roles_map=ROLES)
+
+async def sync_spark_worker():
+    active=SPARK.is_background_active()
+    if 'spark' in HEALTH.cycles:HEALTH.cycles['spark'].enabled=active
+    if active and bot.installed and not spark_worker.is_running():
+        spark_worker.start()
+    elif not active and spark_worker.is_running():
+        await stop_workers([spark_worker])
+
+SPARK_OPS_CTX={'intelligence':INTELLIGENCE}
+SPARK_GROUP=register_spark(bot,GUILD_OBJ,SPARK,OBSERVATORY_STORE,respond,check_verified,actions={
+    'directory':lambda i:DIRECTORY_OPEN(i),
+    'learning':lambda i:LEARNING_UI['open'](i),
+    'challenges':lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i),
+    'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
+    'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+    'ticket':lambda i:begin_ticket(i,'support'),
+},visible_channels_fn=lambda g,m:', '.join(
+    f'#{c.name}' for c in visible_public_channels(g,m,CHANNELS,STATE.objects,lab_enabled=CHALLENGES.lab_enabled).values()
+),sync_worker_fn=sync_spark_worker,ops_context=SPARK_OPS_CTX,owner_check_guild=check_guild)
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
@@ -1162,10 +1194,10 @@ async def digest_worker():
     if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('digest',lambda:DIGEST_SERVICE.collect(g))
 
 HEALTH=WorkerHealth()
-WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
+WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'spark':spark_worker,'notifications':notification_worker}
 for name,interval,enabled in (
     ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
-    ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
+    ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('spark',300,SPARK.is_background_active()),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
 IDENTITY=IdentityService(bot,GUILD_ID,IdentityStore(EVENTS.db,GUILD_ID),
@@ -1191,6 +1223,7 @@ async def profile_worker():
     if bot.is_ready() and bot.installed:
         await IDENTITY.sync_profile()
 
+SPARK_OPS_CTX.update({'health':HEALTH,'workers':WORKERS})
 
 class KnowledgePanel(discord.ui.View):
     def __init__(self):super().__init__(timeout=None)
