@@ -121,7 +121,7 @@ async def launch(s,i):
     if findings:raise ValueError(findings[0])
     sm=s.state.data['objects']
     voice_ids=[int(r['channel']) for r in s.voice.store.all() if r['channel']] if s.voice else []
-    policy,changes,expected=public_plan(g.id,g.owner_id,s.roles,s.channels,sm,roles,channels,s.bot.user.id,voice_rooms=voice_ids)
+    policy,changes,expected=public_plan(g.id,g.owner_id,s.roles,s.channels,sm,roles,channels,s.bot.user.id,voice_rooms=voice_ids,lab_enabled=bool(s.lab_enabled()))
     raw=await _fetch_onboarding_safe(g,timeout=90)
     ob=_plan_onboarding(raw,s.roles,s.channels,sm)
     if not ob['available']:raise ValueError('Discord Onboarding nelze načíst.')

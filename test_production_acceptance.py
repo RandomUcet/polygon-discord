@@ -68,3 +68,18 @@ class PausedLabPreflightTests(unittest.TestCase):
                 store.set_lab_enabled(True,494422309503893514)
                 self.assertFalse(lab_is_paused(root))
             finally:store.db.close()
+
+class AutomaticUpgradeTests(unittest.TestCase):
+    def test_one_backup_and_disposable_rehearsal(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from production import prepare_once,GUILD
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);data=root/'runtime';inst=root/'installer';work=root/'work'
+            with patch('production.validate_installer'),patch('production.validate_state'),patch('recovery.backup') as b,patch('prepare_upgrade.prepare') as p:
+                snapshot,rehearsal=prepare_once(inst,data,GUILD,work)
+                self.assertEqual(snapshot.parent,root/'backups')
+                self.assertEqual(rehearsal,work/'rehearsal')
+                b.assert_called_once_with(data,inst,GUILD,snapshot)
+                p.assert_called_once_with(snapshot,rehearsal,GUILD)

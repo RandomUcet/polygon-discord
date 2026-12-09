@@ -20,6 +20,7 @@ class DynamicVoice:
         self.none=discord.AllowedMentions.none()
         self.store.reset_observations()
         self.verification_role=lambda:None
+        self.member_verified=lambda g,m:True
     def base_acl(self,g,locked=False,*,mode=None,owner_id=None,access=None):
         # Preserve legacy ACL shape for default public/locked rooms without explicit member rules.
         out={g.me:discord.PermissionOverwrite(view_channel=True,connect=True,move_members=True,manage_channels=True)}
@@ -122,6 +123,10 @@ class DynamicVoice:
             room=self.store.by_channel(after.channel.id)
             if room:self.store.observe(room['key'],True)
         if member.bot or member.pending or member.is_timed_out():return
+        if after.channel and getattr(after.channel,'category_id',None)==self.state.get('voice_category') and not self.member_verified(g,member):
+            try:await member.move_to(None,reason='CYLAB: hlasové místnosti vyžadují ověření')
+            except discord.HTTPException:LOG.warning('Unable to disconnect unverified voice member')
+            return
         entry_id=self.state.get('voice_entry')
         if not entry_id or not after.channel or after.channel.id!=entry_id or (before.channel and before.channel.id==entry_id):return
         async with self.lock:
@@ -142,7 +147,7 @@ class DynamicVoice:
                     c=await self.managed(g,self.store.get(r['key']))
                 fresh=await g.fetch_member(member.id)
                 if (fresh.id in entry.voice_states and not fresh.bot and not fresh.pending and not fresh.is_timed_out()
-                        and c.permissions_for(fresh).view_channel and c.permissions_for(fresh).connect):
+                        and self.member_verified(g,fresh) and c.permissions_for(fresh).view_channel and c.permissions_for(fresh).connect):
                     await fresh.move_to(c,reason='CYLAB temporary voice room')
             except (ValueError,discord.HTTPException,AttributeError,asyncio.TimeoutError,sqlite3.Error):
                 LOG.warning('Dynamic Voice entry could not be completed; pending reservation preserved')
@@ -318,6 +323,7 @@ class DynamicVoice:
                         if target.id not in c.voice_states:raise ValueError('Člen není v tvé místnosti připojen.')
                         await asyncio.wait_for(target.move_to(None,reason='CYLAB voice room owner disconnect'),10)
                         return await svc.respond(i,f'Člen <@{target.id}> byl odpojen z místnosti.')
+                    if akce.value=='allow' and not svc.member_verified(g,target):raise ValueError('Člen musí nejprve dokončit komunitní ověření.')
                     cur_mode=svc.room_mode(g,c,r)
                     access=svc.store.propose_access(r['key'],target.id,None if akce.value=='remove' else akce.value)
                     await svc.change_settings(g,c,r,{'owner':r['owner'],'mode':cur_mode,'access':access})

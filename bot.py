@@ -1126,6 +1126,8 @@ CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,e
 
 VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_verified)
 VERIFICATION.voice=VOICE
+VERIFICATION.lab_enabled=CHALLENGES.lab_enabled
+VOICE.member_verified=VERIFICATION.member_verified
 VOICE.verification_role=lambda: (p.role_id if (p:=VERIFICATION.active_policy()) and p.dynamic_voice_category else None)
 VOICE.register()
 

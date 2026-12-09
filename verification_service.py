@@ -174,7 +174,7 @@ def verification_panel_embed(rules_id=None, panel_id=None):
     return validate_embed(e)
 
 
-def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,*,lab_enabled=False):
+def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,*,lab_enabled=False,bot_id=None):
     """Read-only check for the actually retained public channels, not a smaller historical topology."""
     findings=[]
     community_id=role_map.get('Community')
@@ -186,7 +186,7 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
     else:
         try:check_channel_acl(channels.values(),policy)
         except (ValueError,TypeError,AttributeError):findings.append('Skutečná ACL role Community neodpovídají uložené politice.')
-    staff_ids={role_map[k] for k in MODERATION_STAFF if k in role_map}
+    staff_ids={role_map[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in role_map}
     targets={k:channel_map.get(k) for k in sorted(KEEP)}
     targets['panel']=state_map.get('panel')
     for key,cid in targets.items():
@@ -208,7 +208,7 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
         # This is deliberately conservative, not a proof of effective permissions.
         if key not in ('rules','panel'):
             conflicts=[o for o in ow if o['allow']&VIEW and (
-                o['type']=='member' or (o['type']=='role' and o['id'] not in {guild_id,community_id} and o['id'] not in staff_ids))]
+                (o['type']=='member' and o['id']!=bot_id) or (o['type']=='role' and o['id'] not in {guild_id,community_id} and o['id'] not in staff_ids))]
             if conflicts:findings.append(f'{key}: další role nebo člen má přímé VIEW_CHANNEL ({len(conflicts)}).')
         else:
             conflicts=[o for o in ow if o['deny']&VIEW and o['type']=='member']
@@ -298,6 +298,7 @@ class VerificationService:
         self.book = book or ChallengeBook()
         self.launch_lock=asyncio.Lock()
         self.voice=None
+        self.lab_enabled=lambda:False
         self.grant_adapter = CommunityGrant(bot, self.roles, self.active_policy)
         entry_ids = [self.channels['welcome']] if 'welcome' in self.channels else []
         self.ui = VerificationUI(
@@ -466,7 +467,7 @@ class VerificationService:
                 if len(roles)!=len(role_rows) or len(channels)!=len(channel_rows):raise ValueError('Nejednoznačná inventura.')
                 smap=self.state.data['objects'] if hasattr(self.state,'data') else dict(self.state)
                 policy=self.store.load_policy()
-                findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=lab_aktivni)
+                findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=lab_aktivni,bot_id=self.bot.user.id)
                 if policy and policy.owner_id!=g.owner_id:findings.append('Uložená politika má jiného vlastníka.')
                 me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=20)
                 findings.extend(bot_grant_findings(g.id,self.roles,roles,me,self.bot.user.id))
@@ -580,6 +581,8 @@ class VerificationService:
                 return await respond(i, 'Pouze vlastník serveru.')
             if (zapnuto or prikazy) and self.guild_id==GUILD:
                 return await launch_cmd.callback(i,potvrdit)
+            if not zapnuto and self.is_enabled() and self.guild_id==GUILD:
+                return await respond(i,'Veřejná brána je již nastavena. Pro opravu nebo obnovení použij /overeni spustit potvrdit:True. Nevypínám samotný panel, aby noví členové nezůstali bez vstupu.')
             if not potvrdit:
                 return await respond(
                     i,
