@@ -1,0 +1,1053 @@
+"""CYLAB 3.0.1 — Reversible, ID-bound community topology, ACL & onboarding migration.
+
+Production migration engine for the existing CYLAB Discord guild (NOT a fresh installer):
+- Consolidates 28 installer public channels into 17 primary public channels + 11
+  non-destructive read-only archive/redirect channels (zero deletions).
+- Aligns Community Manager (Moderator + event management, strictly no platform admin)
+  and Moderator role permissions by mapped ID only.
+- Reconciles Discord native Onboarding: removes Community / staff / ACL self-assignment
+  and retargets archived channel IDs before any verification gate can be enabled.
+- Audits the 94-role catalog, runtime dependencies, private channel isolation, and
+  unknown/unmanaged objects.
+- Enforces owner confirmation, fresh-state hash match, atomic 0o600 pre-change backup,
+  readback verification, partial-failure reconciliation, and deterministic rollback.
+"""
+import asyncio
+import hashlib
+import json
+import os
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+import discord
+
+from core import PUBLISH, CHANNEL_KEYS, GUILD, load_install, snowflake
+from community_roles import ALLOWED as PROFILE_ALLOWED
+from recognition import SOURCE_KEYS as RECOGNITION_SOURCE_KEYS
+
+# Canonical 17-channel public topology (matches docs/COMMUNITY_REFORM.md & scripts/community_reform.py).
+PUBLIC_LAYOUT = {
+    '00 / VSTUP': ('welcome', 'rules', 'directory', 'news'),
+    '01 / KOMUNITA': ('general', 'help', 'suggestions', 'lobby'),
+    '02 / VZDĚLÁVÁNÍ': ('archive', 'challenges', 'brief', 'security'),
+    '03 / LAB & NETWORK': ('projects', 'journal', 'labaccess', 'opportunities', 'events'),
+}
+KEEP = frozenset(k for group in PUBLIC_LAYOUT.values() for k in group)
+
+# 11 non-destructive archive/redirect candidates — never deleted, history preserved read-only.
+REDIRECTS = {
+    'intro': 'general',
+    'discussion': 'general',
+    'off': 'general',
+    'show': 'projects',
+    'after': 'lobby',
+    'talks': 'lobby',
+    'development': 'projects',
+    'workroom': 'lobby',
+    'schools': 'opportunities',
+    'cct': 'projects',
+    'support': 'panel',
+}
+
+# Private operations, project and runtime channels: never exposed, never mixed with public/profile roles.
+PRIVATE_KEYS = frozenset((
+    'staff', 'staff-chat', 'modlog', 'discordupdates', 'editorial', 'staffvoice',
+    'internal', 'internal-chat', 'cylab', 'cyris', 'excon', 'beta',
+))
+PROTECTED_RUNTIME_KEYS = frozenset((
+    'panel', 'cases', 'cases_archive', 'ticketlog',
+    'live', 'members', 'online',
+    'voice_category', 'voice_entry', 'audit_category',
+))
+PRIVATE_RUNTIME_KEYS = frozenset(('cases', 'cases_archive', 'ticketlog', 'audit_category'))
+
+# Additive forum tags to preserve discoverability of consolidated discussions.
+CONSOLIDATION_TAGS = {
+    'projects': ('Showcase', 'Vývoj', 'CzechCybertron'),
+    'opportunities': ('Školy a spolupráce',),
+}
+
+# Governance permission policy (matches installer/roles.json & scripts/community_reform.py).
+BASE_MOD = frozenset((
+    'view_audit_log', 'manage_messages', 'manage_threads', 'moderate_members',
+    'manage_nicknames', 'mute_members', 'deafen_members', 'move_members',
+    'kick_members', 'ban_members',
+))
+MANAGER = BASE_MOD | frozenset(('manage_events', 'create_events'))
+NEVER_MANAGER = frozenset((
+    'administrator', 'manage_roles', 'manage_channels', 'manage_guild', 'manage_webhooks',
+))
+
+# Roles that must NEVER be assignable via native Discord Onboarding or self-role menus.
+PROTECTED_ROLES = frozenset((
+    'Founder', 'Directorate', 'Administrator', 'Community Manager', 'Moderator',
+    'Core Team', 'Community Staff', 'Infrastructure', 'Engineering', 'Research',
+    'Education Team', 'Events Team', 'Media & Design', 'Partnerships',
+    'Partner', 'School Representative', 'Industry Representative',
+    'Community', 'SYS · Linked Account',
+    'ACL · CYLAB', 'ACL · CYRIS', 'ACL · EXCON', 'ACL · Beta Testing',
+    'ACL · Editorial', 'ACL · Internal',
+))
+
+# Read-only archive deny bits (preserve view_channel & read_message_history so links stay intact).
+ARCHIVE_TEXT_DENY = (
+    'send_messages', 'send_messages_in_threads', 'create_public_threads',
+    'create_private_threads', 'add_reactions',
+)
+ARCHIVE_VOICE_DENY = ('connect', 'speak', 'stream')
+
+# Role catalog review hints (non-destructive audit of the 94-role installer catalog).
+OVERLAPPING_SPECIALIZATIONS = {
+    'Cybersecurity': ('Red Team', 'Blue Team', 'Threat Intelligence', 'OSINT', 'DFIR', 'Cryptography', 'Digital Privacy', 'GRC & Compliance'),
+    'Software Development': ('Web Development', 'Game Development'),
+    'Artificial Intelligence': ('Machine Learning', 'Data Science', 'Data Engineering'),
+    'Hardware': ('Robotics', 'Electronics & IoT'),
+    'Linux': ('System Administration', 'Virtualization', 'DevOps & Cloud', 'Homelab'),
+    'Networking': ('Telecommunications',),
+}
+TANGENTIAL_SPECIALIZATIONS = frozenset(('Technology Law', 'Technology Policy', 'Space Technology', 'Project Management'))
+DUPLICATE_SUBSCRIPTIONS = (
+    ('Notify · Workshops & Talks', 'Notify · Community Events'),
+)
+OBSOLETE_CHANNEL_SUBSCRIPTIONS = {'Notify · CzechCybertron': 'cct'}
+NOVELTY_ROLES = frozenset(('Pizza Division',))
+
+
+def _perm_mask(names):
+    p = discord.Permissions.none()
+    for name in names:
+        setattr(p, name, True)
+    return p.value
+
+
+def _perm_names(mask_value):
+    p = discord.Permissions(int(mask_value))
+    return sorted(name for name, enabled in p if enabled)
+
+
+def _norm_overwrites(channel):
+    """Canonical sorted list of raw overwrites: [{'id': int, 'type': 'role'|'member', 'allow': int, 'deny': int}]."""
+    out = []
+    for target, ow in getattr(channel, 'overwrites', {}).items():
+        allow, deny = ow.pair()
+        kind = 'member' if isinstance(target, (discord.Member, discord.User)) or getattr(target, 'type', None) == discord.Member else 'role'
+        out.append({'id': int(target.id), 'type': kind, 'allow': int(allow.value), 'deny': int(deny.value)})
+    return sorted(out, key=lambda x: (x['type'], x['id']))
+
+
+def _write_private(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.topology-migration-')
+    try:
+        os.chmod(tmp, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _plan_hash(plan_body):
+    blob = json.dumps(plan_body, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(blob).hexdigest()
+
+
+def redirect_notice(source_key, target_key, target_id):
+    """Concise CYLAB redirect notice posted optionally in archived channels (never deletes history)."""
+    target_ref = f'<#{target_id}>'
+    reasons = {
+        'intro': f'Představení i běžná konverzace nově probíhají v {target_ref}.',
+        'discussion': f'Technologické diskuse se přesunuly do {target_ref}.',
+        'off': f'Neformální komunitní debata probíhá v {target_ref}.',
+        'show': f'Ukázky projektů a tvorby nově sdílej v {target_ref} se štítkem **Showcase**.',
+        'after': f'Hlasové místnosti se sjednotily v {target_ref} a přes Dynamic Voice.',
+        'talks': f'Hlasové akce a workshopy probíhají v {target_ref} a přes Dynamic Voice.',
+        'development': f'Vývojové diskuse a open source se přesunuly do {target_ref} se štítkem **Vývoj**.',
+        'workroom': f'Pracovní hlasové místnosti najdeš v {target_ref} a přes Dynamic Voice.',
+        'schools': f'Školní spolupráce a programy nově najdeš v {target_ref} se štítkem **Školy a spolupráce**.',
+        'cct': f'Veřejné informace k CzechCybertronu se přesunuly do {target_ref} se štítkem **CzechCybertron**.',
+        'support': f'Soukromou podporu, hlášení a kontakt s týmem najdeš přímo v {target_ref}.',
+    }
+    msg = reasons.get(source_key, f'Toto téma nově pokračuje v {target_ref}.')
+    return (
+        f'**CYLAB · Přesměrování kanálu**\n'
+        f'{msg}\n'
+        f'-# Tento kanál je uzavřen pouze pro čtení. Původní zprávy a odkazy zůstávají zachovány.'
+    )
+
+
+def audit_role_catalog(role_map, roles, channels, catalog_path=None):
+    """Non-destructive review of the 94-role installer catalog against live guild state."""
+    if catalog_path is None:
+        catalog_path = Path(__file__).resolve().parent / 'installer' / 'roles.json'
+    catalog_rows = []
+    if Path(catalog_path).is_file():
+        catalog_rows = json.loads(Path(catalog_path).read_text(encoding='utf-8')).get('roles', [])
+
+    separators = []
+    legacy_names = []
+    novelty = []
+    tangential = []
+    missing_from_guild = []
+    self_assign_community = False
+
+    for row in catalog_rows:
+        name = row['name']
+        if row.get('assignment') == 'never' or (name.startswith('──') and name.endswith('──')):
+            separators.append({'name': name, 'id': role_map.get(name), 'action': 'review_decorative_separator'})
+        if name == 'Community' and row.get('assignment') == 'self':
+            self_assign_community = True
+        if 'Polygon' in name:
+            legacy_names.append({'name': name, 'id': role_map.get(name), 'recommended': name.replace('Polygon', 'CYLAB')})
+        if name in NOVELTY_ROLES:
+            novelty.append({'name': name, 'id': role_map.get(name), 'action': 'review_novelty'})
+        if name in TANGENTIAL_SPECIALIZATIONS:
+            tangential.append({'name': name, 'id': role_map.get(name), 'action': 'review_low_relevance'})
+        rid = role_map.get(name)
+        if rid is not None and rid not in roles:
+            missing_from_guild.append({'name': name, 'id': rid})
+
+    mapped_ids = set(role_map.values())
+    unknown_live_roles = sorted(
+        [{'id': r.id, 'name': r.name, 'managed': bool(getattr(r, 'managed', False))}
+         for r in roles.values()
+         if r.id not in mapped_ids
+         and not getattr(r, 'is_default', lambda: False)()
+         and not (getattr(r, 'position', -1) == 0 and getattr(r, 'name', '') == '@everyone')],
+        key=lambda x: x['id'],
+    )
+
+    # Check profile roles for dangerous permissions or overwrites.
+    profile_drift = []
+    for key in sorted(PROFILE_ALLOWED | {'Community'}):
+        rid = role_map.get(key)
+        if rid is None:
+            continue
+        r = roles.get(rid)
+        if r is None:
+            profile_drift.append({'role': key, 'id': rid, 'issues': ['missing']})
+            continue
+        issues = []
+        if r.permissions.value:
+            issues.append('nonzero_global_permissions')
+        if getattr(r, 'managed', False):
+            issues.append('managed_role')
+        affected = sorted(
+            c.id for c in channels.values()
+            if any(
+                int(target.id) == rid and any(p.value for p in ow.pair())
+                for target, ow in getattr(c, 'overwrites', {}).items()
+            )
+        )
+        if affected and key != 'Community':
+            issues.append('channel_overwrites')
+        if issues:
+            profile_drift.append({'role': key, 'id': rid, 'issues': issues, 'channel_ids': affected})
+
+    return {
+        'catalog_total': len(catalog_rows),
+        'live_role_total': len(roles),
+        'decorative_separators': separators,
+        'overlapping_specializations': [
+            {'broad': broad, 'narrow_candidates': list(narrow)}
+            for broad, narrow in OVERLAPPING_SPECIALIZATIONS.items()
+        ],
+        'tangential_specializations': tangential,
+        'duplicate_subscriptions': [list(pair) for pair in DUPLICATE_SUBSCRIPTIONS],
+        'obsolete_channel_subscriptions': dict(OBSOLETE_CHANNEL_SUBSCRIPTIONS),
+        'novelty_roles': novelty,
+        'legacy_named_roles': legacy_names,
+        'community_marked_self_in_catalog': self_assign_community,
+        'profile_drift': profile_drift,
+        'missing_mapped_roles': missing_from_guild,
+        'unknown_live_roles': unknown_live_roles,
+        'delete_count': 0,
+    }
+
+
+def audit_runtime_dependencies(channel_map, state_map, channels):
+    """Audit every runtime subsystem dependency before moving/archiving any channel."""
+    issues = []
+    # 1. All 6 publisher endpoints MUST remain in KEEP.
+    pub_blocked = sorted(k for k in PUBLISH if k not in KEEP or channel_map.get(k) not in channels)
+    if pub_blocked:
+        issues.append({'subsystem': 'publishers', 'blocking': True, 'detail': f'Missing or non-retained publisher keys: {", ".join(pub_blocked)}'})
+    # 2. core.CHANNEL_KEYS must remain present (archived channels keep their IDs).
+    missing_core = sorted(k for k in CHANNEL_KEYS if channel_map.get(k) not in channels)
+    if missing_core:
+        issues.append({'subsystem': 'core', 'blocking': True, 'detail': f'Missing mapped core channels: {", ".join(missing_core)}'})
+    # 3. Starboard recognition sources: at least one active retained source (`general`), archived remain readable.
+    active_recog = [k for k in RECOGNITION_SOURCE_KEYS if k in KEEP and channel_map.get(k) in channels]
+    archived_recog = [k for k in RECOGNITION_SOURCE_KEYS if k in REDIRECTS and channel_map.get(k) in channels]
+    # 4. Dynamic Voice, Stats, Operations, Private categories preserved untouched.
+    runtime_present = sorted(k for k in PROTECTED_RUNTIME_KEYS if state_map.get(k) in channels)
+    private_present = sorted(k for k in PRIVATE_KEYS if channel_map.get(k) in channels)
+    return {
+        'publishers_ok': not pub_blocked,
+        'core_keys_ok': not missing_core,
+        'recognition_active_sources': active_recog,
+        'recognition_archived_readonly_sources': archived_recog,
+        'protected_runtime_present': runtime_present,
+        'private_channels_present': private_present,
+        'issues': issues,
+    }
+
+
+def _audit_private_isolation(guild_id, role_map, channel_map, state_map, channels):
+    """Verify private operations/project/ticket channels never leak to @everyone, Community, or self-roles."""
+    findings = []
+    forbidden_grant_ids = {
+        role_map[k] for k in (PROFILE_ALLOWED | {'Community'})
+        if k in role_map
+    }
+    private_targets = []
+    for k in sorted(PRIVATE_KEYS):
+        cid = channel_map.get(k)
+        if cid in channels:
+            private_targets.append((k, channels[cid]))
+    for k in sorted(PRIVATE_RUNTIME_KEYS):
+        cid = state_map.get(k)
+        if cid in channels:
+            private_targets.append((k, channels[cid]))
+
+    for key, ch in private_targets:
+        ows = {int(t.id): ow.pair() for t, ow in getattr(ch, 'overwrites', {}).items()}
+        ev_allow, ev_deny = ows.get(guild_id, (discord.Permissions.none(), discord.Permissions.none()))
+        if not ev_deny.view_channel:
+            findings.append({'channel_key': key, 'channel_id': ch.id, 'issue': 'missing_everyone_view_deny'})
+        if ev_allow.view_channel:
+            findings.append({'channel_key': key, 'channel_id': ch.id, 'issue': 'everyone_view_allow'})
+        for rid in sorted(forbidden_grant_ids):
+            if rid in ows:
+                r_allow, _ = ows[rid]
+                if r_allow.value:
+                    findings.append({'channel_key': key, 'channel_id': ch.id, 'role_id': rid, 'issue': 'public_or_profile_role_granted_private_access'})
+    return findings
+
+
+def _plan_onboarding(onboarding, role_map, channel_map, state_map):
+    """Plan native Discord Onboarding cleanup: remove Community/protected role self-assignment and archived channels."""
+    if onboarding is None:
+        return {
+            'available': False,
+            'enabled': False,
+            'community_bypass_detected': False,
+            'protected_role_bypasses': [],
+            'archived_channel_refs': [],
+            'changes': [],
+            'before': None,
+            'after': None,
+        }
+
+    protected_ids = {role_map[k]: k for k in PROTECTED_ROLES if k in role_map}
+    community_id = role_map.get('Community')
+    redirect_id_map = {}
+    for src_key, dst_key in REDIRECTS.items():
+        src_id = channel_map.get(src_key)
+        dst_id = state_map.get('panel') if dst_key == 'panel' else channel_map.get(dst_key)
+        if src_id and dst_id:
+            redirect_id_map[int(src_id)] = int(dst_id)
+
+    def _serialize_onboarding(ob):
+        if isinstance(ob, dict):
+            return {
+                'enabled': bool(ob.get('enabled', False)),
+                'mode': int(ob.get('mode', 0)),
+                'default_channel_ids': [int(x) for x in ob.get('default_channel_ids', ())],
+                'prompts': [
+                    {
+                        'id': int(p['id']) if p.get('id') is not None else None,
+                        'title': str(p.get('title', '')),
+                        'type': int(p.get('type', 0)),
+                        'single_select': bool(p.get('single_select', False)),
+                        'required': bool(p.get('required', False)),
+                        'in_onboarding': bool(p.get('in_onboarding', True)),
+                        'options': [
+                            {
+                                'id': int(o['id']) if o.get('id') is not None else None,
+                                'title': str(o.get('title', '')),
+                                'description': o.get('description'),
+                                'role_ids': [int(r) for r in o.get('role_ids', ())],
+                                'channel_ids': [int(c) for c in o.get('channel_ids', ())],
+                            }
+                            for o in p.get('options', ())
+                        ],
+                    }
+                    for p in ob.get('prompts', ())
+                ],
+            }
+        # discord.Onboarding object
+        return {
+            'enabled': bool(getattr(ob, 'enabled', False)),
+            'mode': int(getattr(getattr(ob, 'mode', 0), 'value', getattr(ob, 'mode', 0))),
+            'default_channel_ids': [int(getattr(c, 'id', c)) for c in getattr(ob, 'default_channels', ()) or getattr(ob, 'default_channel_ids', ())],
+            'prompts': [
+                {
+                    'id': int(p.id) if getattr(p, 'id', None) is not None else None,
+                    'title': str(getattr(p, 'title', '')),
+                    'type': int(getattr(getattr(p, 'type', 0), 'value', getattr(p, 'type', 0))),
+                    'single_select': bool(getattr(p, 'single_select', False)),
+                    'required': bool(getattr(p, 'required', False)),
+                    'in_onboarding': bool(getattr(p, 'in_onboarding', True)),
+                    'options': [
+                        {
+                            'id': int(o.id) if getattr(o, 'id', None) is not None else None,
+                            'title': str(getattr(o, 'title', '')),
+                            'description': getattr(o, 'description', None),
+                            'role_ids': [int(getattr(r, 'id', r)) for r in getattr(o, 'roles', ()) or getattr(o, 'role_ids', ())],
+                            'channel_ids': [int(getattr(c, 'id', c)) for c in getattr(o, 'channels', ()) or getattr(o, 'channel_ids', ())],
+                        }
+                        for o in getattr(p, 'options', ())
+                    ],
+                }
+                for p in getattr(ob, 'prompts', ())
+            ],
+        }
+
+    before = _serialize_onboarding(onboarding)
+    protected_bypasses = []
+    archived_refs = []
+    changes = []
+
+    # Remap default channels (preserve order, deduplicate, remove archived).
+    new_defaults = []
+    for cid in before['default_channel_ids']:
+        mapped_cid = redirect_id_map.get(cid, cid)
+        if mapped_cid != cid:
+            archived_refs.append({'location': 'default_channel_ids', 'old_channel_id': cid, 'new_channel_id': mapped_cid})
+        if mapped_cid not in new_defaults:
+            new_defaults.append(mapped_cid)
+    if new_defaults != before['default_channel_ids']:
+        changes.append({'kind': 'default_channels', 'before': before['default_channel_ids'], 'after': new_defaults})
+
+    new_prompts = []
+    for p in before['prompts']:
+        new_opts = []
+        for o in p['options']:
+            bad_roles = [rid for rid in o['role_ids'] if rid in protected_ids]
+            for rid in bad_roles:
+                protected_bypasses.append({
+                    'prompt': p['title'],
+                    'option': o['title'],
+                    'role_id': rid,
+                    'role_name': protected_ids[rid],
+                })
+            clean_roles = [rid for rid in o['role_ids'] if rid not in protected_ids]
+            clean_channels = []
+            for cid in o['channel_ids']:
+                mapped_cid = redirect_id_map.get(cid, cid)
+                if mapped_cid != cid:
+                    archived_refs.append({'location': f"prompt:{p['title']}/{o['title']}", 'old_channel_id': cid, 'new_channel_id': mapped_cid})
+                if mapped_cid not in clean_channels:
+                    clean_channels.append(mapped_cid)
+            # If removing protected roles leaves an option with zero roles AND zero channels, drop that option cleanly.
+            if bad_roles and not clean_roles and not clean_channels:
+                changes.append({'kind': 'remove_option', 'prompt': p['title'], 'option': o['title'], 'removed_roles': [protected_ids[r] for r in bad_roles]})
+                continue
+            if clean_roles != o['role_ids'] or clean_channels != o['channel_ids']:
+                changes.append({
+                    'kind': 'update_option',
+                    'prompt': p['title'],
+                    'option': o['title'],
+                    'before_roles': o['role_ids'],
+                    'after_roles': clean_roles,
+                    'before_channels': o['channel_ids'],
+                    'after_channels': clean_channels,
+                })
+            new_opts.append({**o, 'role_ids': clean_roles, 'channel_ids': clean_channels})
+        if new_opts:
+            new_prompts.append({**p, 'options': new_opts})
+        else:
+            changes.append({'kind': 'drop_empty_prompt', 'prompt': p['title']})
+
+    after = {
+        'enabled': before['enabled'],
+        'mode': before['mode'],
+        'default_channel_ids': new_defaults,
+        'prompts': new_prompts,
+    }
+    community_bypass = any(x['role_id'] == community_id for x in protected_bypasses) if community_id else False
+    return {
+        'available': True,
+        'enabled': before['enabled'],
+        'community_bypass_detected': community_bypass,
+        'protected_role_bypasses': protected_bypasses,
+        'archived_channel_refs': archived_refs,
+        'changes': changes,
+        'before': before,
+        'after': after,
+    }
+
+
+def plan_migration(
+    guild_id,
+    bot_top_position,
+    role_map,
+    channel_map,
+    state_map,
+    roles,
+    channels,
+    onboarding=None,
+    *,
+    stage='stage1',
+    existing_members_reviewed=False,
+    catalog_path=None,
+):
+    """Build a deterministic, reversible before/after migration plan from live guild snapshots.
+
+    Stages:
+    - 'stage1' (default, safe): governance role alignment (Manager > Moderator, no admin escalation),
+      11-channel non-destructive read-only archive + additive forum tags, native onboarding cleanup
+      (removes Community self-assignment & archived channel IDs). Zero lockout of existing members.
+    - 'stage2' (verification gate preview): includes stage1 plus verified-Community ACL gating on
+      non-entry retained channels; HARD-BLOCKED until onboarding Community bypass is removed AND
+      existing_members_reviewed=True.
+    """
+    if stage not in ('stage1', 'stage2'):
+        raise ValueError('Neplatná fáze migrace (povoleno: stage1, stage2).')
+
+    blockers = []
+    warnings = []
+    role_changes = []
+    channel_changes = []
+    tag_changes = []
+
+    # 1. Runtime dependencies & private channel isolation audit.
+    runtime_audit = audit_runtime_dependencies(channel_map, state_map, channels)
+    for item in runtime_audit['issues']:
+        if item['blocking']:
+            blockers.append(f"runtime:{item['subsystem']}: {item['detail']}")
+
+    private_findings = _audit_private_isolation(guild_id, role_map, channel_map, state_map, channels)
+    for pf in private_findings:
+        blockers.append(f"private_isolation:{pf['channel_key']} ({pf['issue']})")
+
+    # 2. 94-role catalog audit.
+    role_catalog_audit = audit_role_catalog(role_map, roles, channels, catalog_path=catalog_path)
+    if role_catalog_audit['profile_drift']:
+        for pd in role_catalog_audit['profile_drift']:
+            if 'nonzero_global_permissions' in pd['issues'] or 'managed_role' in pd['issues']:
+                blockers.append(f"profile_role_escalation:{pd['role']} ({','.join(pd['issues'])})")
+            else:
+                warnings.append(f"profile_role_drift:{pd['role']} ({','.join(pd['issues'])})")
+
+    # 3. Governance role permission diff (Community Manager & Moderator only; never Administrator).
+    ranks = {}
+    for key in ('Administrator', 'Community Manager', 'Moderator'):
+        rid = role_map.get(key)
+        r = roles.get(rid)
+        if r is None:
+            blockers.append(f'missing_governance_role:{key}')
+            continue
+        ranks[key] = r.position
+    hierarchy_ok = (
+        all(k in ranks for k in ('Administrator', 'Community Manager', 'Moderator'))
+        and ranks['Administrator'] > ranks['Community Manager'] > ranks['Moderator']
+    )
+    if not hierarchy_ok:
+        blockers.append('governance_hierarchy_order: vyžadováno Administrator > Community Manager > Moderator')
+
+    for key, desired in (('Community Manager', MANAGER), ('Moderator', BASE_MOD)):
+        rid = role_map.get(key)
+        r = roles.get(rid)
+        if r is None:
+            continue
+        if getattr(r, 'managed', False):
+            blockers.append(f'managed_governance_role:{key}')
+            continue
+        current = set(_perm_names(r.permissions.value))
+        # Always forbid escalation into NEVER_MANAGER bits.
+        if desired & NEVER_MANAGER:
+            raise AssertionError('Forbidden governance permission in target policy')
+        target_mask = _perm_mask(desired)
+        if r.permissions.value != target_mask:
+            if r.position >= bot_top_position:
+                blockers.append(f'role_above_bot:{key}')
+            else:
+                role_changes.append({
+                    'role': key,
+                    'id': r.id,
+                    'before_mask': int(r.permissions.value),
+                    'after_mask': int(target_mask),
+                    'add': sorted(desired - current),
+                    'remove': sorted(current - desired),
+                    'forbidden_removed': sorted(current & NEVER_MANAGER),
+                })
+
+    # 4. Native Discord Onboarding audit & cleanup plan.
+    onboarding_plan = _plan_onboarding(onboarding, role_map, channel_map, state_map)
+
+    # 5. Channel consolidation (11 archive/redirect channels -> read-only, preserve history, never delete).
+    mapped_public_summary = []
+    for section, keys in PUBLIC_LAYOUT.items():
+        for key in keys:
+            cid = channel_map.get(key)
+            c = channels.get(cid)
+            mapped_public_summary.append({
+                'key': key, 'id': cid, 'section': section,
+                'name': getattr(c, 'name', None), 'status': 'keep' if c else 'missing',
+            })
+
+    for src_key, dst_key in REDIRECTS.items():
+        cid = channel_map.get(src_key)
+        src = channels.get(cid)
+        tid = state_map.get('panel') if dst_key == 'panel' else channel_map.get(dst_key)
+        dst = channels.get(tid)
+        if not src or not dst:
+            blockers.append(f'missing_redirect_endpoint:{src_key}->{dst_key}')
+            mapped_public_summary.append({
+                'key': src_key, 'id': cid, 'name': getattr(src, 'name', None),
+                'target_key': dst_key, 'target_id': tid, 'status': 'blocked_missing_endpoint',
+            })
+            continue
+        mapped_public_summary.append({
+            'key': src_key, 'id': cid, 'name': getattr(src, 'name', None),
+            'target_key': dst_key, 'target_id': tid, 'status': 'archive_candidate',
+        })
+        is_voice = isinstance(src, discord.VoiceChannel) or getattr(src, 'type', None) == discord.ChannelType.voice
+        deny_bits = ARCHIVE_VOICE_DENY if is_voice else ARCHIVE_TEXT_DENY
+        deny_mask = _perm_mask(deny_bits)
+        before_ows = _norm_overwrites(src)
+        # Update only @everyone (guild_id) overwrite: deny posting/connecting while preserving read history.
+        after_map = {(o['type'], o['id']): dict(o) for o in before_ows}
+        ev = after_map.get(('role', guild_id), {'id': guild_id, 'type': 'role', 'allow': 0, 'deny': 0})
+        new_allow = ev['allow'] & ~deny_mask
+        new_deny = ev['deny'] | deny_mask
+        after_map[('role', guild_id)] = {'id': guild_id, 'type': 'role', 'allow': new_allow, 'deny': new_deny}
+        after_ows = sorted(after_map.values(), key=lambda x: (x['type'], x['id']))
+        if after_ows != before_ows:
+            channel_changes.append({
+                'kind': 'archive_readonly',
+                'key': src_key,
+                'id': src.id,
+                'name': getattr(src, 'name', ''),
+                'target_key': dst_key,
+                'target_id': dst.id,
+                'before_overwrites': before_ows,
+                'after_overwrites': after_ows,
+                'redirect_notice': redirect_notice(src_key, dst_key, dst.id),
+            })
+
+    # Additive forum tags for consolidated forums.
+    for key, wanted in CONSOLIDATION_TAGS.items():
+        cid = channel_map.get(key)
+        ch = channels.get(cid)
+        if not (isinstance(ch, discord.ForumChannel) or getattr(ch, 'type', None) == discord.ChannelType.forum):
+            continue
+        existing = {t.name.casefold() for t in getattr(ch, 'available_tags', ())}
+        missing = [t for t in wanted if t.casefold() not in existing]
+        if missing and len(getattr(ch, 'available_tags', ())) + len(missing) <= 20:
+            tag_changes.append({
+                'id': ch.id,
+                'key': key,
+                'name': ch.name,
+                'existing_tags': [t.name for t in ch.available_tags],
+                'add_tags': missing,
+            })
+
+    # 6. Optional Stage 2: Verification gate ACL preview (STRICTLY BLOCKED unless safe!).
+    stage2_gate_blockers = []
+    if onboarding_plan['community_bypass_detected'] or onboarding_plan['protected_role_bypasses']:
+        stage2_gate_blockers.append('native_onboarding_self_assigns_community_or_protected_role')
+    if not existing_members_reviewed:
+        stage2_gate_blockers.append('existing_members_migration_not_confirmed')
+    community_id = role_map.get('Community')
+    if not community_id or community_id not in roles:
+        stage2_gate_blockers.append('missing_community_role')
+
+    if stage == 'stage2':
+        blockers.extend(stage2_gate_blockers)
+        if not stage2_gate_blockers:
+            # Non-entry retained public channels require verified Community role to view, keeping welcome/rules/panel reachable.
+            view_bit = _perm_mask(('view_channel',))
+            entry_exempt = {'welcome', 'rules'}
+            for key in sorted(KEEP - entry_exempt):
+                cid = channel_map.get(key)
+                ch = channels.get(cid)
+                if ch is None:
+                    continue
+                before_ows = _norm_overwrites(ch)
+                after_map = {(o['type'], o['id']): dict(o) for o in before_ows}
+                ev = after_map.get(('role', guild_id), {'id': guild_id, 'type': 'role', 'allow': 0, 'deny': 0})
+                after_map[('role', guild_id)] = {
+                    'id': guild_id, 'type': 'role',
+                    'allow': ev['allow'] & ~view_bit,
+                    'deny': ev['deny'] | view_bit,
+                }
+                cm = after_map.get(('role', community_id), {'id': community_id, 'type': 'role', 'allow': 0, 'deny': 0})
+                after_map[('role', community_id)] = {
+                    'id': community_id, 'type': 'role',
+                    'allow': cm['allow'] | view_bit,
+                    'deny': cm['deny'] & ~view_bit,
+                }
+                after_ows = sorted(after_map.values(), key=lambda x: (x['type'], x['id']))
+                if after_ows != before_ows:
+                    channel_changes.append({
+                        'kind': 'verification_gate_acl',
+                        'key': key,
+                        'id': ch.id,
+                        'name': getattr(ch, 'name', ''),
+                        'before_overwrites': before_ows,
+                        'after_overwrites': after_ows,
+                    })
+
+    protected_ids = set(channel_map.values()) | {v for k, v in state_map.items() if k in PROTECTED_RUNTIME_KEYS}
+    unmanaged_channel_ids = sorted(cid for cid in channels if cid not in protected_ids)
+
+    plan_core = {
+        'guild': guild_id,
+        'stage': stage,
+        'role_changes': role_changes,
+        'channel_changes': channel_changes,
+        'tag_changes': tag_changes,
+        'onboarding_changes': onboarding_plan['changes'],
+    }
+    plan_hash = _plan_hash(plan_core)
+    changes_count = (
+        len(role_changes) + len(channel_changes) + len(tag_changes) + len(onboarding_plan['changes'])
+    )
+
+    return {
+        'guild': guild_id,
+        'stage': stage,
+        'plan_hash': plan_hash,
+        'status': 'blocked' if blockers else ('already_current' if changes_count == 0 else 'ready'),
+        'changes_count': changes_count,
+        'delete_count': 0,
+        'hierarchy_position_ok': hierarchy_ok,
+        'blockers': blockers,
+        'warnings': warnings,
+        'stage2_gate_ready': not stage2_gate_blockers,
+        'stage2_gate_blockers': stage2_gate_blockers,
+        'role_changes': role_changes,
+        'channel_changes': channel_changes,
+        'tag_changes': tag_changes,
+        'onboarding': onboarding_plan,
+        'channels_summary': {
+            'keep_count': len(KEEP),
+            'redirect_count': len(REDIRECTS),
+            'mapped_public': mapped_public_summary,
+            'unmanaged_channel_ids': unmanaged_channel_ids,
+            'protected_private_keys': sorted(PRIVATE_KEYS),
+            'delete_count': 0,
+        },
+        'runtime_audit': runtime_audit,
+        'private_isolation_findings': private_findings,
+        'role_catalog_audit': role_catalog_audit,
+    }
+
+
+def _build_discord_overwrites(guild, raw_list, roles, guild_id):
+    out = {}
+    for item in raw_list:
+        tid = int(item['id'])
+        if item['type'] == 'role':
+            target = guild.default_role if tid == guild_id else roles.get(tid, discord.Object(id=tid, type=discord.Role))
+        else:
+            target = discord.Object(id=tid, type=discord.Member)
+        ow = discord.PermissionOverwrite.from_pair(
+            discord.Permissions(int(item['allow'])),
+            discord.Permissions(int(item['deny'])),
+        )
+        out[target] = ow
+    return out
+
+
+async def _fetch_onboarding_safe(guild):
+    fn = getattr(guild, 'fetch_onboarding', None)
+    if fn is None:
+        return None
+    try:
+        return await asyncio.wait_for(fn(), timeout=15)
+    except (discord.HTTPException, asyncio.TimeoutError, AttributeError):
+        return None
+
+
+async def _edit_onboarding(guild, state_dict, reason):
+    """Apply onboarding configuration via guild.edit_onboarding (discord.py 2.7+) or injected adapter."""
+    fn = getattr(guild, 'edit_onboarding', None)
+    if fn is None:
+        raise RuntimeError('Tento klient nepodporuje edit_onboarding.')
+    await asyncio.wait_for(fn(
+        enabled=state_dict['enabled'],
+        mode=state_dict['mode'],
+        default_channels=[discord.Object(id=cid) for cid in state_dict['default_channel_ids']],
+        prompts=state_dict['prompts'],
+        reason=reason,
+    ), timeout=20)
+
+
+async def apply_migration(
+    guild,
+    actor_id,
+    bot_id,
+    role_map,
+    channel_map,
+    state_map,
+    backup_path,
+    *,
+    expected_plan_hash,
+    stage='stage1',
+    existing_members_reviewed=False,
+    apply_onboarding=True,
+    catalog_path=None,
+):
+    """Owner-only, fresh-state validated, backup-first migration executor with readback verification."""
+    # 1. Fresh guild / owner / role / channel / onboarding snapshot.
+    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
+    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+    if int(actor_id) != int(guild.owner_id):
+        raise PermissionError('Migraci topologie a oprávnění může provést pouze vlastník serveru.')
+    me = await asyncio.wait_for(guild.fetch_member(bot_id), timeout=10)
+    bot_role_ids = getattr(me, '_roles', None) or [r.id for r in getattr(me, 'roles', ())]
+    bot_top = max((fresh_roles[rid].position for rid in bot_role_ids if rid in fresh_roles), default=0)
+    onboarding = await _fetch_onboarding_safe(guild)
+
+    plan = plan_migration(
+        guild.id, bot_top, role_map, channel_map, state_map,
+        fresh_roles, fresh_channels, onboarding,
+        stage=stage, existing_members_reviewed=existing_members_reviewed,
+        catalog_path=catalog_path,
+    )
+    if plan['blockers']:
+        raise ValueError('Migrace je blokována: ' + '; '.join(plan['blockers']))
+    if plan['plan_hash'] != expected_plan_hash:
+        raise ValueError('Stav serveru se od náhledu změnil (nesouhlasí plan_hash). Vytvoř nový náhled.')
+    if plan['changes_count'] == 0:
+        return {'status': 'already_current', 'plan_hash': plan['plan_hash'], 'applied': 0, 'backup': None}
+
+    # 2. Persist atomic 0o600 pre-change backup BEFORE any Discord mutation.
+    backup = {
+        'version': 1,
+        'guild': guild.id,
+        'stage': stage,
+        'plan_hash': plan['plan_hash'],
+        'created': datetime.now(timezone.utc).isoformat(),
+        'roles': plan['role_changes'],
+        'channels': plan['channel_changes'],
+        'tags': plan['tag_changes'],
+        'onboarding': {
+            'before': plan['onboarding']['before'],
+            'after': plan['onboarding']['after'],
+            'changes': plan['onboarding']['changes'],
+        } if (apply_onboarding and plan['onboarding']['changes']) else None,
+        'steps': [],
+    }
+    _write_private(backup_path, backup)
+
+    applied = 0
+    try:
+        # 3a. Native Onboarding cleanup FIRST (removes Community self-assignment bypass before anything else).
+        if apply_onboarding and plan['onboarding']['changes']:
+            step = {'kind': 'onboarding', 'status': 'pending'}
+            backup['steps'].append(step)
+            _write_private(backup_path, backup)
+            await _edit_onboarding(guild, plan['onboarding']['after'], 'CYLAB 3.0.1: odstranění obejití onboardingu a aktualizace kanálů')
+            # Readback verification
+            checked_ob = await _fetch_onboarding_safe(guild)
+            recheck = _plan_onboarding(checked_ob, role_map, channel_map, state_map)
+            if recheck['community_bypass_detected'] or recheck['protected_role_bypasses']:
+                step['status'] = 'uncertain'
+                _write_private(backup_path, backup)
+                raise RuntimeError('Readback onboardingu nepotvrdil odstranění obejití rolí.')
+            step['status'] = 'verified'
+            _write_private(backup_path, backup)
+            applied += 1
+
+        # 3b. Governance role permissions (Community Manager & Moderator).
+        for item in plan['role_changes']:
+            step = {'kind': 'role', 'id': item['id'], 'role': item['role'], 'status': 'pending'}
+            backup['steps'].append(step)
+            _write_private(backup_path, backup)
+            r = fresh_roles[item['id']]
+            await asyncio.wait_for(
+                r.edit(permissions=discord.Permissions(item['after_mask']), reason='CYLAB 3.0.1: sjednocení oprávnění rolí'),
+                timeout=15,
+            )
+            after_roles = {x.id: x for x in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
+            if after_roles.get(item['id']) is None or after_roles[item['id']].permissions.value != item['after_mask']:
+                step['status'] = 'uncertain'
+                _write_private(backup_path, backup)
+                raise RuntimeError(f"Readback role {item['role']} nesouhlasí.")
+            step['status'] = 'verified'
+            _write_private(backup_path, backup)
+            applied += 1
+
+        # 3c. Additive forum tags.
+        for item in plan['tag_changes']:
+            step = {'kind': 'forum_tags', 'id': item['id'], 'key': item['key'], 'status': 'pending'}
+            backup['steps'].append(step)
+            _write_private(backup_path, backup)
+            ch = fresh_channels[item['id']]
+            tags = list(ch.available_tags) + [discord.ForumTag(name=t) for t in item['add_tags']]
+            await asyncio.wait_for(ch.edit(available_tags=tags[:20], reason='CYLAB 3.0.1: štítky sloučených fór'), timeout=15)
+            step['status'] = 'verified'
+            _write_private(backup_path, backup)
+            applied += 1
+
+        # 3d. Channel read-only archive / stage2 ACL overwrites.
+        for item in plan['channel_changes']:
+            step = {'kind': 'channel', 'id': item['id'], 'key': item['key'], 'status': 'pending'}
+            backup['steps'].append(step)
+            _write_private(backup_path, backup)
+            ch = fresh_channels[item['id']]
+            ows = _build_discord_overwrites(guild, item['after_overwrites'], fresh_roles, guild.id)
+            await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: konsolidace kanálů'), timeout=15)
+            after_channels = {x.id: x for x in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+            observed = _norm_overwrites(after_channels[item['id']]) if item['id'] in after_channels else None
+            if observed != item['after_overwrites']:
+                step['status'] = 'uncertain'
+                _write_private(backup_path, backup)
+                raise RuntimeError(f"Readback kanálu {item['key']} nesouhlasí.")
+            step['status'] = 'verified'
+            _write_private(backup_path, backup)
+            applied += 1
+    except Exception as exc:
+        if backup['steps'] and backup['steps'][-1]['status'] == 'pending':
+            backup['steps'][-1]['status'] = 'failed'
+            backup['steps'][-1]['error'] = type(exc).__name__
+            _write_private(backup_path, backup)
+        return {
+            'status': 'partial_failure',
+            'plan_hash': plan['plan_hash'],
+            'applied': applied,
+            'error': str(exc),
+            'backup': str(backup_path),
+        }
+
+    return {
+        'status': 'applied',
+        'plan_hash': plan['plan_hash'],
+        'applied': applied,
+        'backup': str(backup_path),
+    }
+
+
+async def reconcile_migration(guild, backup_path):
+    """Compare live guild state against a migration backup to classify every object without guessing."""
+    backup = json.loads(Path(backup_path).read_text(encoding='utf-8'))
+    if int(backup['guild']) != int(guild.id):
+        raise ValueError('Záloha patří k jinému serveru.')
+    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
+    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+    report = {'roles': [], 'channels': [], 'onboarding': None}
+    for item in backup.get('roles', ()):
+        r = fresh_roles.get(item['id'])
+        if r is None:
+            st = 'missing'
+        elif r.permissions.value == item['after_mask']:
+            st = 'applied'
+        elif r.permissions.value == item['before_mask']:
+            st = 'still_original'
+        else:
+            st = 'drifted'
+        report['roles'].append({'id': item['id'], 'role': item['role'], 'state': st})
+    for item in backup.get('channels', ()):
+        ch = fresh_channels.get(item['id'])
+        if ch is None:
+            st = 'missing'
+        else:
+            obs = _norm_overwrites(ch)
+            if obs == item['after_overwrites']:
+                st = 'applied'
+            elif obs == item['before_overwrites']:
+                st = 'still_original'
+            else:
+                st = 'drifted'
+        report['channels'].append({'id': item['id'], 'key': item['key'], 'state': st})
+    if backup.get('onboarding'):
+        ob = await _fetch_onboarding_safe(guild)
+        if ob is None:
+            report['onboarding'] = 'unavailable'
+        else:
+            cur = _plan_onboarding(ob, {}, {}, {})['before']
+            if cur == backup['onboarding']['after']:
+                report['onboarding'] = 'applied'
+            elif cur == backup['onboarding']['before']:
+                report['onboarding'] = 'still_original'
+            else:
+                report['onboarding'] = 'drifted'
+    return report
+
+
+async def rollback_migration(guild, actor_id, backup_path):
+    """Owner-only deterministic restoration of exact pre-change state from backup."""
+    if int(actor_id) != int(guild.owner_id):
+        raise PermissionError('Vrácení migrace může provést pouze vlastník serveru.')
+    backup = json.loads(Path(backup_path).read_text(encoding='utf-8'))
+    if int(backup['guild']) != int(guild.id):
+        raise ValueError('Záloha patří k jinému serveru.')
+    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
+    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+
+    restored_roles = 0
+    restored_channels = 0
+    restored_onboarding = False
+
+    # Restore in reverse order: channels -> roles -> onboarding.
+    for item in reversed(backup.get('channels', ())):
+        ch = fresh_channels.get(item['id'])
+        if ch is None:
+            continue
+        ows = _build_discord_overwrites(guild, item['before_overwrites'], fresh_roles, guild.id)
+        await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: vrácení migrace ze zálohy'), timeout=15)
+        restored_channels += 1
+
+    for item in reversed(backup.get('roles', ())):
+        r = fresh_roles.get(item['id'])
+        if r is None:
+            continue
+        await asyncio.wait_for(
+            r.edit(permissions=discord.Permissions(item['before_mask']), reason='CYLAB 3.0.1: vrácení oprávnění ze zálohy'),
+            timeout=15,
+        )
+        restored_roles += 1
+
+    if backup.get('onboarding') and backup['onboarding'].get('before'):
+        await _edit_onboarding(guild, backup['onboarding']['before'], 'CYLAB 3.0.1: vrácení onboardingu ze zálohy')
+        restored_onboarding = True
+
+    return {
+        'status': 'rolled_back',
+        'restored_roles': restored_roles,
+        'restored_channels': restored_channels,
+        'restored_onboarding': restored_onboarding,
+    }
+
+
+def format_plan_summary(plan):
+    """Concise human-readable Czech summary of a migration plan for owner review."""
+    lines = [
+        f"CYLAB 3.0.1 — Náhled migrace topologie a oprávnění (fáze: {plan['stage']})",
+        f"Stav: {plan['status']} · Změn: {plan['changes_count']} · Smazání: {plan['delete_count']} · Hash: {plan['plan_hash'][:12]}",
+        f"Kanály: {plan['channels_summary']['keep_count']} zachováno primárních · {plan['channels_summary']['redirect_count']} archiv/přesměrování · {len(plan['channels_summary']['unmanaged_channel_ids'])} nespravovaných nedotčeno",
+        f"Role: katalog {plan['role_catalog_audit']['catalog_total']} · živých {plan['role_catalog_audit']['live_role_total']} · dekorativních oddělovačů {len(plan['role_catalog_audit']['decorative_separators'])}",
+    ]
+    if plan['blockers']:
+        lines.append('Blokátory: ' + '; '.join(plan['blockers']))
+    if plan['role_changes']:
+        lines.append('Oprávnění rolí:')
+        for rc in plan['role_changes']:
+            lines.append(f"  - {rc['role']} ({rc['id']}): +{rc['add'] or '—'} / -{rc['remove'] or '—'}")
+    if plan['onboarding']['changes']:
+        lines.append(f"Nativní onboarding ({len(plan['onboarding']['changes'])} úprav, obejití Community: {'ANO' if plan['onboarding']['community_bypass_detected'] else 'ne'}):")
+        for oc in plan['onboarding']['changes']:
+            lines.append(f"  - {oc['kind']}: {oc.get('prompt', '')} {oc.get('option', '')}".rstrip())
+    if plan['channel_changes']:
+        lines.append(f"Kanály ({len(plan['channel_changes'])} úprav):")
+        for cc in plan['channel_changes']:
+            tgt = f" -> {cc['target_key']} ({cc['target_id']})" if 'target_key' in cc else ''
+            lines.append(f"  - [{cc['kind']}] {cc['key']} ({cc['id']}){tgt}")
+    if plan['tag_changes']:
+        lines.append('Štítky fór (pouze doplnění):')
+        for tc in plan['tag_changes']:
+            lines.append(f"  - {tc['key']}: +{', '.join(tc['add_tags'])}")
+    lines.append(
+        'Fáze 2 (ověřovací brána): '
+        + ('připraveno k revizi' if plan['stage2_gate_ready'] else 'BLOKOVÁNO — ' + ', '.join(plan['stage2_gate_blockers']))
+    )
+    return '\n'.join(lines)

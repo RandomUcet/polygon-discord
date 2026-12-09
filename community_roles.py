@@ -18,7 +18,7 @@ LABELS={
  'Data Engineering':'Datové inženýrství','System Administration':'Správa systémů','Telecommunications':'Telekomunikace','Artificial Intelligence':'Umělá inteligence',
  'Robotics':'Robotika','Electronics & IoT':'Elektronika a IoT','Technology Law':'Technologie a právo','Project Management':'Projektové řízení',
  'Technology Policy':'Technologická politika','Space Technology':'Vesmírné technologie',
- 'Notify · Announcements':'Oznámení Polygonu','Notify · Security Alerts':'Bezpečnostní upozornění','Notify · Tech News':'Technologické novinky',
+ 'Notify · Announcements':'Oznámení CYLAB','Notify · Security Alerts':'Bezpečnostní upozornění','Notify · Tech News':'Technologické novinky',
  'Notify · CTF & Challenges':'CTF a výzvy','Notify · Workshops & Talks':'Workshopy a přednášky','Notify · Opportunities':'Příležitosti',
  'Notify · Community Events':'Komunitní akce','Notify · CzechCybertron':'CzechCybertron','Notify · Open Source':'Open source',
  'Notify · Lab Updates':'Novinky z laboratoře','Notify · Surveys':'Ankety a zpětná vazba',

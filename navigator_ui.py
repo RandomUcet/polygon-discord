@@ -81,7 +81,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 if sec:highlights.append(f"Security Radar: **{safe_text(sec[0]['title'],85)}**")
             if highlights:
                 field('Aktuálně v CYLAB','\n'.join(highlights))
-            field('První kroky a profil','**/zacni** · **/role** · **/profil**',link(objects,'rules','directory','general','show'))
+            field('První kroky a profil','**/rozcestnik** · **/zacni** · **/role** · **/profil**',link(objects,'rules','directory','general','projects'))
         elif key=='learn':
             learning=content.get('learning')
             n_learn=learning.count_published() if learning is not None else 0
@@ -93,8 +93,8 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'help' in visible:
                 field('Poradna','Zeptej se komunity na konkrétní problém.',link(objects,'help'))
         elif key=='lab':
-            if visible&{'projects','development','journal'}:
-                field('Projekty a vývoj','Sdílené projekty, kód a technický deník.',link(objects,'projects','development','journal'))
+            if visible&{'projects','journal'}:
+                field('Projekty a vývoj','Sdílené projekty, ukázky tvorby a technický deník.',link(objects,'projects','journal'))
             if 'labaccess' in visible:
                 field('Open Lab','**/vyzvy lab** — žádost o izolované výukové prostředí.\n**/ticket** — podpora a přístup do laboratoře.',link(objects,'labaccess'))
             if visible&{'cyris','cylab'}:

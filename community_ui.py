@@ -34,7 +34,7 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
         copy=(
             f'`01`　**Zorientuj se.** Pravidla a rozcestník: {links("rules","directory")}.\n\n'
             '`02`　Vyber dobrovolné zájmové role přes **/role**. Nepřidělují odbornou kvalifikaci ani interní přístup.\n\n'
-            f'`03`　Zapoj se v {links("general","intro","show")}. Představení je dobrovolné.\n\n'
+            f'`03`　Zapoj se v {links("general","projects","lobby")}. Představení je dobrovolné.\n\n'
             f'`04`　Kurzy a praktické úlohy najdeš v {links("archive","challenges")}; s konkrétním problémem pomůže {links("help")}.\n\n'
             f'`05`　Vlastní projekty a laboratorní žádosti: {links("projects","labaccess")}. Testuj jen povolené izolované cíle.\n\n'
             '*Citlivý problém řeš soukromě přes **/ticket**. Nesdílej osobní údaje ani hesla.*'
