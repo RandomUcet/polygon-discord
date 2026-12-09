@@ -58,3 +58,6 @@ Owner-only /jmenovat and /odvolat cover the 16 mapped organization, recognition 
 
 ## Live inventory findings (2026-12-09)
 The existing installer style manifest prefixes real role display names. ID-bound role appointment and retirement now accept only the canonical key or its exact known historical display name, not arbitrary renamed roles. Existing moderator/manager global masks still require separate explicit review; unexpected rights are not silently accepted.
+
+## Owner scope decision — 2026-12-09
+Preserve the existing audit and moderation category and all 17 individual audit channels, their IDs, routing, webhooks, history and ACLs. No audit consolidation or automatic deletion is in scope. Initial Archive is handled manually by the owner; do not include it in further automated cleanup. Continue role governance, verified access and user-facing interaction/design work independently. This decision supersedes any earlier proposal to consolidate audit channels or automatically remove Initial Archive.
