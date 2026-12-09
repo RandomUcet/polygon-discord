@@ -750,17 +750,20 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                         self.stop()
                         from publication_hooks import IDENTITIES
                         p=deps['publishers']
-                        e=embed('Publikační identity','Samostatné webhooky pro šest redakčních služeb. Vytvoří je pouze ve stávajících cílových kanálech. Nepřevezme cizí webhooky.',SIGNAL_ORANGE,'CONTROL CENTRE / PUBLICATION')
+                        e=embed('Publikační identity','Samostatné webhooky pro šest redakčních služeb. Potvrzením vytvoříš chybějící vydavatele, přejmenuješ ověřené staré identity na CYLAB a aktualizuješ dostupné ikony služeb. Cizí webhooky se nepřebírají.',SIGNAL_ORANGE,'CONTROL CENTRE / PUBLICATION')
                         e.description+='\n\n'+'\n'.join(f'{name} · {p.status(key)}' for key,name in IDENTITIES.items())
                         async def do_hooks(ev):
                             rows=[]
                             for key,name in IDENTITIES.items():
                                 if await verify_operator(ev,owner_only=True)!='owner':break
-                                try:res=await p.provision(ev.guild,key)
+                                try:
+                                    res=await p.provision(ev.guild,key)
+                                    if res=='Ověřeno' and await verify_operator(ev,owner_only=True)=='owner':
+                                        res+=' · '+await p.refresh_avatar(ev.guild,key)
                                 except (ValueError,discord.HTTPException,asyncio.TimeoutError,OSError) as exc:res='Neověřeno ('+type(exc).__name__+')'
                                 rows.append(name+' — '+res)
                             return '\n'.join(rows)
-                        await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Aktivovat vydavatele',do_hooks),allowed_mentions=none)
+                        await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'content','Potvrdit aktualizaci vydavatelů',do_hooks),allowed_mentions=none)
                     wb.callback=wb_open;self.add_item(wb)
                 if deps.get('rules_preview') and deps.get('rules_publish'):
                     rb=discord.ui.Button(label='Pravidla komunity',style=discord.ButtonStyle.secondary,row=2)

@@ -13,6 +13,16 @@ IDENTITIES={
  'labaccess':'CYLAB | Open Lab',
 }
 
+SERVICE_ICON_FILES={
+ 'news':'directorate.png','brief':'observatory.png','security':'security.png',
+ 'journal':'journal.png','events':'events.png','labaccess':'labaccess.png',
+}
+
+def service_icon(service):
+    """Only fixed, reviewed package paths; missing artwork is not a custom identity."""
+    path=BRAND_DIR/'services'/SERVICE_ICON_FILES[service]
+    return path.read_bytes() if path.is_file() else None
+
 class PublicationHooks:
     def __init__(self,bot,state,channels):
         self.bot,self.state,self.channels=bot,state,channels
@@ -51,19 +61,36 @@ class PublicationHooks:
             if wid:
                 w=await self.lookup(g,service,wid)
                 if w.name!=IDENTITIES[service]:
-                    await w.edit(name=IDENTITIES[service],reason='CYLAB: schválené přejmenování vydavatele')
-                    await self.lookup(g,service,wid)
+                    await asyncio.wait_for(w.edit(name=IDENTITIES[service],reason='CYLAB: schválené přejmenování vydavatele'),timeout=20)
+                    w=await self.lookup(g,service,wid)
+                    if w.name!=IDENTITIES[service]:raise ValueError('Přejmenování vydavatele nebylo ověřeno.')
                 return 'Ověřeno'
             if self.state.get(self.pending(service)):return 'Přerušená inicializace; ověř ID'
             existing=await asyncio.wait_for(c.webhooks(),timeout=10)
             if any(w.name in (IDENTITIES[service],IDENTITIES[service].replace('CYLAB','Polygon',1)) for w in existing):raise ValueError('Existuje stejnojmenný webhook; automatické převzetí zakázáno.')
-            avatar=(BRAND_DIR/BRAND_FILES['avatar']).read_bytes()
+            avatar=service_icon(service) or (BRAND_DIR/BRAND_FILES['avatar']).read_bytes()
             # Persist intent before Discord mutation. Never retry an uncertain create.
             self.state.put(self.pending(service),c.id)
             w=await asyncio.wait_for(c.create_webhook(name=IDENTITIES[service],avatar=avatar,reason='CYLAB: vlastník schválil identitu vydavatele'),timeout=20)
             verified=await self.lookup(g,service,w.id)
+            if verified.name!=IDENTITIES[service]:raise ValueError('Nový vydavatel nemá očekávaný název.')
             self.state.put(self.key(service),verified.id)
             return 'Vytvořeno a ověřeno'
+    async def refresh_avatar(self,g,service):
+        """Explicit owner-confirmed refresh of a verified current publisher only."""
+        async with self.lock:
+            self.target(g,service)
+            wid=self.state.get(self.key(service))
+            if not wid:return 'Nepřipraveno'
+            w=await self.lookup(g,service,wid)
+            if w.name!=IDENTITIES[service]:raise ValueError('Vydavatel čeká na přejmenování na CYLAB.')
+            icon=service_icon(service)
+            if icon is None:return 'Ikona služby zatím není v balíčku'
+            updated=await asyncio.wait_for(w.edit(avatar=icon,reason='CYLAB: vlastník schválil aktualizaci ikony'),timeout=20)
+            verified=await self.lookup(g,service,wid)
+            if verified.name!=IDENTITIES[service] or not getattr(updated,'avatar',None) or verified.avatar!=updated.avatar:
+                raise ValueError('Aktualizaci ikony nelze ověřit.')
+            return 'Ikona aktualizována a ověřena'
     async def attach(self,g,service,wid):
         async with self.lock:
             c=self.target(g,service)
