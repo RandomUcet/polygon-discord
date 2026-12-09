@@ -5,7 +5,7 @@ from discord import app_commands
 from core import parse_ticket
 from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage,SPECIALISTS,route_ids
 from experience import STATUS
-from design import validate_embed,command_links
+from design import validate_embed,command_links,v2_text,v2_sep,v2_container,GRAPHITE,SIGNAL_ORANGE
 
 LOG=logging.getLogger('polygon.desk')
 ARCHIVE_NAME='━━・🔒 CASE ARCHIVE・━━'
@@ -465,18 +465,66 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             except ValueError as exc:return await respond(i,str(exc))
             except (discord.HTTPException,asyncio.TimeoutError):return await respond(i,'Případ nelze ověřit.')
         await respond(i,'Místní poznámky odstraněny. Zprávy, kanál, oprávnění a zálohy se nezměnily.')
+    async def personal_cases(i,uid,filter='all',page=1):
+        if not local(i) or i.user.id!=uid:raise ValueError('Přehled není dostupný.')
+        member=await asyncio.wait_for(i.guild.fetch_member(uid),timeout=10)
+        if member.id!=uid or member.bot or member.pending:raise ValueError('Členství nelze ověřit.')
+        size=5
+        rows=store.by_owner(uid,size+1,offset=(page-1)*size,filter=filter)
+        if not rows and page>1:
+            page=1;rows=store.by_owner(uid,size+1,filter=filter)
+        # An inaccessible, missing or mismapped case remains a record, not a clickable channel.
+        channels={}
+        try:
+            channels={c.id:c for c in await asyncio.wait_for(i.guild.fetch_channels(),timeout=10)}
+        except (discord.HTTPException,asyncio.TimeoutError):pass
+        view=discord.ui.LayoutView(timeout=300)
+        selector=discord.ui.Select(placeholder='Filtrovat případy',options=[
+            discord.SelectOption(label=label,value=key,default=key==filter)
+            for key,label in (('all','Všechny'),('open','Otevřené'),('closed','Uzavřené'),('pending','Rozpracované operace'))])
+        async def change(ev,new_filter,new_page):
+            if ev.user.id!=uid or not local(ev):return await respond(ev,'Přehled není dostupný.')
+            try:nxt=await personal_cases(ev,uid,new_filter,new_page)
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):
+                return await respond(ev,'Přehled nelze obnovit.')
+            await ev.response.edit_message(view=nxt,allowed_mentions=none)
+            view.stop()
+        async def choose(ev):await change(ev,selector.values[0],1)
+        selector.callback=choose
+        items=[v2_text('-# CYLAB / COMMUNITY DESK\n## Moje případy\nSoukromý přehled tvých žádostí.'),discord.ui.ActionRow(selector),v2_sep()]
+        for r in rows[:size]:
+            cid=int(r['id']);ch=channels.get(cid)
+            parent=state.get('cases_archive' if r['location']=='archive' else 'cases')
+            linked=(isinstance(ch,discord.TextChannel) and ch.guild.id==i.guild.id and parent is not None
+                    and ch.category_id==parent and parse_ticket(ch.topic)==(uid,r['kind']) and ch.permissions_for(member).view_channel)
+            status=STATUS.get(r['status'],r['status']) if r['phase']=='open' else PHASES.get(r['phase'],r['phase'])
+            loc=' · archiv' if r['location']=='archive' else ''
+            destination=ch.mention if linked else 'Kanál nedostupný nebo neověřený'
+            items.append(v2_text(f"**{ROUTING.get(r['kind'],r['kind'])}** · {status}{loc}\n"
+                                 f"{destination} · {PRIORITIES.get(r['priority'],r['priority'])}\n"
+                                 f"-# Aktualizováno <t:{r['updated']}:R>"))
+        if not rows:
+            items.append(v2_text('V tomto výběru nejsou žádné případy.'))
+        items.extend([v2_sep(),v2_text(command_links('Novou žádost otevři přes **/ticket**.',getattr(bot,'command_ids',{})))])
+        prev=discord.ui.Button(label='Předchozí',disabled=page==1)
+        next_btn=discord.ui.Button(label='Další',disabled=len(rows)<=size or page>=2000)
+        refresh=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.primary)
+        async def back(ev):await change(ev,filter,max(1,page-1))
+        async def forward(ev):await change(ev,filter,page+1)
+        async def reload(ev):await change(ev,filter,page)
+        prev.callback=back;next_btn.callback=forward;refresh.callback=reload
+        items.extend([v2_text(f'-# Strana {page}'),discord.ui.ActionRow(prev,next_btn,refresh)])
+        view.add_item(v2_container(*items,accent=SIGNAL_ORANGE))
+        return view
+
     @group.command(name='moje',description='Soukromý přehled vlastních ticketů a jejich aktuálního stavu')
     async def mine(i:discord.Interaction):
         if not local(i):return await respond(i,'Služba není dostupná.')
         await ack(i)
-        rows=store.by_owner(i.user.id,15)
-        e=embed('Community Desk | Moje případy','Přehled tvých evidovaných ticketů. Kliknutím na kanál přejdeš přímo do případu.',0x313131,'COMMUNITY / DESK')
-        for r in rows:
-            loc=' · archiv' if r['location']=='archive' else ''
-            st=STATUS.get(r['status'],r['status']) if r['phase']=='open' else PHASES.get(r['phase'],r['phase'])
-            e.add_field(name=f"{ROUTING.get(r['kind'],r['kind'])} · {PRIORITIES.get(r['priority'],r['priority'])}",value=f"<#{r['id']}> · {st}{loc} · aktualizováno <t:{r['updated']}:R>",inline=False)
-        if not rows:e.add_field(name='Žádné případy',value=command_links('Zatím nemáš evidovaný ticket. Novou žádost podáš přes **/ticket**.',getattr(bot,'command_ids',{})),inline=False)
-        await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
+        try:view=await personal_cases(i,i.user.id)
+        except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):
+            return await respond(i,'Přehled nelze ověřit.')
+        await i.followup.send(view=view,ephemeral=True,allowed_mentions=none)
     @group.command(name='prehled',description='Provozní přehled evidence Community Desk')
     async def metrics(i:discord.Interaction):
         if not local(i):return await respond(i,'Přehled není dostupný.')

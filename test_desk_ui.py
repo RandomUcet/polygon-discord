@@ -59,6 +59,24 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         await self.cmd(action,i,'Případ vyřešen')
         v=i.followup.send.call_args.kwargs['view']
         await v.children[0].callback(i)
+    async def test_personal_cases_native_view_and_private_scope(self):
+        self.c.mention='<#300>'
+        i=self.interaction();await self.cmd('moje',i)
+        kw=i.followup.send.call_args.kwargs
+        self.assertTrue(kw['ephemeral'])
+        self.assertIsInstance(kw['view'],discord.ui.LayoutView)
+        self.assertIn('<#300>',str(kw['view'].to_components()))
+        j=self.interaction(self.other);await self.cmd('moje',j)
+        self.assertNotIn('<#300>',str(j.followup.send.call_args.kwargs['view'].to_components()))
+        self.c.topic='unmanaged'
+        k=self.interaction();await self.cmd('moje',k)
+        self.assertNotIn('<#300>',str(k.followup.send.call_args.kwargs['view'].to_components()))
+        self.assertIn('Kanál nedostupný',str(k.followup.send.call_args.kwargs['view'].to_components()))
+    async def test_personal_cases_paging_and_filter(self):
+        self.assertEqual(len(self.store.by_owner(self.uid,1,filter='open')),1)
+        self.assertEqual(self.store.by_owner(self.uid,1,offset=1),[])
+        self.assertEqual(self.store.by_owner(self.uid,1,filter='closed'),[])
+        with self.assertRaises(ValueError):self.store.by_owner(self.uid,1,filter='unknown')
     async def test_close_then_reopen_same_channel(self):
         i=self.interaction();await self.confirm(i)
         self.assertEqual(self.store.phase(300),'closed')
