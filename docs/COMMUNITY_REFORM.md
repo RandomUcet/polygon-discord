@@ -73,3 +73,6 @@ The private /zacni guide and legacy welcome-panel entry button open a native Com
 
 ## Personal profile and role selection
 `/profil` and `/role` now use private native V2 views across selection, single-role confirmation, result, profile and return navigation. No new permissions or bulk assignments. Persistent public welcome IDs remain unchanged. Live visual testing is pending.
+
+## Control Centre integration
+Antigravity PR #40 converts the existing six administrative tabs and confirmation/subviews to native Components V2, preserving existing owner-only operations and read-only Administrator controls. Integrated with the newer personal profile, verification and Desk changes. Integration review fixes exact active catalog counts and consumes confirmation once, including cancellation. No audit channel, webhook, routing, retention policy or live server state is changed by this integration; existing management commands remain explicit owner actions. Combined CI and live desktop/mobile validation are required before release.
