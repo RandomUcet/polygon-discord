@@ -11,6 +11,11 @@ from design import (
     safe_text,validate_embed,v2_container,v2_text,v2_sep,v2_section,
 )
 from publication_hooks import PublicationHooks
+from spark_ui import (
+    build_editorial_draft_suggestion,
+    format_editorial_enrichment_preview,
+    format_enriched_observatory_embed,
+)
 
 LOG=logging.getLogger('polygon.observatory')
 
@@ -39,10 +44,11 @@ def link_view(url,label='Číst u zdroje'):
     return v
 
 class ObservatoryService:
-    def __init__(self,bot,guild,store,embed,respond,check_guild,target,enabled,channels=None,publishers=None):
+    def __init__(self,bot,guild,store,embed,respond,check_guild,target,enabled,channels=None,publishers=None,spark=None):
         self.bot,self.guild,self.store=bot,guild,store
         self.embed,self.respond,self.check_guild,self.target=embed,respond,check_guild,target
         self.enabled=enabled;self.channels=channels or {};self.lock=asyncio.Lock();self.publishers=publishers
+        self.spark=spark
         self.none=discord.AllowedMentions.none()
         self.store.recover_sending()
 
@@ -87,7 +93,9 @@ class ObservatoryService:
             for r in self.store.due_auto_publish(service):
                 if not self.store.claim_auto(r['id']):continue
                 try:
-                    m=await asyncio.wait_for(PublicationHooks.send(ch,hook,content=content,embed=format_auto_embed(r),allowed_mentions=allowed),timeout=20)
+                    cached_enr=self.spark.get_cached_enrichment(r) if self.spark is not None else None
+                    out_embed=format_enriched_observatory_embed(r,cached_enr) if cached_enr is not None else format_auto_embed(r)
+                    m=await asyncio.wait_for(PublicationHooks.send(ch,hook,content=content,embed=out_embed,allowed_mentions=allowed),timeout=20)
                     self.store.finish_auto(r['id'],m.id)
                     sent+=1
                 except Exception as exc:
@@ -140,14 +148,23 @@ class ObservatoryService:
             e.add_field(name='Datum zdroje',value=f"<t:{r['published']}:D>")
             if r.get('summary'):e.add_field(name='Výtah ze zdroje',value=safe_text(r['summary'],600),inline=False)
             e.add_field(name='Otevřít originál',value=r['url'],inline=False)
+            cached=svc.spark.get_cached_enrichment(r) if svc.spark is not None else None
+            if cached is not None:
+                _,svc_kind,_=SOURCES[r['feed']]
+                e.add_field(
+                    name='AI přehled (podklad k ověření)',
+                    value=safe_text(format_editorial_enrichment_preview(cached,is_security=(svc_kind=='security')),1020),
+                    inline=False,
+                )
             e.add_field(name='Redakční kontrola',value='Ověř původní informace a relevanci pro CYLAB. Napiš vlastní české shrnutí; podnět není schválený článek.',inline=False)
             return validate_embed(e)
 
         class Draft(discord.ui.Modal,title='Vytvořit redakční koncept'):
             heading=discord.ui.TextInput(label='Vlastní český nadpis',max_length=200)
             body=discord.ui.TextInput(label='Vlastní shrnutí a význam pro komunitu',style=discord.TextStyle.paragraph,max_length=3500)
-            def __init__(self,uid,cid):
+            def __init__(self,uid,cid,suggested_body=''):
                 super().__init__(timeout=300);self.uid=uid;self.cid=cid
+                if suggested_body:self.body.default=suggested_body[:3500]
             async def on_submit(self,i):
                 if i.user.id!=self.uid or not eligible(i):return await svc.respond(i,'Formulář není dostupný.')
                 await ack(i)
@@ -164,7 +181,13 @@ class ObservatoryService:
             @discord.ui.button(label='Připravit český koncept',style=discord.ButtonStyle.primary)
             async def draft(self,i,button):
                 if i.user.id!=self.uid or not eligible(i):return await svc.respond(i,'Tento panel není dostupný.')
-                await i.response.send_modal(Draft(self.uid,self.cid))
+                suggested=''
+                if svc.spark is not None:
+                    try:
+                        row=svc.store.get(self.cid)
+                        suggested=build_editorial_draft_suggestion(row,svc.spark.get_cached_enrichment(row))
+                    except ValueError:suggested=''
+                await i.response.send_modal(Draft(self.uid,self.cid,suggested))
 
         @group.command(name='fronta',description='Nové veřejné zdroje k redakčnímu posouzení')
         async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,100]=1):
@@ -275,6 +298,8 @@ class ObservatoryService:
                 if techs:body_parts.append(f"-# Dotčené oblasti: {', '.join(techs)}")
             if r.get('summary'):
                 body_parts.append(safe_text(r['summary'],1400))
+            cached=svc.spark.get_cached_enrichment(r) if svc.spark is not None else None
+            ai_block=format_editorial_enrichment_preview(cached,is_security=(svc_kind=='security')) if cached is not None else ''
             open_btn=discord.ui.Button(label='Otevřít zdroj',style=discord.ButtonStyle.link,url=r['url'])
             bk=discord.ui.Button(label='Zpět na přehled',style=discord.ButtonStyle.secondary)
             async def bk_cb(bev):
@@ -285,6 +310,7 @@ class ObservatoryService:
             view.add_item(v2_container(
                 v2_section('\n\n'.join(body_parts[:2]),open_btn),
                 *([v2_sep(),v2_text(body_parts[2])] if len(body_parts)>2 else ()),
+                *([v2_sep(),v2_text(ai_block)] if ai_block else ()),
                 v2_sep(),
                 discord.ui.ActionRow(bk),
                 accent=DARK_ORANGE if svc_kind=='security' else GRAPHITE,
