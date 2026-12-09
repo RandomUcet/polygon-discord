@@ -5,7 +5,9 @@ import argparse,asyncio,getpass,json,os
 from pathlib import Path
 import discord
 from core import GUILD,load_install,ROLE_KEYS
-from recovery import read_json
+from recovery import read_json,backup
+from prepare_upgrade import prepare
+from production import verify_revision
 from runtime_lock import exclusive_runtime
 from role_names import matches_role_name
 from scripts.prune_roles import OBSOLETE,SEPARATORS,snapshot
@@ -101,13 +103,28 @@ def main():
     for name in ('installer','data','inventory'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--owner-id',type=int,required=True)
     p.add_argument('--apply',action='store_true')
+    p.add_argument('--approved-commit')
+    for key in ('backup','snapshot','rehearsal'):p.add_argument('--'+key,type=Path)
     p.add_argument('--confirm-hash')
     p.add_argument('--journal',type=Path)
     a=p.parse_args()
     if a.apply:
+        if not a.approved_commit or not all((a.backup,a.snapshot,a.rehearsal,a.journal,a.confirm_hash)):
+            p.error('Apply vyžaduje ověřený commit, zálohu, nový snapshot, rehearsal, journal a hash.')
+        verify_revision(a.approved_commit)
+        for path in (a.backup,a.snapshot,a.rehearsal,a.journal):
+            if path.exists():p.error('Zvol nové cesty pro všechny důkazní soubory.')
+        if len({p.resolve() for p in (a.backup,a.snapshot,a.rehearsal,a.journal)})!=4:p.error('Cesty se nesmějí opakovat.')
+        backup(a.data,a.installer,GUILD,a.backup)
         with exclusive_runtime(a.data):
             result=asyncio.run(run(a,os.environ.get('DISCORD_TOKEN') or getpass.getpass('Bot token (hidden): ')))
     else:
         result=asyncio.run(run(a,os.environ.get('DISCORD_TOKEN') or getpass.getpass('Bot token (hidden): ')))
+    if a.apply and result['status']=='applied':
+        backup(a.data,a.installer,GUILD,a.snapshot)
+        prepare(a.snapshot,a.rehearsal,GUILD)
+        result['snapshot']=str(a.snapshot)
+        result['rehearsal']=str(a.rehearsal)
+        result['requires_fresh_rehearsal']=False
     print(json.dumps(result,ensure_ascii=False,indent=2))
 if __name__=='__main__':main()
