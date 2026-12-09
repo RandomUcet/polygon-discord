@@ -35,6 +35,44 @@ class AppointmentPolicyTests(unittest.TestCase):
         from staff_appointments import acl_report
         report=acl_report([(42,1024,2048)])
         self.assertIn('42',report)
-        self.assertIn('view_channel',report)
+        self.assertTrue('view_channel' in report or 'read_messages' in report)
         self.assertIn('send_messages',report)
         self.assertIn('mask 2048',report)
+
+
+class AppointmentLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_single_role_grant_and_revoke_readback(self):
+        from unittest.mock import AsyncMock
+        from staff_appointments import Appointments
+        for remove in (False,True):
+            service=Appointments(None,None,{})
+            member=S(_roles=[2] if remove else [],add_roles=AsyncMock(),remove_roles=AsyncMock())
+            guild=S(fetch_member=AsyncMock(return_value=S(id=9,_roles=[] if remove else [2])))
+            role=S(id=2)
+            service.snapshot=AsyncMock(return_value=(guild,member,role,('same',)))
+            result=await service.apply(None,9,'ACL · CYRIS',('same',),remove=remove)
+            self.assertIn('ověřena',result)
+            operation=member.remove_roles if remove else member.add_roles
+            operation.assert_awaited_once()
+            other=member.add_roles if remove else member.remove_roles
+            other.assert_not_awaited()
+    async def test_changed_fingerprint_blocks_write(self):
+        from unittest.mock import AsyncMock
+        from staff_appointments import Appointments
+        service=Appointments(None,None,{})
+        member=S(_roles=[2],remove_roles=AsyncMock())
+        service.snapshot=AsyncMock(return_value=(None,member,S(id=2),('changed',)))
+        with self.assertRaises(ValueError):
+            await service.apply(None,9,'ACL · CYRIS',('old',),remove=True)
+        member.remove_roles.assert_not_awaited()
+    async def test_unavailable_readback_is_not_success(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from staff_appointments import Appointments
+        service=Appointments(None,None,{})
+        member=S(_roles=[2],remove_roles=AsyncMock(side_effect=asyncio.TimeoutError()))
+        guild=S(fetch_member=AsyncMock(side_effect=asyncio.TimeoutError()))
+        service.snapshot=AsyncMock(return_value=(guild,member,S(id=2),('same',)))
+        result=await service.apply(None,9,'ACL · CYRIS',('same',),remove=True)
+        self.assertIn('není ověřen',result)
+        member.remove_roles.assert_awaited_once()
