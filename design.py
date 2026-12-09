@@ -1,4 +1,4 @@
-"""Shared CYLAB / CYLAB visual identity system (CYLAB Graphic Manual v1.0, 09.2026).
+"""Shared CYLAB visual identity system (CYLAB Graphic Manual v1.0, 09.2026).
 
 Colors follow the approved specification in assets/brand/CYLAB_barvy_a_pismo.json:
 - Signal Orange (#E15C19): accent, active branch, featured action.
@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import discord
 
-# Official CYLAB / CYLAB brand palette (sRGB, Graphic Manual v1.0)
+# Official CYLAB brand palette (sRGB, Graphic Manual v1.0)
 SIGNAL_ORANGE=0xE15C19
 DARK_ORANGE=0xAB400D
 GRAPHITE=0x313131
@@ -66,6 +66,24 @@ def brand_attachment(variant='symbol'):
     path=BRAND_DIR/name
     if not path.is_file():return None,None
     return discord.File(path,filename=name),f'attachment://{name}'
+
+# --- Discord Components V2 builders (discord.py 2.7+) ---
+
+def v2_text(content):
+    return discord.ui.TextDisplay(str(content)[:4000])
+
+def v2_sep(visible=True,small=True):
+    spacing=discord.SeparatorSpacing.small if small else discord.SeparatorSpacing.large
+    return discord.ui.Separator(visible=visible,spacing=spacing)
+
+def v2_section(content,accessory):
+    return discord.ui.Section(v2_text(content),accessory=accessory)
+
+def v2_banner(url,alt=None):
+    return discord.ui.MediaGallery(discord.MediaGalleryItem(media=url,description=alt or None))
+
+def v2_container(*items,accent=GRAPHITE):
+    return discord.ui.Container(*items,accent_colour=discord.Color(accent))
 
 def card(title,summary='',*,tone='neutral',section='COMMUNITY',fields=(),next_step=None,command_ids=None,thumbnail=None,image=None,author=None):
     """Compact, left-aligned institutional card following CYLAB Graphic Manual v1.0."""
