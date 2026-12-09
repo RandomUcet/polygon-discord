@@ -3,8 +3,8 @@ import asyncio
 import discord
 from discord import app_commands
 
-POSITIONS=('Founder','Directorate','Community Manager','Moderator','Community Staff','Core Team',
-           'Infrastructure','Engineering','Research','Education Team','Events Team','Media & Design','Partnerships')
+# Coherent reduced organizational positions (zero redundant legacy team roles).
+POSITIONS=('Founder','Directorate','Community Manager','Moderator','Education Team','Events Team','Infrastructure','ACL · Editorial')
 FORBIDDEN=discord.Permissions(administrator=True,manage_roles=True,manage_guild=True,manage_channels=True,manage_webhooks=True).value
 NONE=discord.AllowedMentions.none()
 

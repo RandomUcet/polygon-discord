@@ -68,7 +68,7 @@ def check_channel_acl(channels,policy):
 class CommunityGrant:
     def __init__(self,bot,role_map,policy):
         self.bot=bot;self.roles=dict(role_map);self.policy=policy;self.lock=asyncio.Lock()
-    async def __call__(self,i):
+    async def __call__(self,i,*,authorize=None):
         async with self.lock:
             p=self.policy()
             if not isinstance(p,GrantPolicy) or i.guild is None or i.guild.id!=p.guild_id or i.channel_id not in p.entry_channels:
@@ -101,6 +101,7 @@ class CommunityGrant:
                 p.role_id in option.role_ids for prompt in onboarding.prompts for option in prompt.options):
                 raise ValueError('Nativní onboarding umožňuje obejít ověření.')
             check_channel_acl(await g.fetch_channels(),p)
+            if authorize is not None:await authorize(g,roles)
             if self.policy()!=p:raise ValueError('Politika byla mezitím změněna.')
             if p.role_id in member_ids:return 'already_verified'
             try:

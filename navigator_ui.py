@@ -81,7 +81,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 if sec:highlights.append(f"Security Radar: **{safe_text(sec[0]['title'],85)}**")
             if highlights:
                 field('Aktuálně v CYLAB','\n'.join(highlights))
-            field('První kroky a profil','**/zacni** · **/role** · **/profil**',link(objects,'rules','directory','general','show'))
+            field('První kroky a profil','**/rozcestnik** · **/napoveda** · **/zacni** · **/role** · **/profil**',link(objects,'rules','directory','general','projects'))
         elif key=='learn':
             learning=content.get('learning')
             n_learn=learning.count_published() if learning is not None else 0
@@ -93,9 +93,11 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'help' in visible:
                 field('Poradna','Zeptej se komunity na konkrétní problém.',link(objects,'help'))
         elif key=='lab':
-            if visible&{'projects','development','journal'}:
-                field('Projekty a vývoj','Sdílené projekty, kód a technický deník.',link(objects,'projects','development','journal'))
-            if 'labaccess' in visible:
+            if visible&{'projects','journal'}:
+                field('Projekty a vývoj','Sdílené projekty, ukázky tvorby a technický deník.',link(objects,'projects','journal'))
+            lab_fn=content.get('lab_enabled')
+            lab_open=True if lab_fn is None else bool(lab_fn() if callable(lab_fn) else lab_fn)
+            if 'labaccess' in visible and lab_open:
                 field('Open Lab','**/vyzvy lab** — žádost o izolované výukové prostředí.\n**/ticket** — podpora a přístup do laboratoře.',link(objects,'labaccess'))
             if visible&{'cyris','cylab'}:
                 field('Projektové kanály','Kanály dostupné podle tvého zapojení.',link(objects,'cyris','cylab'))
@@ -103,8 +105,8 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if 'events' in visible or 'opportunities' in visible:
                 field('Akce a příležitosti','**/akce prehled** · **/akce prilezitosti** · **/akce discord** · **/akce upozorneni**',link(objects,'events','opportunities'))
             field('Novinky a Security Radar','**/observatory novinky** — technologické aktuality a bezpečnostní přehledy.')
-            if 'suggestions' in visible:
-                field('Nápady komunity','**/napady prehled** · **/napady pridat**',link(objects,'suggestions'))
+            if visible&{'suggestions','general'}:
+                field('Nápady komunity','**/napady prehled** · **/napady pridat**',link(objects,'suggestions') if 'suggestions' in visible else None)
             if visible&{'show','discussion','development','general'}:
                 field('Starboard','**/oceneni prehled** · **/oceneni moje** · kontextové menu *Nominovat do Starboardu*.')
             if active:
@@ -652,7 +654,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                             e=embed('Inicializace komunitních panelů','Doplní chybějící ovládání a aktualizuje nezměněné panely předchozí verze. Vlastní zprávy, role a kanály zachová.',GRAPHITE,'CONTROL CENTRE / PANELS')
                             async def apply(ev):
                                 res=await deps['initialize_panels'](ev.guild)
-                                return panel_lines(res)
+                                return 'Inicializace dokončena. Stav jednotlivých panelů je uveden níže.'
                             await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'setup','Potvrdit inicializaci',apply),allowed_mentions=none)
                         ip.callback=init_cb;self.add_item(ip)
                     rp=discord.ui.Button(label='Obnovit panely',style=discord.ButtonStyle.primary,row=1)
@@ -664,7 +666,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                         e=embed('Control Centre | Obnova panelů','Znovu ověří spravované vstupní panely bez restartu. Vlastní úpravy zůstanou zachovány.',GRAPHITE,'CONTROL CENTRE / PANELS')
                         async def do_resync(ev):
                             res=await resync_panels(ev.guild)
-                            return 'Panely znovu ověřeny:\n'+panel_lines(res)
+                            return 'Panely znovu ověřeny. Výsledky jsou uvedeny níže.'
                         await i.edit_original_response(embed=validate_embed(e),view=ConfirmOp(self.uid,'setup','Potvrdit obnovu panelů',do_resync),allowed_mentions=none)
                     rp.callback=rp_cb;self.add_item(rp)
                 qp=discord.ui.Button(label='Kontrola práv',style=discord.ButtonStyle.secondary,row=1)
@@ -1024,7 +1026,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         if lvl!='owner':return await respond(i,'Oprávnění vlastníka nelze ověřit.')
         if not deps.get('initialize_panels'):return await respond(i,'Inicializace není dostupná.')
         res=await deps['initialize_panels'](i.guild)
-        await i.followup.send(embed=render_tab('setup',lvl,panel_lines(res)),view=ControlView(i.user.id,'setup',lvl),ephemeral=True,allowed_mentions=none)
+        await i.followup.send(embed=render_tab('setup',lvl,'Inicializace dokončena. Výsledky jsou uvedeny níže.'),view=ControlView(i.user.id,'setup',lvl),ephemeral=True,allowed_mentions=none)
 
     @group.command(name='panel-pripojit',description='Vlastník: ověřit identitu panelu po přerušené inicializaci')
     @app_commands.choices(panel=[app_commands.Choice(name=k,value=k) for k in ('desk','welcome','ideas','events','challenges','knowledge','opportunities','labaccess','rules','directory')])
@@ -1032,6 +1034,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         lvl=await verify_operator(i,owner_only=True)
         if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
         if not deps.get('entry_panels'):return await respond(i,'Inicializace není dostupná.')
+        if panel.value=='desk':return await respond(i,'Community Desk používá hlavní evidenci ticket panelu. Použij Obnovit panely v Control Centre nebo ověř uložené ID v diagnostice.')
         try:
             from core import snowflake
             async with bot.lock:

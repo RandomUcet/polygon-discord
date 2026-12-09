@@ -1,0 +1,164 @@
+"""Focused regression tests for CYLAB 3.0.1 VerificationService, manual verification, command gate & recovery inventory."""
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+import discord
+
+from core import CHANNEL_KEYS, ROLE_KEYS
+from moderation import Moderation
+from recovery import backup, inventory
+from verification_grant import VIEW as GRANT_VIEW_BIT, GrantPolicy
+from verification_service import VerificationService, VerificationStore, verification_panel_embed
+
+
+class VerificationServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.mod = Moderation(Path(self.tmp.name) / 'moderation.sqlite3')
+        self.store = VerificationStore(self.mod)
+        self.gid = 100000000000000001
+        self.owner_id = 900000000000000001
+        self.roles = {
+            'Administrator': 10,
+            'Community Manager': 11,
+            'Moderator': 12,
+            'Community Staff': 13,
+            'Community': 20,
+        }
+        self.channels = {'welcome': 100, 'rules': 101, 'general': 102}
+        self.state = {'panel': 103}
+        self.policy = GrantPolicy(
+            guild_id=self.gid,
+            owner_id=self.owner_id,
+            role_id=20,
+            entry_channels=frozenset((100,)),
+            community_acl=((100, 0, GRANT_VIEW_BIT), (102, GRANT_VIEW_BIT, 0)),
+        )
+
+    def tearDown(self):
+        self.mod.db.close()
+        self.tmp.cleanup()
+
+    def test_fail_closed_defaults_and_policy_requirement(self):
+        svc = VerificationService(SimpleNamespace(user=SimpleNamespace(id=1)), self.gid, self.roles, self.channels, self.state, self.store)
+        self.assertFalse(svc.is_enabled())
+        self.assertFalse(svc.is_command_gate_active())
+        with self.assertRaises(ValueError):
+            self.store.set_mode(self.owner_id, enabled=True, enforce_commands=True)
+
+        # Save valid GrantPolicy -> activation succeeds
+        saved = self.store.save_policy(self.policy, self.owner_id)
+        self.assertEqual(saved, self.policy)
+        self.store.set_mode(self.owner_id, enabled=True, enforce_commands=True)
+        self.assertTrue(svc.is_enabled())
+        self.assertTrue(svc.is_command_gate_active())
+
+    def test_coordinated_command_gate_permits_verified_staff_owner_and_blocks_unverified(self):
+        self.store.save_policy(self.policy, self.owner_id)
+        self.store.set_mode(self.owner_id, enabled=True, enforce_commands=True)
+        svc = VerificationService(SimpleNamespace(user=SimpleNamespace(id=1)), self.gid, self.roles, self.channels, self.state, self.store)
+        g = SimpleNamespace(id=self.gid, owner_id=self.owner_id)
+
+        unverified = SimpleNamespace(id=501, bot=False, roles=[])
+        verified = SimpleNamespace(id=502, bot=False, roles=[SimpleNamespace(id=20)])
+        mod = SimpleNamespace(id=503, bot=False, roles=[SimpleNamespace(id=12)])
+        owner = SimpleNamespace(id=self.owner_id, bot=False, roles=[])
+
+        self.assertFalse(svc.member_verified(g, unverified))
+        self.assertTrue(svc.member_verified(g, verified))
+        self.assertTrue(svc.member_verified(g, mod))
+        self.assertTrue(svc.member_verified(g, owner))
+
+        # Disabling command gate immediately re-opens public commands without lockout
+        self.store.set_mode(self.owner_id, enabled=True, enforce_commands=False)
+        self.assertTrue(svc.member_verified(g, unverified))
+
+    def test_panel_embed_persistent_view_and_accessible_manual_verify_audit(self):
+        async def run():
+            e = verification_panel_embed(101, 103)
+            self.assertIn('CYLAB', e.footer.text)
+            self.assertIn('<#101>', e.description)
+            self.assertIn('<#103>', e.description)
+            self.assertIn('Nejde o ověření osobní identity', e.description)
+
+            self.store.save_policy(self.policy, self.owner_id)
+            self.store.set_mode(self.owner_id, enabled=True, enforce_commands=False)
+            svc = VerificationService(SimpleNamespace(user=SimpleNamespace(id=1)), self.gid, self.roles, self.channels, self.state, self.store)
+            view = svc.panel_view()
+            ids = {c.custom_id for c in view.children}
+            self.assertEqual(ids, {'cylab:verification:start:v1', 'cylab:verification:accessible:v1'})
+
+            # Status view is valid Components V2 under 40 children
+            sv = svc.status_view()
+            self.assertTrue(sv.has_components_v2())
+            self.assertLessEqual(sv.total_children_count, 40)
+
+            # Manual verification reuses grant_adapter and writes audit record
+            calls = []
+            async def fake_grant(inter,*,authorize=None):
+                self.assertIsNotNone(authorize)
+                fresh=SimpleNamespace(owner_id=self.owner_id,fetch_member=lambda uid: owner_member(uid))
+                async def owner_member(uid):return SimpleNamespace(id=uid,bot=False,pending=False,is_timed_out=lambda:False)
+                await authorize(fresh,{})
+                calls.append((inter.channel_id, inter.user.id))
+                return 'granted'
+            svc.grant_adapter = fake_grant
+            res = await svc.manual_verify(
+                SimpleNamespace(id=self.gid, owner_id=self.owner_id),
+                SimpleNamespace(id=self.owner_id),
+                SimpleNamespace(id=777),
+                'Čtečka obrazovky — potvrzena pravidla v ticketu',
+            )
+            self.assertEqual(res, 'granted')
+            self.assertEqual(calls, [(100, 777)])
+            self.assertEqual(self.store.audit_counts().get('granted'), 1)
+
+        asyncio.run(run())
+
+    def test_disable_revokes_active_grant_policy_and_manual_staff_is_fresh(self):
+        async def run():
+            from unittest.mock import AsyncMock
+            self.store.save_policy(self.policy,self.owner_id)
+            self.store.set_mode(self.owner_id,enabled=True)
+            svc=VerificationService(SimpleNamespace(user=SimpleNamespace(id=1)),self.gid,self.roles,self.channels,self.state,self.store)
+            self.assertEqual(svc.active_policy(),self.policy)
+            async def fake_grant(inter,*,authorize):
+                actor=SimpleNamespace(id=503,bot=False,pending=False,is_timed_out=lambda:False,_roles=[])
+                fresh=SimpleNamespace(owner_id=self.owner_id,fetch_member=AsyncMock(return_value=actor))
+                await authorize(fresh,{})
+                self.fail('Revoked moderator was accepted')
+            svc.grant_adapter=fake_grant
+            with self.assertRaises(ValueError):
+                await svc.manual_verify(SimpleNamespace(id=self.gid,owner_id=self.owner_id),SimpleNamespace(id=503),SimpleNamespace(id=777),'Potvrzena pravidla')
+            self.store.set_mode(self.owner_id,enabled=False)
+            self.assertIsNone(svc.active_policy())
+            with self.assertRaises(ValueError):self.store.set_mode(self.owner_id,enabled=False,enforce_commands=True)
+        asyncio.run(run())
+    def test_verification_tables_classified_in_recovery_inventory(self):
+        root = Path(self.tmp.name) / 'inv'
+        data = root / 'data'
+        inst = root / 'installer'
+        (inst / 'state').mkdir(parents=True)
+        data.mkdir()
+        roles = {k: str(self.gid + i + 1) for i, k in enumerate(sorted(ROLE_KEYS))}
+        chans = {k: str(self.gid + 100 + i) for i, k in enumerate(sorted(CHANNEL_KEYS))}
+        (inst / 'state' / f'{self.gid}.json').write_text(json.dumps(roles))
+        (inst / 'state' / f'{self.gid}-server.json').write_text(json.dumps({'channels': chans}))
+        (data / 'state.json').write_text(json.dumps({'guild': self.gid, 'objects': {}}))
+        m = Moderation(data / 'moderation.sqlite3')
+        VerificationStore(m)
+        m.db.close()
+        snap = root / 'snap'
+        backup(data, inst, self.gid, snap)
+        rep = inventory(snap, self.gid)
+        mod_inv = rep['databases']['moderation.sqlite3']
+        self.assertEqual(mod_inv['unclassified_table_count'], 0)
+        self.assertEqual(mod_inv['tables']['verification_policy']['status'], 'present')
+        self.assertEqual(mod_inv['tables']['verification_audit']['status'], 'present')
+
+
+if __name__ == '__main__':
+    unittest.main()

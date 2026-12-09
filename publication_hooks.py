@@ -4,19 +4,7 @@ import discord
 from core import PUBLISH,snowflake
 from design import BRAND_DIR,BRAND_FILES
 
-IDENTITIES={
- 'news':'CYLAB | Directorate',
- 'brief':'CYLAB | Observatory',
- 'security':'CYLAB | Security Radar',
- 'journal':'CYLAB | Lab Journal',
- 'events':'CYLAB | Events',
- 'labaccess':'CYLAB | Open Lab',
-}
-
-SERVICE_ICON_FILES={
- 'news':'directorate.png','brief':'observatory.png','security':'security.png',
- 'journal':'journal.png','events':'events.png','labaccess':'labaccess.png',
-}
+from identity import IDENTITIES, SERVICE_ICON_FILES
 
 def service_icon(service):
     """Only fixed, reviewed package paths; missing artwork is not a custom identity."""

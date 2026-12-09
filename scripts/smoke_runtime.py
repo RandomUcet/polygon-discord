@@ -6,7 +6,8 @@ from core import ROLE_KEYS, CHANNEL_KEYS
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp); state=root/'state'; state.mkdir(); guild=100000000000000000
     roles={k:str(guild+1+i) for i,k in enumerate(sorted(ROLE_KEYS))}
-    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS | {'welcome','intro','show','projects','archive','challenges','opportunities','schools','suggestions'}))}
+    # Verify runtime boots cleanly on the physically reduced 14-channel topology (no retired channels/stats).
+    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS | {'welcome','lobby','archive','challenges','projects','opportunities'}))}
     (state/f'{guild}.json').write_text(json.dumps(roles))
     (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
     os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
@@ -15,11 +16,25 @@ with tempfile.TemporaryDirectory() as tmp:
     async def verify():
         import bot
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
-        expected={'cylab','polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','redakcni-upravit','redakcni-overit','znalosti','uceni','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard','jmenovat'}
+        expected={'cylab','polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','redakcni-upravit','redakcni-overit','znalosti','uceni','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard','jmenovat','rozcestnik','identita','overeni'}
         assert expected <= commands, expected-commands
         assert {p.name for p in bot.bot.tree.get_command('ticket-fronta',guild=bot.GUILD_OBJ).parameters}=={'strana','stav','moje'}
-        for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel(),bot.ChallengePanel.ForumView(),bot.KnowledgePanel(),bot.OpportunitiesPanel(),bot.OpenLabPanel(),bot.RulesPanel(),bot.DirectoryPanel()):
+        for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel(),bot.ChallengePanel.ForumView(),bot.KnowledgePanel(),bot.OpportunitiesPanel(),bot.OpenLabPanel(),bot.RulesPanel(),bot.DirectoryPanel(),bot.VERIFICATION.panel_view()):
             assert view.is_persistent(), type(view).__name__
+        from unittest.mock import AsyncMock,patch
+        from types import SimpleNamespace
+        # The core ticket message has its own persistent ID. A generic entry
+        # panel check must never overwrite that result or create a second desk.
+        existing=AsyncMock(return_value=None)
+        with patch.object(bot,'setup',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_welcome_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_ideas_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_events_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot,'sync_challenge_panel',AsyncMock(return_value='already-current')), \
+             patch.object(bot.ENTRY_PANELS,'existing',existing):
+            result=await bot.sync_all_panels(SimpleNamespace())
+            assert result['desk']=='already-current'
+            assert all(call.args[1]!='desk' for call in existing.await_args_list)
         rules=bot.rules_embed()
         assert len(rules)<=6000 and not rules.fields and all(f'`{n:02}`' in rules.description for n in range(1,10))
         assert rules.author.name=='CYLAB  /  Community Safety'
@@ -74,6 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not bot.NOTIFICATIONS.enabled
         assert set(bot.WORKERS)==set(bot.HEALTH.cycles)
         assert not bot.HEALTH.cycles['gateway'].enabled
+        assert not bot.HEALTH.cycles['stats'].enabled
         await bot.bot.close()
         bot.CHALLENGES.db.close()
         bot.EVENTS.db.close()

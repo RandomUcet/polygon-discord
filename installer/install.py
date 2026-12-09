@@ -21,7 +21,7 @@ def flat(): return [c for _,_,_,cs in CATEGORIES for c in cs]
 def check_config(rows):
     rs={r['name']:r for r in rows}; cs={c['key']:c for c in flat()}
     assert len(cs)==len(flat()) and len(rs)==len(rows)
-    assert len(DEFAULTS)>=7 and sum(cs[k]['access']=='public' and cs[k]['type']==0 for k in DEFAULTS)>=5
+    assert len(DEFAULTS)>=7 and sum(cs[k]['access']=='public' and cs[k]['type'] in (0,15) for k in DEFAULTS)>=5
     assert all(r in rs for r in PUBLISHERS+sum(ACCESS.values(),[]))
     for _,_,opts in PROMPTS:
         for _, rr, cc in opts:

@@ -42,7 +42,7 @@ def capabilities(user_roles,owner,role_ids,visible,writable,installed,mutations,
             if 'archive' in visible:team.add('knowledge')
             if 'challenges' in visible:team.add('challenges')
         if has('Administrator','Events Team','Community Manager') and 'events' in visible:team.add('events')
-        if has('Administrator','Moderator','Community Manager') and 'suggestions' in visible:team.add('ideas')
+        if has('Administrator','Moderator','Community Manager') and (visible&{'suggestions','general'}):team.add('ideas')
         editorial={k for k,v in PUBLISH.items() if k in writable and has(*v[2])}
         if editorial:team.add('editorial')
         if editorial&{'brief','security'}:team.add('observatory')

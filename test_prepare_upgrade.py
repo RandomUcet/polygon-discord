@@ -4,7 +4,7 @@ from unittest.mock import patch
 from core import ROLE_KEYS,CHANNEL_KEYS
 from experience import Cases
 from recovery import backup,verify,restore,digest,DATABASES
-from prepare_upgrade import prepare
+from prepare_upgrade import prepare,candidate_fingerprint,verify_candidate
 G=100000000000000000
 ROOT=Path(__file__).resolve().parent
 class UpgradeTests(unittest.TestCase):
@@ -28,6 +28,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(result['databases'],8)
         report=json.loads((self.target/'upgrade-report.json').read_text())
         self.assertFalse(report['ready_for_production'])
+        self.assertEqual(report['candidate_fingerprint'],candidate_fingerprint())
+        verify_candidate(report)
         self.assertFalse(report['discord_mutations'])
         self.assertNotIn('never-forward-this',str(report))
         self.assertEqual(set(p.name for p in (self.target/'runtime').glob('*.sqlite3')),set(DATABASES))

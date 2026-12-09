@@ -7,7 +7,7 @@ from navigator import capabilities,missing_permissions,BASE_PERMISSIONS
 from navigator_ui import register,safe_ticket_panel
 
 class NavigatorPolicyTests(unittest.TestCase):
-    roles={'Administrator':1,'Moderator':2,'Research':3,'Media & Design':4,'Education Team':5,'Events Team':6,'Community Manager':7,'Engineering':8,'Infrastructure':9}
+    roles={'Administrator':1,'Moderator':2,'ACL · Editorial':3,'Education Team':5,'Events Team':6,'Community Manager':7,'Infrastructure':9}
     def cap(self,roles=(),visible=(),write=(),owner=False,installed=True,mutations=True):
         return capabilities(roles,owner,self.roles,set(visible),set(write),installed,mutations,False)
     def test_member_only_visible_sections(self):
@@ -17,7 +17,7 @@ class NavigatorPolicyTests(unittest.TestCase):
         sections,team=self.cap([3],['security'],['security'])
         self.assertEqual(team,{'editorial','observatory'});self.assertIn('team',sections)
     def test_editorial_requires_writable_channel(self):
-        self.assertEqual(self.cap([4],['brief'])[1],set())
+        self.assertEqual(self.cap([3],['brief'])[1],set())
     def test_education_only_visible_forums(self):
         self.assertEqual(self.cap([5],['archive'])[1],{'knowledge'})
     def test_timeout_and_uninstalled_hide_team(self):

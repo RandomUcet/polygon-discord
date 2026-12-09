@@ -14,9 +14,8 @@ import re
 import discord
 
 # Official CYLAB brand palette (sRGB, Graphic Manual v1.0)
-SIGNAL_ORANGE=0xE15C19
+from identity import ORANGE as SIGNAL_ORANGE, GRAPHITE, WHITE, SIGNATURE
 DARK_ORANGE=0xAB400D
-GRAPHITE=0x313131
 SLATE=0x6B6B66
 LINE_GRAY=0xDCDCD6
 
@@ -73,7 +72,6 @@ BANNERS={
 }
 SEPARATOR_FILE='separator.png'
 
-SIGNATURE='Technologie patří všem.'
 
 def footer(section):
     # Existing seed reconciliation relies on the exact historical footer format.
@@ -218,6 +216,15 @@ def error_embed(title,detail,next_step=None,section='SYSTEM / NOTICE',command_id
     e=embed(title,detail,DARK_ORANGE,section)
     if next_step:
         e.add_field(name='Co můžeš udělat',value=command_links(next_step,command_ids or {}),inline=False)
+    return validate_embed(e)
+
+def notice_embed(kind,title,detail,next_step=None,section='CYLAB / OZNÁMENÍ',command_ids=None):
+    """Consistent semantic feedback embed for confirmations, errors and status notices."""
+    palette={'ok':SIGNAL_ORANGE,'info':GRAPHITE,'warn':DARK_ORANGE,'error':DARK_ORANGE}
+    prefix={'ok':'● ','info':'','warn':'▲ ','error':'✕ '}.get(kind,'')
+    e=embed(f'{prefix}{title}',detail,palette.get(kind,GRAPHITE),section)
+    if next_step:
+        e.add_field(name='Další krok',value=command_links(next_step,command_ids or {}),inline=False)
     return validate_embed(e)
 
 PANEL_STATES={

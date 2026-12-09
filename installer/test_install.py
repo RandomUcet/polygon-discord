@@ -54,7 +54,7 @@ class Tests(unittest.TestCase):
     f=Server()
     with tempfile.TemporaryDirectory() as d,contextlib.redirect_stdout(io.StringIO()):
         root=Path(d);build(f,GID,False,True,root);self.assertEqual(f.writes,0)
-        build(f,GID,True,True,root);counts=(len(f.roles),len(f.channels),sum(map(len,f.hooks.values())),sum(map(len,f.msgs.values())),len(f.threads),len(f.auto));self.assertEqual(counts,(96,48,6,12,6,0));self.assertTrue(f.on['enabled'])
+        build(f,GID,True,True,root);counts=(len(f.roles),len(f.channels),sum(map(len,f.hooks.values())),sum(map(len,f.msgs.values())),len(f.threads),len(f.auto));self.assertEqual(counts,(41,32,4,7,5,0));self.assertTrue(f.on['enabled'])
         build(f,GID,True,True,root);self.assertEqual(counts,(len(f.roles),len(f.channels),sum(map(len,f.hooks.values())),sum(map(len,f.msgs.values())),len(f.threads),len(f.auto)))
         self.assertTrue((root/'state'/f'{GID}-verified.json').exists());self.assertNotIn('fake-secret',''.join(p.read_text() for p in root.rglob('*.json')))
  def test_permission_separation(self):

@@ -13,8 +13,12 @@ from guard_containment import Containment,ContainmentService
 from guard_ui import GuardService
 from guard_reactions import Reactions
 from worker_health import WorkerHealth, stop_workers
+from identity import IdentityStore, IdentityService, ProfileCatalog, health_state
+from identity_ui import register as register_identity
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
+from directory_ui import register as register_directory
+from verification_service import VerificationStore, VerificationService
 from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
@@ -83,7 +87,7 @@ class CYLAB(discord.Client):
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None
     async def setup_hook(self):
         self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel()); self.add_view(ChallengePanel.ForumView())
-        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel()); self.add_view(RulesPanel()); self.add_view(DirectoryPanel())
+        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel()); self.add_view(RulesPanel()); self.add_view(DirectoryPanel()); self.add_view(VERIFICATION.panel_view())
         # Never sync global commands or touch another guild.
         self.command_ids=command_index(await self.tree.sync(guild=GUILD_OBJ))
     async def on_ready(self):
@@ -96,7 +100,9 @@ class CYLAB(discord.Client):
                     if not panels_complete(self.panel_results):LOG.warning('Některé panely nejsou ověřeny nebo byly zachovány na žádost správce. Zkontroluj /stav.')
                     await GUARD.refresh_invites(g)
                     self.installed=True
-            if not stats.is_running():stats.start()
+            if has_legacy_stats() and not stats.is_running():stats.start()
+            if not presence_worker.is_running():presence_worker.start()
+            if not profile_worker.is_running():profile_worker.start()
             if not audit_worker.is_running():audit_worker.start()
             if not retention_worker.is_running():retention_worker.start()
             if not digest_worker.is_running():digest_worker.start()
@@ -111,9 +117,10 @@ class CYLAB(discord.Client):
             await self.close();raise
         LOG.info('CYLAB ONLINE / version %s / guild %s',VERSION,GUILD_ID)
     async def close(self):
-        await stop_workers(WORKERS.values())
+        await stop_workers([*WORKERS.values(),presence_worker,profile_worker])
         await super().close()
     async def on_disconnect(self):
+        IDENTITY.last=None
         VOICE_ROOMS.reset_observations()
         GUARD_STORE.reset()
         GUARD.invites.reset()
@@ -157,17 +164,23 @@ PUBLISHERS=PublicationHooks(bot,STATE,CHANNELS)
 async def sync_all_panels(g):
     bot.panel_results.clear();bot.panel_checked_at=None
     bot.panel_results['desk']=await setup(g)
-    checks=(
+    checks=[
         ('welcome',lambda:sync_welcome_panel(g,INSTALL,CHANNELS.get('welcome'),WelcomeView)),
-        ('ideas',lambda:sync_ideas_panel(bot,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)),
         ('events',lambda:sync_events_panel(g,INSTALL,CHANNELS.get('events'),EventsPanel)),
         ('challenges',lambda:sync_challenge_panel(bot,g,INSTALL,CHANNELS.get('challenges'),ChallengePanel)),
-    )
+    ]
+    if 'suggestions' in CHANNELS:
+        checks.insert(1,('ideas',lambda:sync_ideas_panel(bot,g,INSTALL,CHANNELS.get('suggestions'),IdeasPanel)))
     for name,check in checks:
         try:bot.panel_results[name]=await asyncio.wait_for(check(),timeout=30)
         except asyncio.TimeoutError:bot.panel_results[name]='timeout'
         LOG.info('Panel %s: %s',name,bot.panel_results[name])
     for key in ENTRY_PANELS.views:
+        # setup() owns panel_message and is the authoritative Community Desk check.
+        # Preserve any old entry_desk message without replacing the canonical result.
+        if key=='desk':continue
+        mapped_ch=ENTRY_PANELS.CHANNEL_MAP.get(key,key)
+        if mapped_ch not in CHANNELS:continue
         status=await ENTRY_PANELS.existing(g,key)
         if status is not None:bot.panel_results[key]=status
         else:bot.panel_results.setdefault(key,'not-configured')
@@ -178,7 +191,7 @@ async def initialize_entry_panels(g):
     async with bot.lock:
         await sync_all_panels(g)
         for key in ENTRY_PANELS.views:
-            if key=='rules':continue  # Community policy requires its own explicit approval.
+            if key in ('rules','desk'):continue  # Rules need explicit approval; setup owns Desk.
             if bot.panel_results.get(key)=='already-current' and STATE.get('entry_'+key):
                 try:
                     status=await asyncio.wait_for(ENTRY_PANELS.refresh_known_legacy(g,key),timeout=30)
@@ -190,6 +203,7 @@ async def initialize_entry_panels(g):
         return dict(bot.panel_results)
 
 def check_guild(i):return i.guild is not None and i.guild.id==GUILD_ID and isinstance(i.user,discord.Member)
+def check_verified(i):return check_guild(i) and VERIFICATION.member_verified(i.guild,i.user)
 def is_staff(i):return check_guild(i) and authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,STAFF)
 def staff_roles(g):
     rs=[g.get_role(ROLES[n]) for n in STAFF]
@@ -231,13 +245,11 @@ async def setup(g):
     for k in ROLE_KEYS:
         r=g.get_role(ROLES[k]);
         if r is None or r.is_default():raise RuntimeError('Chybí role '+k)
-    for k in CHANNEL_KEYS:
+    for k in CHANNEL_KEYS-{'feedback'}:
         if k not in ('feedback',) and not isinstance(g.get_channel(CHANNELS[k]),(discord.TextChannel,discord.ForumChannel)):raise RuntimeError('Chybí viditelný kanál '+k)
-    feedback=g.get_channel(CHANNELS['feedback'])
+    feedback=g.get_channel(desk_parent(CHANNELS))
     if not isinstance(feedback,discord.CategoryChannel):raise RuntimeError('Chybí Community Desk')
-    live_name='━━・📊 CYLAB LIVE・━━';live=await ensure(g,'live',discord.CategoryChannel,live_name,lambda:g.create_category(live_name,overwrites=public_ows(g),position=0,reason='CYLAB live'))
-    for key,name in stat_names(None,None).items():
-        await ensure(g,key,discord.VoiceChannel,name,lambda:g.create_voice_channel(name,category=live,overwrites=public_ows(g,True),reason='CYLAB statistics'),live)
+    # CYLAB LIVE stats voice channels are retired in favor of Identity & Presence; never create them.
     private_name='━━・🎫 COMMUNITY CASES・━━';cases=await ensure(g,'cases',discord.CategoryChannel,private_name,lambda:g.create_category(private_name,overwrites=private_ows(g),reason='CYLAB private cases'))
     log_name='「📋」ticket-log';log=await ensure(g,'ticketlog',discord.TextChannel,log_name,lambda:g.create_text_channel(log_name,category=cases,overwrites=private_ows(g),reason='CYLAB case metadata'),cases)
     panel_name='「🎫」otevřít-ticket';panel=await ensure(g,'panel',discord.TextChannel,panel_name,lambda:g.create_text_channel(panel_name,category=feedback,overwrites=public_ows(g),reason='CYLAB support desk'),feedback)
@@ -271,17 +283,22 @@ def verify_private(g,ch,requester=None):
     for target_id in expected-{g.default_role.id}:
         if not all(getattr(actual[target_id],k) is True for k in ('view_channel','send_messages','read_message_history')):raise RuntimeError('Chybí explicitní soukromý přístup')
 
+def has_legacy_stats():
+    return all(STATE.get(k) for k in ('live','members','online'))
+
 @tasks.loop(minutes=10)
 async def stats():
-    if bot.installed and bot.is_ready():await HEALTH.run('stats',update_stats)
+    if bot.installed and bot.is_ready() and has_legacy_stats():await HEALTH.run('stats',update_stats)
 
 async def update_stats():
+    if not has_legacy_stats():return
     g=bot.get_guild(GUILD_ID)
     if g is None or g.unavailable:raise RuntimeError('Guild unavailable')
+    if not isinstance(g.get_channel(STATE.get('live')),discord.CategoryChannel):return
     fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
     for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
         c=g.get_channel(STATE.get(k))
-        if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):raise RuntimeError('Statistics channel unavailable')
+        if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):return
         if c.name!=name:await c.edit(name=name,reason='CYLAB statistics')
 
 async def respond(i,text):
@@ -394,7 +411,7 @@ def legacy_desk_embed():
     for service in SERVICES.values():
         e.add_field(name=f'{service.emoji}  {service.title}',value=f'{service.summary}\n*Příklady:* {service.examples}',inline=False)
     e.add_field(name='01 / Jak to probíhá',value='Výběr služby → formulář → soukromý kanál → převzetí moderátorem → vyřešení a uzavření. Reagujeme podle možností týmu; nejde o nepřetržitou pohotovost.',inline=False)
-    e.add_field(name='02 / Kdy ticket nepoužívat',value=f'Běžné odborné otázky patří do <#{CHANNELS["help"]}>. Veřejné nápady do <#{CHANNELS.get("suggestions",CHANNELS["general"])}>.',inline=False)
+    e.add_field(name='02 / Kdy ticket nepoužívat',value=f'Běžné odborné otázky patří do <#{CHANNELS["help"]}>. Veřejné nápady pošli přes **/napady pridat**'+(f' nebo v <#{CHANNELS["suggestions"]}>.' if 'suggestions' in CHANNELS else '.'),inline=False)
     e.add_field(name='03 / Soukromí a bezpečnost',value='Případ vidí žadatel, pověření moderátoři, bot a správci s oprávněním Administrator. U spolupráce a laboratoře lze výslovně přizvat odborný tým už ve formuláři. Neposílej hesla, tokeny ani citlivé osobní údaje. Při bezprostředním ohrožení kontaktuj příslušnou pomoc. Po uzavření zůstane soukromý kanál pouze pro čtení; lze jej znovu otevřít. Bot nevytváří přepis. Evidence obsahuje stav, důvody a hodnocení.',inline=False)
     return e
 
@@ -557,7 +574,7 @@ async def ticket_close(i:discord.Interaction):
     await close_ticket(i)
 
 @bot.tree.command(name='publikovat',description='Připravit příspěvek k nezávislému redakčnímu schválení',guild=GUILD_OBJ)
-@app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items()])
+@app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str,zdroj:str=''):
     if not check_guild(i) or not bot.installed:return await respond(i,'Služba není dostupná.')
     key=kanal.value
@@ -586,6 +603,7 @@ def article_embed(key,title,text,source):
     return validate_embed(e)
 
 async def preview_article(i,key,title,text,source):
+    if key=='labaccess' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Publikování do Open Lab je pozastavené (vlastník může obnovit přes /vyzvy lab-rezim).')
     if not (1<=len(title.strip())<=200 and 1<=len(text.strip())<=3500):return await respond(i,'Nadpis 1–200 znaků, text 1–3500 znaků.')
     try:source=valid_source(source)
     except ValueError as e:return await respond(i,str(e))
@@ -622,10 +640,11 @@ class ArticleForm(discord.ui.Modal):
     async def on_error(self,i,error):LOG.error('Article form: %s',type(error).__name__);await respond(i,'Náhled se nepodařilo vytvořit.')
 
 @bot.tree.command(name='redakce',description='Vytvořit článek přes formulář a zobrazit náhled',guild=GUILD_OBJ)
-@app_commands.choices(sluzba=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items()])
+@app_commands.choices(sluzba=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def editorial(i:discord.Interaction,sluzba:app_commands.Choice[str]):
     key=sluzba.value
     if not check_guild(i) or not bot.installed or key not in PUBLISH or not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Tato redakční služba není pro tvou roli dostupná.')
+    if key=='labaccess' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Nová oznámení pro Open Lab nelze připravit.')
     await i.response.send_modal(ArticleForm(key))
 
 @bot.tree.command(name='ticket-info',description='Zobrazit aktuální stav tohoto ticketu',guild=GUILD_OBJ)
@@ -640,9 +659,9 @@ async def case_claim(i:discord.Interaction):await case_action(i,'claim')
 @app_commands.choices(stav=[app_commands.Choice(name=v,value=k) for k,v in {'active':'V řešení','waiting':'Čeká na žadatele','review':'Předáno k posouzení','release':'Uvolnit převzetí'}.items()])
 async def case_status_command(i:discord.Interaction,stav:app_commands.Choice[str]):await case_action(i,stav.value)
 
-@bot.tree.command(name='napoveda',description='Přehled funkcí a pravidel použití bota',guild=GUILD_OBJ)
+@bot.tree.command(name='napoveda',description='Stručný přehled příkazů CYLAB podle tvé role',guild=GUILD_OBJ)
 async def help_command(i:discord.Interaction):
-    await NAVIGATOR(i)
+    await DIRECTORY_OPEN.open_help(i)
 
 @bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb CYLAB Bota',guild=GUILD_OBJ)
 async def status_command(i:discord.Interaction):
@@ -652,6 +671,7 @@ async def status_command(i:discord.Interaction):
     e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
     e.add_field(name='Platforma',value=f'CYLAB 3.0 · jádro {VERSION}',inline=True)
     e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
+    e.add_field(name='Provozní stav',value=IDENTITY.last.health if IDENTITY.last else 'Dosud neověřen',inline=True)
     e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
     if bot.panel_checked_at:
         e.add_field(name='Čas kontroly',value=f"<t:{int(bot.panel_checked_at.timestamp())}:R> · {'Všechny panely připojeny při kontrole' if panels_complete(bot.panel_results) else 'Některé panely vyžadují kontrolu'}; nejde o průběžný audit.",inline=False)
@@ -711,7 +731,7 @@ async def queue(i:discord.Interaction,strana:app_commands.Range[int,1,4]=1,stav:
 # Editorial workflow: all bot publication paths pass independent review.
 def editorial_services(i):
     if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out():return []
-    return [k for k,p in PUBLISH.items() if authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2])]
+    return [k for k,p in PUBLISH.items() if k in CHANNELS and authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,p[2])]
 
 ARTICLE_STATUS={'pending':'Čeká na posouzení','approved':'Schváleno / naplánováno','rejected':'Vráceno','sending':'Odesílá se','published':'Publikováno','blocked':'Pozastaveno — nutná kontrola','withdrawn':'Staženo'}
 
@@ -1018,18 +1038,22 @@ async def publish_due_articles():
             LOG.warning('Editorial article %s paused: %s',r['id'],type(exc).__name__)
             ARTICLES.fail(r['id'],'Odeslání neověřeno nebo oprávnění nedostupná. Před novým pokusem ověř cílový kanál; automatické opakování je vypnuté.')
 
-register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_guild)
+VERIFICATION_STORE=VerificationStore(MODERATION)
+VERIFICATION=VerificationService(bot,GUILD_ID,ROLES,CHANNELS,STATE,VERIFICATION_STORE)
+VERIFICATION_GROUP=VERIFICATION.register(GUILD_OBJ,respond,check_guild)
+
+register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_verified)
 INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
-WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE)
+WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE,lab_enabled=CHALLENGES.lab_enabled)
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
 from staff_appointments import register as register_appointments
 APPOINTMENTS=register_appointments(bot,GUILD_OBJ,ROLES,respond)
 DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel,MODERATION)
 
-CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
+CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_verified)
 
-VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_guild)
+VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_verified)
 VOICE.register()
 
 @tasks.loop(seconds=30)
@@ -1037,23 +1061,23 @@ async def voice_worker():
     g=bot.get_guild(GUILD_ID)
     if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('voice',lambda:VOICE.sweep(g))
 
-EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
+EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_verified)
 OPPORTUNITIES=Opportunities(EVENTS)
-OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
+OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_verified)
 
 OBSERVATORY_STORE=Observatory(ARTICLES)
-OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_guild,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_verified,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
 OBSERVATORY.register()
 
 @tasks.loop(minutes=30)
 async def observatory_worker():
     if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
 
-CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
+CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_verified)
 LEARNING=Learning(CHALLENGES)
-LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_guild,knowledge=KNOWLEDGE)
+LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_verified,knowledge=KNOWLEDGE)
 
-NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled,actions={
+NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_verified,lambda:OBSERVATORY.enabled,actions={
     'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
     'profile':lambda i:bot.tree.get_command('profil',guild=GUILD_OBJ).callback(i),
     'tickets':lambda i:DESK_GROUP.get_command('moje').callback(i),
@@ -1065,7 +1089,18 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
 },content={
     'learning':LEARNING,'challenges':CHALLENGES,'events':EVENTS,
     'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY_STORE,'knowledge':KNOWLEDGE,
+    'lab_enabled':CHALLENGES.lab_enabled,
 })
+
+DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_verified,actions={
+    'learning':lambda i:LEARNING_UI['open'](i),
+    'challenges':lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i),
+    'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+    'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
+    'navigator':lambda i:NAVIGATOR(i),
+    'lab':lambda i:begin_ticket(i,'lab'),
+    'ticket':lambda i:begin_ticket(i,'support'),
+},lab_enabled=CHALLENGES.lab_enabled,roles_map=ROLES)
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
@@ -1135,10 +1170,33 @@ async def digest_worker():
 HEALTH=WorkerHealth()
 WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
 for name,interval,enabled in (
-    ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
+    ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,has_legacy_stats()),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
     ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+IDENTITY=IdentityService(bot,GUILD_ID,IdentityStore(EVENTS.db,GUILD_ID),
+    ProfileCatalog(Path(__file__).resolve().parent/'assets'/'brand',os.environ.get('CYLAB_IDENTITY_CONFIG')))
+register_identity(bot,GUILD_OBJ,ROLES,IDENTITY,respond,check_guild)
+
+@tasks.loop(seconds=30)
+async def presence_worker():
+    if not bot.is_ready():return
+    try:
+        g=bot.get_guild(GUILD_ID)
+        rows=HEALTH.report({k:w.is_running() for k,w in WORKERS.items() if k!='presence'})
+        health=health_state(IDENTITY.store.policy()['maintenance'],g is not None and not g.unavailable,bot.installed,rows,panels_complete(bot.panel_results))
+        # Gateway member count if available; published future community events only.
+        members=g.member_count if g is not None else None
+        events=EVENTS.db.execute("SELECT COUNT(*) FROM events WHERE status='open' AND starts>?",(int(discord.utils.utcnow().timestamp()),)).fetchone()[0]
+        await IDENTITY.tick(health,members,events)
+    except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError,sqlite3.Error,AttributeError) as exc:
+        LOG.warning('Presence cycle failed: %s',type(exc).__name__)
+
+@tasks.loop(seconds=300)
+async def profile_worker():
+    if bot.is_ready() and bot.installed:
+        await IDENTITY.sync_profile()
+
 
 class KnowledgePanel(discord.ui.View):
     def __init__(self):super().__init__(timeout=None)
@@ -1217,7 +1275,28 @@ async def publish_rules(g):
 def public_entry(key):
     # Each public message is individually composed for its channel purpose under CYLAB.
     link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    links=lambda *ks:' · '.join(f'<#{CHANNELS[k]}>' for k in ks if k in CHANNELS)
     desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
+    lab_open=CHALLENGES.lab_enabled()
+    lab_keys=('projects','journal','labaccess') if lab_open else ('projects','journal')
+    lab_refs=links(*lab_keys) or link('projects')
+    lab_dir_line=(
+        f'### Laboratoř a projekty\n{lab_refs}\nSdílený vývoj, ukázky tvorby, technický deník a žádosti o Open Lab.\n\n'
+        if lab_open and 'labaccess' in CHANNELS else
+        f'### Projekty a tvorba\n{lab_refs}\nSdílený vývoj, ukázky tvorby, CzechCybertron a technický deník CYLAB.\n\n'
+    )
+    comm_refs=links('general','help','suggestions','lobby')
+    edu_refs=links('archive','challenges','brief','security','news')
+    net_refs=' · '.join(x for x in (links('opportunities','events'),desk_ref) if x)
+    lab_body=(
+        'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
+        'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
+        '-# Samotná žádost ani účast v Discord výzvách neuděluje přístup do CYLAB. Neposílej přihlašovací údaje.'
+        if lab_open else
+        'Open Lab je aktuálně pozastaven a nové žádosti o laboratorní prostředí nyní nepřijímáme.\n\n'
+        'Zatím můžeš využít bezplatné kurzy v CYLAB Learning, praktické výzvy a sdílené projekty komunity.\n\n'
+        '-# O opětovném otevření Open Lab budeme informovat v oznámeních.'
+    )
     entries={
         'welcome':('Vítej v CYLAB',
             'Česko-slovenská technologická komunita, bezplatné vzdělávání a otevřená laboratoř.\n\n'
@@ -1226,10 +1305,10 @@ def public_entry(key):
             f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
             '-# Nemusíš být expert. Základní komunitní vzdělávání je zdarma.',ACCENT),
         'directory':('Rozcestník CYLAB',
-            f'### Vzdělávání a praxe\n{link("archive")} · {link("challenges")}\nOvěřené bezplatné kurzy, studijní cesty, praktický trénink a výzvy se zpětnou vazbou.\n\n'
-            f'### Aktuality a bezpečnost\n{link("brief")} · {link("security")} · {link("news")}\nTechnologický výběr a ověřená bezpečnostní upozornění ze Security Radaru.\n\n'
-            f'### Laboratoř a projekty\n{link("projects")} · {link("labaccess")} · {link("show")}\nSdílený vývoj, ukázky projektů a žádosti o izolované prostředí Open Lab.\n\n'
-            f'### Akce, příležitosti a podpora\n{link("events")} · {link("opportunities")} · {link("schools")} · {link("help")} · {desk_ref}\n\n'
+            f'### Komunita\n{comm_refs}\nKaždodenní diskuse, technická poradna a hlasové místnosti.\n\n'
+            f'### Vzdělávání a zpravodajství\n{edu_refs}\nBezplatné kurzy, praktické výzvy, technologický výběr a Security Radar.\n\n'
+            +lab_dir_line+
+            f'### Příležitosti, akce a podpora\n{net_refs}\nInteraktivní přehled všech tobě dostupných kanálů otevřeš příkazem **/rozcestnik**.\n\n'
             '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
         'ideas':('Komunitní návrhy',
             'Máš konkrétní nápad, jak CYLAB zlepšit? Popiš problém, koho se týká a navrhované řešení.\n\n'
@@ -1247,10 +1326,7 @@ def public_entry(key):
         'opportunities':('Příležitosti',
             'Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy pro Česko, Slovensko a Evropu.\n\n'
             '-# Registrace a podmínky se vždy řídí původním pořadatelem. Podezřelou nabídku můžeš v detailu nahlásit.',ACCENT),
-        'labaccess':('Open Lab · CYLAB',
-            'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
-            'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
-            '-# Samotná žádost ani účast v Discord výzvách neuděluje přístup do CYLAB. Neposílej přihlašovací údaje.',ACCENT),
+        'labaccess':('Open Lab · CYLAB',lab_body,ACCENT),
     }
     title,body,color=entries[key]
     return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
@@ -1414,7 +1490,16 @@ def old_entry_embeds(key):
         'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
         'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
     }
-    if key=='directory':return [cylab_v1_entry(key),pre_cylab_entry(key)]
+    if key=='directory':
+        link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+        desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
+        v2_dir=validate_embed(embed('Rozcestník CYLAB',
+            f'### Vzdělávání a praxe\n{link("archive")} · {link("challenges")}\nOvěřené bezplatné kurzy, studijní cesty, praktický trénink a výzvy se zpětnou vazbou.\n\n'
+            f'### Aktuality a bezpečnost\n{link("brief")} · {link("security")} · {link("news")}\nTechnologický výběr a ověřená bezpečnostní upozornění ze Security Radaru.\n\n'
+            f'### Laboratoř a projekty\n{link("projects")} · {link("labaccess")} · {link("show")}\nSdílený vývoj, ukázky projektů a žádosti o izolované prostředí Open Lab.\n\n'
+            f'### Akce, příležitosti a podpora\n{link("events")} · {link("opportunities")} · {link("schools")} · {link("help")} · {desk_ref}\n\n'
+            '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT,'ENTRY / DIRECTORY'))
+        return [v2_dir,cylab_v1_entry(key),pre_cylab_entry(key)]
     if key not in previous:return []
     title,body,color=previous[key];section='ENTRY / '+key.upper()
     result=[embed(title,body,color,section),pre_cylab_entry(key),cylab_v1_entry(key)]

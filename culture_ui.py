@@ -13,8 +13,12 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     review_ids={roles[k] for k in ('Administrator','Moderator','Community Manager') if k in roles}
     def read(i):
         if not check_guild(i) or i.user.bot or i.user.pending:return False
-        c=i.guild.get_channel(channels.get('suggestions',0))
-        return isinstance(c,discord.ForumChannel) and c.permissions_for(i.user).view_channel
+        if 'suggestions' in channels:
+            c=i.guild.get_channel(channels['suggestions'])
+            return isinstance(c,discord.ForumChannel) and c.permissions_for(i.user).view_channel
+        # Physically consolidated topology: suggestions run via /napady bounded by verified general channel access.
+        c=i.guild.get_channel(channels.get('general',0))
+        return isinstance(c,discord.TextChannel) and c.permissions_for(i.user).view_channel
     def participate(i):
         return read(i) and not i.user.is_timed_out()
     def reviewer(i):

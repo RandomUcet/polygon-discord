@@ -1,47 +1,90 @@
-"""One canonical CZ/SK server topology. IDs are local stable keys."""
+"""Physically consolidated CYLAB CZ/SK server topology (14 public + 10 private channels, 39 roles)."""
 # (key, name, kind, access, topic, tags)
 def ch(key,name,topic,access='public',kind=0,tags=()): return dict(key=key,name=name,type=kind,access=access,topic=topic,tags=list(tags))
 def forum(key,name,topic,tags): return ch(key,name,topic,kind=15,tags=tags)
 def voice(key,name,access='public'): return ch(key,name,'',access,2)
 CATEGORIES=[
- ('info','00 / CYLAB', 'public',[
- ch('welcome','start-here','Vstupní rozcestník CYLAB.','read'),ch('rules','pravidla','Pravidla, bezpečnost a etika.','read'),ch('news','oznámení','Důležité novinky a změny.','read'),ch('directory','rozcestník','Obsah, projekty, kontakty a způsob zapojení.','read')]),
- ('commons','01 / COMMUNITY','public',[
- ch('general','atrium','Hlavní prostor pro komunitu.'),ch('intro','představ-se','Dobrovolné představení; bez osobních údajů.'),ch('discussion','technologická-diskuse','IT, věda a technologie.'),ch('off','off-topic','Neformální diskuse a humor.'),ch('show','showcase','Ukaž, co tvoříš.'),voice('lobby','Atrium'),voice('after','After Hours')]),
- ('knowledge','02 / KNOWLEDGE','public',[
- forum('help','technická-poradna','Jeden problém na příspěvek; uveď kontext a vyzkoušené řešení.',['Linux','Sítě','Security','Vývoj','Hardware','AI','Ostatní','Vyřešeno']),forum('archive','knowledge-base','Vlastní české a slovenské návody, zdroje a vysvětlení.',['Návod','Zdroje','Vysvětlení','K revizi']),ch('brief','cylab-brief','Kurátorované technologické novinky.','read'),ch('security','security-radar','Bezpečnostní upozornění a jejich kontext.','read'),voice('talks','Workshop / Talks')]),
- ('lab','03 / LABORATORY','public',[
- forum('projects','projekty','Najdi spolupracovníky, dokumentuj projekty.',['Hledám tým','Open source','Vývoj','Hardware','Výzkum','Dokončeno']),ch('journal','lab-journal','Veřejný technický deník CYLAB.','read'),forum('challenges','challenges','Legální a izolované praktické úlohy.',['Beginner','Intermediate','Advanced','CTF','Forenzní','Sítě']),ch('labaccess','open-lab','Informace k laboratorním přístupům; žádné přihlašovací údaje.','read'),ch('development','development','Diskuse o vývoji a open source.'),voice('workroom','Project Room')]),
- ('network','04 / NETWORK','public',[
- forum('opportunities','příležitosti','Soutěže, stáže, akce, práce. Bez podvodných nabídek.',['Soutěž','Stáž','Práce','Konference','Workshop']),ch('schools','školy-a-spolupráce','Meziškolní spolupráce a výměna zkušeností.'),ch('events','events','Termíny veřejných akcí.','read'),ch('cct','czechcybertron','Veřejné informace a diskuse k CzechCybertronu.')]),
- ('feedback','05 / COMMUNITY DESK','public',[
- forum('suggestions','návrhy','Návrhy na zlepšení komunity; ne citlivá hlášení.',['Nápad','Zpětná vazba','Bug','Obsah']),ch('support','kontakt-a-bezpečnost','Jak bezpečně kontaktovat moderátory a hlásit problém.','read')]),
+ ('info','00 / CYLAB','public',[
+  ch('welcome','start-here','Vstupní rozcestník a ověření přístupu CYLAB.','read'),
+  ch('rules','pravidla','Pravidla komunity, bezpečnost a právo na odvolání.','read'),
+  ch('directory','rozcestník','Přehled kanálů, projektů a služeb CYLAB.','read'),
+  ch('news','oznámení','Oficiální oznámení CYLAB a provozní změny.','read')]),
+ ('commons','01 / KOMUNITA','public',[
+  ch('general','atrium','Hlavní komunitní diskuse a představování (návrhy přes /napady).'),
+  forum('help','technická-poradna','Jeden problém na příspěvek; uveď kontext a vyzkoušené řešení.',['Linux','Sítě','Security','Vývoj','Hardware','AI','Ostatní','Vyřešeno']),
+  voice('lobby','Atrium')]),
+ ('knowledge','02 / VZDĚLÁVÁNÍ','public',[
+  forum('archive','knowledge-base','Ověřené české a slovenské návody, zdroje a vysvětlení.',['Návod','Zdroje','Vysvětlení','K revizi']),
+  forum('challenges','challenges','Legální a izolované praktické úlohy se zpětnou vazbou.',['Beginner','Intermediate','Advanced','CTF','Forenzní','Sítě']),
+  ch('brief','cylab-brief','Kurátorované technologické novinky z původních zdrojů.','read'),
+  ch('security','security-radar','Bezpečnostní upozornění, dopad a obranná doporučení.','read')]),
+ ('lab','03 / PROJEKTY & AKCE','public',[
+  forum('projects','projekty','Sdílené projekty, ukázky tvorby, vývoj, Lab Journal a CzechCybertron.',['Hledám tým','Showcase','Vývoj','Open source','Hardware','Výzkum','CzechCybertron','Lab Journal','Dokončeno']),
+  ch('events','events','Termíny bezplatných workshopů, přednášek a komunitních akcí.','read'),
+  forum('opportunities','příležitosti','Soutěže, stáže, studentské programy a školní spolupráce.',['Soutěž','Stáž','Práce','Konference','Workshop','Školy a spolupráce'])]),
  ('staff','90 / OPERATIONS','staff',[
- ch('staff-chat','staff-room','Moderování a provoz komunity.','staff'),ch('modlog','automod-log','Soukromá upozornění AutoMod.','staff'),ch('discordupdates','discord-updates','Oficiální provozní upozornění Discordu.','staff'),ch('editorial','editorial','Příprava veřejného obsahu.','editorial'),voice('staffvoice','Operations','staff')]),
+  ch('staff-chat','staff-room','Moderování a provoz komunity.','staff'),
+  ch('modlog','automod-log','Soukromá upozornění AutoMod.','staff'),
+  ch('discordupdates','discord-updates','Oficiální provozní upozornění Discordu.','staff'),
+  ch('editorial','editorial','Příprava a revize veřejného obsahu.','editorial'),
+  voice('staffvoice','Operations','staff')]),
  ('internal','91 / PROJECT ACCESS','internal',[
- ch('internal-chat','internal','Interní koordinace; žádná tajemství ani credentials.','internal'),ch('cylab','cylab','Koordinace schválených laboratorních aktivit.','cylab'),ch('cyris','cyris','Projektová koordinace CYRIS.','cyris'),ch('excon','excon','Organizace CzechCybertronu.','excon'),ch('beta','beta-testing','Testovací skupina.','beta')])]
-DEFAULTS=['welcome','rules','news','general','intro','discussion','off','show']
-# access is independent of cosmetic roles; staff roles only by manual appointment.
-STAFF=['Administrator','Community Manager','Moderator','Community Staff']
-ACCESS={'staff':STAFF,'editorial':STAFF+['ACL · Editorial'],'internal':['Administrator','ACL · Internal'], 'cylab':['Administrator','ACL · CYLAB'],'cyris':['Administrator','ACL · CYRIS'],'excon':['Administrator','ACL · EXCON'],'beta':['Administrator','ACL · Beta Testing']}
+  ch('internal-chat','internal','Interní koordinace; žádná tajemství ani credentials.','internal'),
+  ch('cylab','cylab','Koordinace schválených laboratorních aktivit.','cylab'),
+  ch('cyris','cyris','Projektová koordinace CYRIS.','cyris'),
+  ch('excon','excon','Organizace CzechCybertronu.','excon'),
+  ch('beta','beta-testing','Testovací skupina.','beta')])]
+
+# 7 real retained default channels (5 writable public text/forum channels satisfy Discord Onboarding rules).
+DEFAULTS=['rules','news','general','help','archive','projects','opportunities']
+# Access is independent of cosmetic roles; staff/ACL roles only by manual appointment.
+STAFF=['Administrator','Community Manager','Moderator']
+ACCESS={
+ 'staff':STAFF,
+ 'editorial':STAFF+['ACL · Editorial'],
+ 'internal':['Administrator','ACL · Internal'],
+ 'cylab':['Administrator','ACL · CYLAB'],
+ 'cyris':['Administrator','ACL · CYRIS'],
+ 'excon':['Administrator','ACL · EXCON'],
+ 'beta':['Administrator','ACL · Beta Testing'],
+}
 PUBLISHERS=['Administrator','Community Manager','ACL · Editorial']
-WEBHOOKS={'news':'CYLAB / Bulletin','brief':'CYLAB / Brief','security':'CYLAB / Security Radar','journal':'CYLAB / Lab Journal','events':'CYLAB / Events','labaccess':'CYLAB / Open Lab'}
-# Optional personal choices; no staff or ACL role can ever be assigned by onboarding.
-PROMPTS=[('Co tě zajímá?',True,[('Kyberbezpečnost',['Cybersecurity'],['security','challenges']),('Sítě a infrastruktura',['Networking','Homelab'],['journal','labaccess']),('Vývoj a open source',['Software Development'],['projects','development']),('AI a data',['Artificial Intelligence'],['archive']),('Hardware a elektronika',['Hardware'],['projects']),('Design a technologie',['UI/UX Design'],['show']),('Vzdělávání a spolupráce',[],['schools','opportunities'])]),
- ('Jaké novinky chceš dostávat?',True,[('Oznámení',['Notify · Announcements'],['news']),('Security',['Notify · Security Alerts'],['security']),('Technologické novinky',['Notify · Tech News'],['brief']),('Výzvy a CTF',['Notify · CTF & Challenges'],['challenges']),('Workshopy',['Notify · Workshops & Talks'],['events']),('Příležitosti',['Notify · Opportunities'],['opportunities']),('CzechCybertron',['Notify · CzechCybertron'],['cct']),('Komunitní akce',['Notify · Community Events'],['events'])]),
- ('Jak se chceš zapojit?',False,[('Člen komunity',['Community'],[]),('Učím se',['Enthusiast'],[]),('Pracuji v IT',['IT Professional'],[]),('Vzdělávám ostatní',['Educator'],[]),('Výzkum',['Researcher'],[]),('Začínám kariéru',['Career Starter'],[])])]
-# Remaining self-assignable specializations and subscriptions are exposed in Customize.
+WEBHOOKS={'news':'CYLAB / Bulletin','brief':'CYLAB / Brief','security':'CYLAB / Security Radar','events':'CYLAB / Events'}
+# Optional personal choices using ONLY retained self-assignable profile/notify roles; zero Community or ACL bypasses.
+PROMPTS=[
+ ('Co tě zajímá?',True,[
+  ('Kyberbezpečnost',['Cybersecurity'],['security','challenges']),
+  ('Sítě a infrastruktura',['Networking','Homelab'],['archive','projects']),
+  ('Linux a cloud',['Linux','DevOps & Cloud'],['help','archive']),
+  ('Vývoj a open source',['Software Development'],['projects']),
+  ('AI a data',['Artificial Intelligence'],['archive']),
+  ('Hardware',['Hardware'],['projects']),
+  ('Příležitosti a akce',[],['opportunities','events'])]),
+ ('Jaké novinky chceš dostávat?',True,[
+  ('Oznámení CYLAB',['Notify · Announcements'],['news']),
+  ('Security Radar',['Notify · Security Alerts'],['security']),
+  ('Technologické novinky',['Notify · Tech News'],['brief']),
+  ('Výzvy a CTF',['Notify · CTF & Challenges'],['challenges']),
+  ('Komunitní akce',['Notify · Community Events'],['events'])]),
+ ('Jak se chceš zapojit?',False,[
+  ('Student SŠ',['Student · SŠ'],[]),
+  ('Student VŠ',['Student · VŠ'],[]),
+  ('Pracuji v IT',['IT Professional'],[]),
+  ('Vzdělávám ostatní',['Educator'],[]),
+  ('Učím se a baví mě tech',['Enthusiast'],[])])]
+
 SEEDS={
- 'welcome':('00 / VÍTEJ V CYLAB','Jsme otevřená česko-slovenská technologická komunita. Znalosti, workshopy a komunitní výzvy jsou zdarma.\n\n**Začni zde**\n1. Přečti si <#{rules}>.\n2. V Kanály a role si vyber, co tě zajímá.\n3. Zapoj se v <#{general}> nebo se dobrovolně představ v <#{intro}>.\n\nNemusíš být expert. Zvědavost stačí.'),
- 'rules':('01 / PRAVIDLA KOMUNITY','**Respekt.** Bez obtěžování, diskriminace, výhrůžek, sexuálního obsahu a spamu.\n**Bezpečnost.** Nezveřejňuj osobní údaje, cizí konverzace, přístupové údaje ani neveřejné informace. Nežádej je od ostatních.\n**Legálnost.** Bez neoprávněného přístupu k systémům; testuj pouze vlastní nebo výslovně povolené izolované cíle.\n**Odbornost.** Uváděj zdroje, rozlišuj hypotézy od ověřených informací, respektuj licence.\n**Otevřenost.** Žádné prodeje přístupu ke znalostem, nevyžádané reklamy či podvodné nabídky.\n**Moderování.** Problémy řeš s moderátory podle <#{support}>; sankce jsou přiměřené situaci. Platí také pravidla Discordu: https://discord.com/guidelines.'),
- 'directory':('02 / ROZCESTNÍK','**Komunita** <#{general}> · <#{show}>\n**Znalosti** <#{help}> · <#{archive}>\n**Laboratoř** <#{projects}> · <#{challenges}> · <#{labaccess}>\n**Síť** <#{schools}> · <#{opportunities}> · <#{events}>\n**Zpětná vazba** <#{suggestions}> · <#{support}>\n\nČeský i slovenský jazyk vítán. Odborné termíny mohou být anglicky.\n\n**Sleduj CYLAB**\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)'),
- 'news':('BULLETIN / 000','CYLAB otevírá komunitní prostor. Bezplatně, česky a slovensky, pro začátečníky i profesionály. Aktuální akce a další informace budeme zveřejňovat zde.'),
- 'brief':('BRIEF / REDAKČNÍ STANDARD','Přehled zajímavých technologií s odkazy na původní zdroje. Neověřená tvrzení označujeme. Pokud máš tip, sdílej jej v <#{discussion}>.'),
+ 'welcome':('00 / VÍTEJ V CYLAB','Jsme otevřená česko-slovenská technologická komunita. Znalosti, workshopy a komunitní výzvy jsou zdarma.\n\n**Začni zde**\n1. Přečti si <#{rules}>.\n2. Nastav si dobrovolné zájmy přes `/role`.\n3. Zapoj se v <#{general}> nebo otevři `/rozcestnik`.\n\nNemusíš být expert. Zvědavost stačí.'),
+ 'rules':('01 / PRAVIDLA KOMUNITY','**Respekt.** Bez obtěžování, diskriminace, výhrůžek, sexuálního obsahu a spamu.\n**Bezpečnost.** Nezveřejňuj osobní údaje, cizí konverzace, přístupové údaje ani neveřejné informace. Nežádej je od ostatních.\n**Legálnost.** Bez neoprávněného přístupu k systémům; testuj pouze vlastní nebo výslovně povolené izolované cíle.\n**Odbornost.** Uváděj zdroje, rozlišuj hypotézy od ověřených informací, respektuj licence.\n**Otevřenost.** Žádné prodeje přístupu ke znalostem, nevyžádané reklamy či podvodné nabídky.\n**Moderování.** Problémy řeš soukromě přes Community Desk (`/ticket`); sankce jsou přiměřené situaci. Platí také pravidla Discordu: https://discord.com/guidelines.'),
+ 'directory':('02 / ROZCESTNÍK','**Komunita** <#{general}> · <#{help}> · <#{lobby}>\n**Vzdělávání** <#{archive}> · <#{challenges}> · <#{brief}> · <#{security}> · <#{news}>\n**Projekty a akce** <#{projects}> · <#{events}> · <#{opportunities}>\n\nČeský i slovenský jazyk vítán. Odborné termíny mohou být anglicky. Interaktivní přehled otevřeš příkazem `/rozcestnik`.\n\n**Sleduj CYLAB**\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)'),
+ 'news':('BULLETIN / 000','CYLAB otevírá komunitní prostor. Bezplatně, česky a slovensky, pro začátečníky i profesionály. Aktuální akce a provozní změny zveřejňujeme zde.'),
+ 'brief':('BRIEF / REDAKČNÍ STANDARD','Přehled zajímavých technologií s odkazy na původní zdroje. Neověřená tvrzení označujeme. Tipy sdílej v <#{general}>.'),
  'security':('RADAR / REDAKČNÍ STANDARD','Publikujeme ověřená bezpečnostní upozornění s dopadem, kontextem, mitigací a původním zdrojem. Nezveřejňujeme citlivá data ani přístupy.'),
- 'journal':('LAB JOURNAL / 000','Sem patří schválené veřejné informace o infrastruktuře, experimentech, výsledcích a poučení z chyb. Žádné neveřejné topologie ani tajné údaje.'),
- 'labaccess':('OPEN LAB / PŘÍSTUP','Laboratorní prostředí se zpřístupňuje podle kapacity, pravidel použití a schválení. Discordové role samy nezajišťují přístup k VM. Veřejné nabídky a termíny se objeví zde.'),
- 'events':('EVENTS / PROGRAM','Zde zveřejňujeme potvrzené workshopy, soutěže a komunitní setkání. Žádné placené členské vrstvy.'),
- 'support':('COMMUNITY DESK / BEZPEČNOST','Běžné návrhy patří do <#{suggestions}>. Citlivý incident nepiš veřejně. Použij funkci Nahlásit zprávu přímo v Discordu a kontaktuj moderátora, kterého najdeš v seznamu rolí. Nezasílej hesla, intimní materiály ani osobní údaje. Při bezprostředním ohrožení se obrať na příslušné služby. Moderátoři nikdy nežádají tokeny nebo hesla.'),
- 'intro':('PŘEDSTAV SE','Pokud chceš, napiš přezdívku, co tě zajímá a co by ses rád naučil/a. Nepiš skutečné jméno, věk, školu ani adresu, pokud to není nezbytné. Představení je dobrovolné.'),
- 'show':('SHOWCASE / START','Co právě stavíš, programuješ nebo zkoušíš? Poděl se o obrázek, odkaz nebo krátké vysvětlení. Sdílej pouze to, co máš právo zveřejnit.')}
-FORUM_SEEDS={'help':('Jak položit dobrou technickou otázku','Popiš cíl, prostředí, očekávaný výsledek, chybu a co už jsi zkusil/a. Odstraň osobní údaje a tajné klíče.'),'archive':('Jak přidat znalost do archivu','Přidej český nebo slovenský návod, verze nástrojů, ověření, zdroje a licenci. Diskuse není automaticky veřejná licence.'),'projects':('Představ svůj projekt','Co řešíš? Jaké jsou cíle, technologie a stav? Jak mohou ostatní pomoci? Přidej odkaz, pokud je veřejný.'),'challenges':('Pravidla výzev','Pouze vlastní nebo výslovně povolené izolované cíle. Nepoužívej produkční systémy, cizí účty ani citlivá data.'),'opportunities':('Jak sdílet příležitost','Přidej pořadatele, termín, cenu (pokud existuje), podmínky a odkaz na originál.'),'suggestions':('Jak navrhnout zlepšení','Popiš problém, koho ovlivňuje a jak by se dal řešit. Citlivá hlášení patří moderátorům.')}
+ 'events':('EVENTS / PROGRAM','Zde zveřejňujeme potvrzené bezplatné workshopy, přednášky a komunitní setkání. Žádné placené členské vrstvy.')}
+
+FORUM_SEEDS={
+ 'help':('Jak položit dobrou technickou otázku','Popiš cíl, prostředí, očekávaný výsledek, chybu a co už jsi zkusil/a. Odstraň osobní údaje a tajné klíče.'),
+ 'archive':('Jak přidat znalost do archivu','Přidej český nebo slovenský návod, verze nástrojů, ověření, zdroje a licenci. Diskuse není automaticky veřejná licence.'),
+ 'projects':('Představ svůj projekt','Co řešíš? Jaké jsou cíle, technologie a stav? Použij štítek Showcase, Vývoj, Lab Journal nebo CzechCybertron.'),
+ 'challenges':('Pravidla výzev','Pouze vlastní nebo výslovně povolené izolované cíle. Nepoužívej produkční systémy, cizí účty ani citlivá data.'),
+ 'opportunities':('Jak sdílet příležitost','Přidej pořadatele, termín, cenu (pokud existuje), podmínky a odkaz na originál. Pro školy použij štítek Školy a spolupráce.')}

@@ -194,10 +194,10 @@ INVENTORY={
     'editorial.sqlite3':{'articles':'created','article_revisions':'changed','article_reconciliation':'verified','observatory_items':'published','observatory_digests':'created','observatory_health':'checked','observatory_config':'changed','observatory_feed_settings':'changed','radar_subscriptions':None},
     'knowledge.sqlite3':{'knowledge':'updated','knowledge_catalog':None},
     'moderation.sqlite3':{'sanctions':'updated','appeals':'created','moderation_events':'created','moderation_ticket_links':'changed','moderation_remedies':'created',
-        'audit_outbox':'finished','guard_incidents':'resolved','guard_containment':'changed','guard_rules':'changed','guard_domains':None,'guard_exemptions':None,'audit_cursor':None,'audit_metrics':None,'audit_retention_policy':'changed'},
+        'audit_outbox':'finished','guard_incidents':'resolved','guard_containment':'changed','guard_rules':'changed','guard_domains':None,'guard_exemptions':None,'audit_cursor':None,'audit_metrics':None,'audit_retention_policy':'changed','verification_policy':'updated','verification_audit':'created'},
     'culture.sqlite3':{'proposals':'updated','proposal_votes':None,'proposal_events':'created','highlights':'created','highlight_votes':'created','digest_policy':'changed','digests':'finished'},
     'voice.sqlite3':{'voice_rooms':'created','voice_pending':'created','voice_access':None},
-    'events.sqlite3':{'events':'ends','event_regs':None,'event_notice_preferences':None,'event_notices':'finished','opportunities':'deadline','opportunity_reports':'created','opportunities_catalog':None},
+    'events.sqlite3':{'events':'ends','event_regs':None,'event_notice_preferences':None,'event_notices':'finished','opportunities':'deadline','opportunity_reports':'created','opportunities_catalog':None,'identity_policy':'changed','identity_audit':'created'},
     'challenges.sqlite3':{'challenges':'created','attempts':'created','leaderboard_members':None,'lab_requests':'created','lab_service_policy':'changed','learning_resources':'updated','learning_progress':'updated','learning_catalog':None,'challenge_catalog':None,'learning_practice':'updated','learning_drills':'updated','learning_preferences':'updated','challenge_forum':None,'challenge_review_claims':'expires'},
 }
 

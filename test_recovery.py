@@ -178,6 +178,7 @@ class RecoveryTests(unittest.TestCase):
         from audit_retention import Retention
         from guard import Guard
         from guard_containment import Containment
+        from verification_service import VerificationStore
         from culture import Culture
         from digests import Digests
         from recognition import Recognition
@@ -191,10 +192,11 @@ class RecoveryTests(unittest.TestCase):
         ed=Editorial(self.data/'editorial.sqlite3');Observatory(ed)
         kn=Knowledge(self.data/'knowledge.sqlite3')
         mod=Moderation(self.data/'moderation.sqlite3')
-        AuditStream(mod,d);Retention(mod);Guard(mod);Containment(mod)
+        AuditStream(mod,d);Retention(mod);Guard(mod);Containment(mod);VerificationStore(mod)
         cu=Culture(self.data/'culture.sqlite3');Digests(cu);Recognition(cu)
         vo=VoiceRooms(self.data/'voice.sqlite3')
-        ev=Events(self.data/'events.sqlite3');Notices(ev);Opportunities(ev)
+        from identity import IdentityStore
+        ev=Events(self.data/'events.sqlite3');Notices(ev);Opportunities(ev);IdentityStore(ev.db,G)
         ch=Challenges(self.data/'challenges.sqlite3');Learning(ch)
         for s in (d,ed,kn,mod,cu,vo,ev,ch):s.db.close()
         self.backup()

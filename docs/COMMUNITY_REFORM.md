@@ -35,8 +35,20 @@ Owner requests a smaller member-facing layout (~9–12 primary channels, not a h
 ## Moderation usability
 Direct `/moderace mute`, `/moderace warn`, `/moderace kick`, `/moderace ban`, `/moderace centrum`. Legacy `/moderace zasah` retains warning/timeout. Kick/ban use existing durable sanctions evidence and fresh role/permission checks; explicit confirmation, no message deletion, REST readback, no repeated write on uncertain results. Kick/ban reversal and final remedy reconciliation still require separate implementation; manual Discord actions remain available. No automated sanctions or AI authority.
 
+## Implemented reversible topology, ACL & directory migration (not activated on production)
+`topology_migration.py` implements the deterministic, ID-bound migration engine for the existing CYLAB guild, coordinated with `verification_grant.py`, `staff_appointments.py`, and `Challenges.lab_enabled()`.
+
 ## Moderation reversals
 `/moderace unmute` binds exact current timeout to confirmation, `/moderace unban` takes Discord user ID, validates current ban and exact reason, requires Ban Members and fresh staff authorization; only owner can reverse external/unrecorded bans. Both use durable operation records, explicit confirmation and REST readback. Reversal records cannot be appealed or linked as sanctions; existing kick/ban appeal closure still requires independent manual workflow. No message deletion or automatic rejoin.
 
 ## Member context menu
 One guild user context action `Moderace člena` opens a private panel with Warn, Mute, Unmute, Kick, Ban and member history. The same existing command callbacks are reused; the modal does not perform sanctions and confirmation rechecks live authorization. No additional context-menu slots used for individual sanctions.
+
+## Integrated review safety gate
+The read-only inventory uses discord.py `Guild.onboarding()` and raw role/channel IDs (not cache-filtered objects). Missing or unverified onboarding blocks both migration stages. Actual native onboarding writes require an explicit ID- and metadata-preserving adapter; the generic `Guild.edit_onboarding()` is not interchangeable with serialized dictionaries, and the adapter is not yet wired on live Discord. Stage 2 apply is explicitly blocked until verification UI and runtime authorization are active. Synthetic adapter tests do not establish live write compatibility. No production migration is approved by this branch.
+
+## Identity & Presence
+See `docs/IDENTITY.md`. No permission changes, Spark not included.
+
+## Production feedback: Community Desk
+The existing ticket panel (`panel_message`) remains authoritative. Generic entry-panel initialization and status checks no longer overwrite the Desk result or create a duplicate `entry_desk`. Existing extra messages remain untouched; their optional removal needs explicit review. Control Centre initialization/resync notices no longer repeat the full panel list.

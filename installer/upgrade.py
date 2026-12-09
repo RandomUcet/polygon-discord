@@ -8,10 +8,10 @@ from config import CATEGORIES, SEEDS
 ROOT=Path(__file__).resolve().parent
 BITS.update(CREATE_PRIVATE_THREADS=36,USE_EMBEDDED_ACTIVITIES=39,SEND_VOICE_MESSAGES=46,SEND_POLLS=49,USE_EXTERNAL_APPS=50,PIN_MESSAGES=51,BYPASS_SLOWMODE=52,MENTION_EVERYONE=17,SEND_TTS_MESSAGES=12)
 # Keep all IDs, role names and channel types. No deletion, no new channels, no new roles.
-CAT=[('info','01 ━ CYLAB'),('commons','02 ━ KOMUNITA'),('knowledge','03 ━ ZNALOSTI'),('lab','04 ━ LABORATOŘ'),('network','05 ━ PŘÍLEŽITOSTI'),('feedback','06 ━ COMMUNITY DESK'),('staff','90 ━ PROVOZ'),('internal','91 ━ PROJEKTY')]
+CAT=[('info','00 ━ CYLAB'),('commons','01 ━ KOMUNITA'),('knowledge','02 ━ VZDĚLÁVÁNÍ'),('lab','03 ━ PROJEKTY & AKCE'),('staff','90 ━ PROVOZ'),('internal','91 ━ PROJEKTY')]
 # Ordered keys within each category. Reuse channel IDs, no loss of history.
-ORDER={ 'info':['welcome','rules','news','directory'], 'commons':['general','discussion','intro','show','off','lobby','after'], 'knowledge':['help','archive','brief','security','talks'], 'lab':['projects','development','challenges','journal','labaccess','workroom'], 'network':['schools','opportunities','events','cct'], 'feedback':['suggestions','support'], 'staff':['staff-chat','modlog','discordupdates','editorial','staffvoice'], 'internal':['internal-chat','cylab','cyris','excon','beta'] }
-NAMES=dict(welcome='vítej',rules='pravidla',news='oznámení',directory='rozcestník',general='komunita',discussion='technologie',intro='představení',show='co-tvoříme',off='mimo-téma',lobby='Atrium',after='After Hours',help='poradna',archive='znalostní-báze',brief='cylab-brief',security='security-radar',talks='Workshop',projects='projekty',development='vývoj',challenges='výzvy-a-ctf',journal='lab-journal',labaccess='open-lab',workroom='Project Room',schools='školy-a-spolupráce',opportunities='příležitosti',events='kalendář-akcí',cct='czechcybertron',suggestions='nápady-a-feedback',support='kontakt-a-bezpečnost',**{'staff-chat':'koordinace','modlog':'moderace-log','discordupdates':'discord-updates','editorial':'redakce','staffvoice':'Operations','internal-chat':'cylab-team','cylab':'cylab','cyris':'cyris','excon':'czechcybertron-excon','beta':'beta-testing'})
+ORDER={ 'info':['welcome','rules','directory','news'], 'commons':['general','help','lobby'], 'knowledge':['archive','challenges','brief','security'], 'lab':['projects','events','opportunities'], 'staff':['staff-chat','modlog','discordupdates','editorial','staffvoice'], 'internal':['internal-chat','cylab','cyris','excon','beta'] }
+NAMES=dict(welcome='start-here',rules='pravidla',directory='rozcestník',news='oznámení',general='atrium',help='technická-poradna',lobby='Atrium',archive='knowledge-base',challenges='challenges',brief='cylab-brief',security='security-radar',projects='projekty',events='events',opportunities='příležitosti',**{'staff-chat':'koordinace','modlog':'moderace-log','discordupdates':'discord-updates','editorial':'redakce','staffvoice':'Operations','internal-chat':'cylab-team','cylab':'cylab','cyris':'cyris','excon':'czechcybertron-excon','beta':'beta-testing'})
 CHANNELS={c['key']:c for _,_,_,cs in CATEGORIES for c in cs}
 READ=set(['VIEW_CHANNEL','READ_MESSAGE_HISTORY'])
 WRITE=set(['SEND_MESSAGES','SEND_MESSAGES_IN_THREADS','CREATE_PUBLIC_THREADS','ATTACH_FILES','EMBED_LINKS','SEND_POLLS','ADD_REACTIONS','USE_APPLICATION_COMMANDS','USE_EXTERNAL_EMOJIS','USE_EXTERNAL_STICKERS'])
@@ -19,14 +19,14 @@ VOICE=set(['CONNECT','SPEAK','STREAM','USE_VAD','USE_EMBEDDED_ACTIVITIES'])
 BLOCK=WRITE|{'CREATE_PRIVATE_THREADS','SEND_VOICE_MESSAGES','SEND_TTS_MESSAGES','USE_EXTERNAL_APPS','MENTION_EVERYONE'}
 MOD={'MANAGE_MESSAGES','MANAGE_THREADS','PIN_MESSAGES','BYPASS_SLOWMODE'}
 ADMIN='Administrator'; CM='Community Manager'; MODERATOR='Moderator'
-STAFF={ADMIN,CM,MODERATOR,'Community Staff'}
-CORE={ADMIN,'Core Team','Directorate','ACL · Internal'}
-PRIVATE={ 'staff-chat':STAFF, 'modlog':{ADMIN,MODERATOR}, 'discordupdates':{ADMIN,CM}, 'editorial':{ADMIN,CM,'Media & Design','Education Team','Events Team','ACL · Editorial'}, 'staffvoice':STAFF, 'internal-chat':CORE, 'cylab':{ADMIN,'Infrastructure','ACL · CYLAB'}, 'cyris':{ADMIN,'Engineering','ACL · CYRIS'}, 'excon':{ADMIN,'Events Team','ACL · EXCON'}, 'beta':{ADMIN,'ACL · Beta Testing'} }
-PUBLISH={ 'welcome':{ADMIN,CM}, 'rules':{ADMIN,CM}, 'news':{ADMIN,CM,'Media & Design','ACL · Editorial'}, 'directory':{ADMIN,CM,'ACL · Editorial'}, 'brief':{ADMIN,CM,'Media & Design','ACL · Editorial'}, 'security':{ADMIN,CM,'Research','ACL · Editorial'}, 'journal':{ADMIN,CM,'Infrastructure','Engineering','ACL · Editorial'}, 'labaccess':{ADMIN,CM,'Infrastructure','ACL · Editorial'}, 'events':{ADMIN,CM,'Events Team','ACL · Editorial'}, 'support':{ADMIN,CM,MODERATOR} }
-LOCAL_MOD={ 'help':{'Education Team'},'archive':{'Education Team','ACL · Editorial'},'projects':{'Engineering'},'challenges':{'Education Team','Events Team'},'opportunities':{'Partnerships'},'schools':{'Partnerships'},'suggestions':{CM,'Community Staff'} }
+STAFF={ADMIN,CM,MODERATOR}
+CORE={ADMIN,'Directorate','ACL · Internal'}
+PRIVATE={ 'staff-chat':STAFF, 'modlog':{ADMIN,MODERATOR}, 'discordupdates':{ADMIN,CM}, 'editorial':{ADMIN,CM,'Education Team','Events Team','ACL · Editorial'}, 'staffvoice':STAFF, 'internal-chat':CORE, 'cylab':{ADMIN,'Infrastructure','ACL · CYLAB'}, 'cyris':{ADMIN,'ACL · CYRIS'}, 'excon':{ADMIN,'Events Team','ACL · EXCON'}, 'beta':{ADMIN,'ACL · Beta Testing'} }
+PUBLISH={ 'welcome':{ADMIN,CM}, 'rules':{ADMIN,CM}, 'news':{ADMIN,CM,'ACL · Editorial'}, 'directory':{ADMIN,CM,'ACL · Editorial'}, 'brief':{ADMIN,CM,'ACL · Editorial'}, 'security':{ADMIN,CM,'ACL · Editorial'}, 'events':{ADMIN,CM,'Events Team','ACL · Editorial'} }
+LOCAL_MOD={ 'help':{'Education Team'},'archive':{'Education Team','ACL · Editorial'},'projects':{'Infrastructure'},'challenges':{'Education Team','Events Team'},'opportunities':{CM,'Events Team'} }
 # Only appointed roles obtain scoped powers; self-selected roles always remain zero-bit.
 BASELINE=READ|WRITE|VOICE|{'CHANGE_NICKNAME'}
-COLORS={'Founder':'#E6C57C','Directorate':'#E29A85','Administrator':'#E18484','Community Manager':'#DAB17B','Moderator':'#81B9B0','Core Team':'#D6C08A','Community Staff':'#81B9B0','Polygon Fellow':'#C2AFE8','Honorary Member':'#D9C6A0','Mentor':'#9ACDB3','Contributor':'#92B6DA'}
+COLORS={'Founder':'#F16521','Directorate':'#E07A4F','Administrator':'#E05252','Community Manager':'#E5A54B','Moderator':'#4FB69A','Education Team':'#6AA9E8','Events Team':'#7FAFD6','Infrastructure':'#D99B52','Honorary Member':'#D6B97A','Mentor':'#76C7A3','Contributor':'#8FB4D9'}
 def role_targets():
     rows,_=load_manifest(2)
     for r in rows:
@@ -34,9 +34,8 @@ def role_targets():
         if n in (ADMIN,MODERATOR):r['permissions']=sorted(set(r['permissions'])|MOD)
         if n==CM:r['permissions']=sorted(set(r['permissions'])|{'CREATE_EVENTS','MANAGE_EVENTS'})
         if n=='Events Team':r['permissions']=['CREATE_EVENTS']
-        if n=='Media & Design':r['permissions']=[] # content rights, not server-wide expression management
         if n in ('Administrator','Moderator','Community Manager'):r['hoist']=True
-        if n in ('Mentor','Contributor','Community Staff'):r['hoist']=False
+        if n in ('Mentor','Contributor'):r['hoist']=False
         if r['assignment'] in ('self','never') and r['permissions']:raise RuntimeError('Unsafe role: '+n)
     return rows
 
@@ -167,7 +166,7 @@ def run(call,gid,apply=False,storage=ROOT,confirm=True):
 def refresh_foundation(call,me,state):
     """Edit only original installer-authored messages; never create or delete posts."""
     ids=state['channels']; updated=0; skipped=[]
-    labels={'welcome':('CYLAB / START','Technologie patří všem.'),'rules':('CYLAB / COMMUNITY STANDARD','Pravidla komunity'),'directory':('CYLAB / DIRECTORY','Kam se vydat dál?'),'news':('CYLAB / BULLETIN','Oznámení'),'brief':('CYLAB / BRIEF','Technologie v souvislostech'),'security':('CYLAB / RADAR','Bezpečnostní přehled'),'journal':('CYLAB / LAB JOURNAL','Z laboratoře'),'labaccess':('CYLAB / OPEN LAB','Přístup do laboratoře'),'events':('CYLAB / EVENTS','Kalendář komunity'),'support':('CYLAB / COMMUNITY DESK','Potřebuješ pomoc?'),'intro':('CYLAB / COMMUNITY','Představ se'),'show':('CYLAB / SHOWCASE','Co právě tvoříš?')}
+    labels={'welcome':('CYLAB / START','Technologie patří všem.'),'rules':('CYLAB / COMMUNITY STANDARD','Pravidla komunity'),'directory':('CYLAB / DIRECTORY','Kam se vydat dál?'),'news':('CYLAB / BULLETIN','Oznámení'),'brief':('CYLAB / BRIEF','Technologie v souvislostech'),'security':('CYLAB / RADAR','Bezpečnostní přehled'),'events':('CYLAB / EVENTS','Kalendář komunity')}
     for k,mid in state.get('messages',{}).items():
         if k not in labels or k not in SEEDS:continue
         path='/channels/'+ids[k]+'/messages/'+mid
@@ -178,8 +177,8 @@ def refresh_foundation(call,me,state):
         if not isinstance(old,dict) or old.get('author',{}).get('id')!=me['id'] or not any(e.get('footer',{}).get('text') in ('CYLAB / FOUNDATION / '+k.upper(),labels[k][0],'POLYGON / FOUNDATION / '+k.upper(),labels[k][0].replace('CYLAB','POLYGON',1)) for e in old.get('embeds',[])):
             skipped.append(k);continue
         footer,title=labels[k];text=re.sub(r'\{([a-z-]+)\}',lambda m:ids[m.group(1)],SEEDS[k][1])
-        if k=='welcome':text='Otevřená česko-slovenská technologická komunita. Bezplatné znalosti, skutečné projekty a prostor zkoušet nové věci.\n\n**01 / ZORIENTUJ SE**\nPřečti si <#{rules}> a prohlédni <#{directory}>.\n\n**02 / NASTAV SI CYLAB**\nV Kanály a role vyber témata a upozornění.\n\n**03 / ZAPOJ SE**\nPřijď do <#{general}>, zeptej se v <#{help}> nebo ukaž, co tvoříš v <#{show}>.\n\n*Nemusíš být expert. Zvědavost stačí.*';text=re.sub(r'\{([a-z-]+)\}',lambda m:ids[m.group(1)],text)
-        color=0xE6C57C if k in ('welcome','rules','directory','news') else 0x81B9B0 if k in ('journal','labaccess') else 0xE18484 if k=='security' else 0x92B6DA
+        if k=='welcome':text='Otevřená česko-slovenská technologická komunita. Bezplatné znalosti, skutečné projekty a prostor zkoušet nové věci.\n\n**01 / ZORIENTUJ SE**\nPřečti si <#{rules}> a prohlédni <#{directory}>.\n\n**02 / NASTAV SI CYLAB**\nVyber si dobrovolné zájmy přes `/role`.\n\n**03 / ZAPOJ SE**\nPřijď do <#{general}>, zeptej se v <#{help}> nebo sdílej projekt v <#{projects}>.\n\n*Nemusíš být expert. Zvědavost stačí.*';text=re.sub(r'\{([a-z-]+)\}',lambda m:ids[m.group(1)],text)
+        color=0xE15C19 if k in ('welcome','rules','directory','news','events') else 0xAB400D if k=='security' else 0x313131
         embed={'title':title,'description':text,'color':color,'footer':{'text':footer}}
         previous=old.get('embeds',[{}])[0]
         if any(previous.get(a)!=v for a,v in embed.items()):call('PATCH',path,{'embeds':[embed],'allowed_mentions':{'parse':[]}});updated+=1

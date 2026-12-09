@@ -1,21 +1,11 @@
 {
-  "version": "1.0.0",
+  "version": "3.0.1",
   "order": "top_to_bottom",
   "roles": [
     {
-      "name": "── GOVERNANCE ──",
-      "group": "GOVERNANCE",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
       "name": "Founder",
       "group": "GOVERNANCE",
-      "color": "#E5B968",
+      "color": "#F16521",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -25,7 +15,7 @@
     {
       "name": "Directorate",
       "group": "GOVERNANCE",
-      "color": "#DC7777",
+      "color": "#E07A4F",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -35,8 +25,8 @@
     {
       "name": "Administrator",
       "group": "GOVERNANCE",
-      "color": "#C46E7C",
-      "hoist": false,
+      "color": "#E05252",
+      "hoist": true,
       "assignment": "staff",
       "phase": 1,
       "permissions": [
@@ -63,8 +53,8 @@
     {
       "name": "Community Manager",
       "group": "GOVERNANCE",
-      "color": "#D49572",
-      "hoist": false,
+      "color": "#E5A54B",
+      "hoist": true,
       "assignment": "staff",
       "phase": 1,
       "permissions": [
@@ -86,8 +76,8 @@
     {
       "name": "Moderator",
       "group": "GOVERNANCE",
-      "color": "#72B5A0",
-      "hoist": false,
+      "color": "#4FB69A",
+      "hoist": true,
       "assignment": "staff",
       "phase": 1,
       "permissions": [
@@ -105,69 +95,9 @@
       "mentionable": false
     },
     {
-      "name": "── TEAMS ──",
-      "group": "TEAMS",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Core Team",
-      "group": "TEAMS",
-      "color": "#D4B16A",
-      "hoist": true,
-      "assignment": "staff",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Community Staff",
-      "group": "TEAMS",
-      "color": "#72B5A0",
-      "hoist": true,
-      "assignment": "staff",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Infrastructure",
-      "group": "TEAMS",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Engineering",
-      "group": "TEAMS",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Research",
-      "group": "TEAMS",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
       "name": "Education Team",
       "group": "TEAMS",
-      "color": null,
+      "color": "#6AA9E8",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -177,7 +107,7 @@
     {
       "name": "Events Team",
       "group": "TEAMS",
-      "color": null,
+      "color": "#7FAFD6",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
@@ -185,60 +115,30 @@
       "mentionable": false
     },
     {
-      "name": "Media & Design",
+      "name": "Infrastructure",
       "group": "TEAMS",
-      "color": null,
+      "color": "#D99B52",
       "hoist": false,
       "assignment": "staff",
       "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Partnerships",
-      "group": "TEAMS",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "── RECOGNITION ──",
-      "group": "RECOGNITION",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Polygon Fellow",
-      "group": "RECOGNITION",
-      "color": "#CFB4E8",
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
       "permissions": [],
       "mentionable": false
     },
     {
       "name": "Honorary Member",
       "group": "RECOGNITION",
-      "color": "#D3BE8A",
+      "color": "#D6B97A",
       "hoist": false,
       "assignment": "staff",
-      "phase": 2,
+      "phase": 1,
       "permissions": [],
       "mentionable": false
     },
     {
       "name": "Mentor",
       "group": "RECOGNITION",
-      "color": "#84C9A7",
-      "hoist": true,
+      "color": "#76C7A3",
+      "hoist": false,
       "assignment": "staff",
       "phase": 1,
       "permissions": [],
@@ -247,80 +147,10 @@
     {
       "name": "Contributor",
       "group": "RECOGNITION",
-      "color": "#91B2D0",
-      "hoist": true,
+      "color": "#8FB4D9",
+      "hoist": false,
       "assignment": "staff",
       "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Knowledge Author",
-      "group": "RECOGNITION",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Pioneer",
-      "group": "RECOGNITION",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Alumni",
-      "group": "RECOGNITION",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "── AFFILIATION ──",
-      "group": "AFFILIATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Partner",
-      "group": "AFFILIATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "verified",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "School Representative",
-      "group": "AFFILIATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "verified",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Industry Representative",
-      "group": "AFFILIATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "verified",
-      "phase": 2,
       "permissions": [],
       "mentionable": false
     },
@@ -365,41 +195,11 @@
       "mentionable": false
     },
     {
-      "name": "Researcher",
-      "group": "AFFILIATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Career Starter",
-      "group": "AFFILIATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
       "name": "Enthusiast",
       "group": "AFFILIATION",
       "color": null,
       "hoist": false,
       "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "── SPECIALIZATION ──",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
       "phase": 1,
       "permissions": [],
       "mentionable": false
@@ -416,6 +216,36 @@
     },
     {
       "name": "Networking",
+      "group": "SPECIALIZATION",
+      "color": null,
+      "hoist": false,
+      "assignment": "self",
+      "phase": 1,
+      "permissions": [],
+      "mentionable": false
+    },
+    {
+      "name": "Red Team",
+      "group": "SPECIALIZATION",
+      "color": null,
+      "hoist": false,
+      "assignment": "self",
+      "phase": 1,
+      "permissions": [],
+      "mentionable": false
+    },
+    {
+      "name": "Blue Team",
+      "group": "SPECIALIZATION",
+      "color": null,
+      "hoist": false,
+      "assignment": "self",
+      "phase": 1,
+      "permissions": [],
+      "mentionable": false
+    },
+    {
+      "name": "OSINT",
       "group": "SPECIALIZATION",
       "color": null,
       "hoist": false,
@@ -455,16 +285,6 @@
       "mentionable": false
     },
     {
-      "name": "Virtualization",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
       "name": "Homelab",
       "group": "SPECIALIZATION",
       "color": null,
@@ -490,236 +310,6 @@
       "color": null,
       "hoist": false,
       "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "OSINT",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "DFIR",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "UI/UX Design",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Red Team",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Blue Team",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Threat Intelligence",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "GRC & Compliance",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Cryptography",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Digital Privacy",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Web Development",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Game Development",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Data Engineering",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "System Administration",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Telecommunications",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Machine Learning",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Robotics",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Electronics & IoT",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Data Science",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Technology Law",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Project Management",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Technology Policy",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Space Technology",
-      "group": "SPECIALIZATION",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "── SUBSCRIPTIONS ──",
-      "group": "SUBSCRIPTIONS",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
       "phase": 1,
       "permissions": [],
       "mentionable": false
@@ -765,26 +355,6 @@
       "mentionable": false
     },
     {
-      "name": "Notify · Workshops & Talks",
-      "group": "SUBSCRIPTIONS",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Notify · Opportunities",
-      "group": "SUBSCRIPTIONS",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
       "name": "Notify · Community Events",
       "group": "SUBSCRIPTIONS",
       "color": null,
@@ -795,131 +365,31 @@
       "mentionable": false
     },
     {
-      "name": "Notify · CzechCybertron",
-      "group": "SUBSCRIPTIONS",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Notify · Open Source",
-      "group": "SUBSCRIPTIONS",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Notify · Lab Updates",
-      "group": "SUBSCRIPTIONS",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Notify · Surveys",
-      "group": "SUBSCRIPTIONS",
-      "color": null,
-      "hoist": false,
-      "assignment": "self",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "── HISTORY ──",
-      "group": "HISTORY",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "CzechCybertron 2027",
-      "group": "HISTORY",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "CTF Champion",
-      "group": "HISTORY",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Bug Hunter",
-      "group": "HISTORY",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Lab Builder",
-      "group": "HISTORY",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "Pizza Division",
-      "group": "HISTORY",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "── SYSTEM ──",
-      "group": "SYSTEM",
-      "color": null,
-      "hoist": false,
-      "assignment": "never",
-      "phase": 1,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
       "name": "Community",
       "group": "SYSTEM",
       "color": null,
-      "hoist": true,
-      "assignment": "self",
+      "hoist": false,
+      "assignment": "verified",
       "phase": 1,
       "permissions": [],
       "mentionable": false
     },
     {
-      "name": "SYS · Linked Account",
+      "name": "ACL · Editorial",
       "group": "SYSTEM",
       "color": null,
       "hoist": false,
-      "assignment": "system",
+      "assignment": "staff",
+      "phase": 2,
+      "permissions": [],
+      "mentionable": false
+    },
+    {
+      "name": "ACL · Internal",
+      "group": "SYSTEM",
+      "color": null,
+      "hoist": false,
+      "assignment": "staff",
       "phase": 2,
       "permissions": [],
       "mentionable": false
@@ -956,26 +426,6 @@
     },
     {
       "name": "ACL · Beta Testing",
-      "group": "SYSTEM",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "ACL · Editorial",
-      "group": "SYSTEM",
-      "color": null,
-      "hoist": false,
-      "assignment": "staff",
-      "phase": 2,
-      "permissions": [],
-      "mentionable": false
-    },
-    {
-      "name": "ACL · Internal",
       "group": "SYSTEM",
       "color": null,
       "hoist": false,
