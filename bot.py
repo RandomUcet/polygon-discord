@@ -1,8 +1,15 @@
 import asyncio, logging, os, sys, math, sqlite3
 from editorial import Editorial
-from editorial_delivery import receipt_footer,matches as matches_delivery
+from editorial_delivery import receipt_footer,matches as matches_delivery,matches_any as matches_any_delivery
 from publication_hooks import PublicationHooks,IDENTITIES
 from publication_access import PublicationAccess
+from publications import (
+    article_reconciliation_candidates,
+    editorial_briefing,
+    editorial_queue_layout,
+    render_article_embed,
+    render_article_embed_v1,
+)
 from design import embed, footer, GOLD as ACCENT, command_index, panel_lines, panels_complete, validate_embed, command_links
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
@@ -58,6 +65,7 @@ from discord import app_commands
 from discord.ext import tasks
 from core import *
 from experience import VERSION, SERVICES, STATUS, EDITORIAL, valid_source
+from service_status import status_layout
 LOG=logging.getLogger('polygon')
 GUILD_ID=int(os.environ.get('POLYGON_GUILD', GUILD))
 GUILD_OBJ=discord.Object(id=GUILD_ID)
@@ -271,7 +279,7 @@ async def setup(g):
         else:
             LOG.warning('Ticket panel contains custom content or components; preserved without changes.')
             panel_result='custom-components-preserved'
-    LOG.info('Setup verified: statistics, ticket panel, private log and category')
+    LOG.info('Setup verified: ticket panel, private log and category')
     return panel_result
 
 def verify_private(g,ch,requester=None):
@@ -588,19 +596,14 @@ async def publication_target(i,key):
     except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
 
 def legacy_article_embed(key,title,text,source):
-    label,color,_=PUBLISH[key]
-    e=embed(title,text,color,EDITORIAL[key][0].upper())
-    e.set_author(name='CYLAB / '+EDITORIAL[key][0]);e.timestamp=discord.utils.utcnow()
-    if source:e.add_field(name='Zdroj / další informace',value=source,inline=False)
-    return e
+    return render_article_embed_v1(key,title,text,source)
 
 def article_embed(key,title,text,source):
-    _,color,_=PUBLISH[key]
-    # The body is authored editorial copy, not a generic fact-card template.
-    e=discord.Embed(title=title,description=text,color=color,timestamp=discord.utils.utcnow())
-    e.set_author(name=IDENTITIES[key])
-    if source:e.add_field(name='Původní zdroj' if key in ('brief','security') else 'Další informace',value=source,inline=False)
-    return validate_embed(e)
+    return render_article_embed(key,title,text,source)
+
+def _channel_mention(key):
+    cid=CHANNELS.get(key)
+    return f'<#{cid}>' if cid else '(kanál není namapován)'
 
 async def preview_article(i,key,title,text,source):
     if key=='labaccess' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Publikování do Open Lab je pozastavené (vlastník může obnovit přes /vyzvy lab-rezim).')
@@ -611,7 +614,22 @@ async def preview_article(i,key,title,text,source):
     await i.response.defer(ephemeral=True,thinking=True)
     c=await publication_target(i,key)
     if c is None:return await respond(i,'Nemáš aktuální oprávnění publikovat do této služby.')
-    await i.followup.send(f'**Náhled — zatím nepublikováno**\nCíl: {c.mention}\n{EDITORIAL[key][1]}\nZkontroluj fakta, odkazy, osobní údaje a jazyk. Potvrzením ji předáš k nezávislému schválení. Zatím se nic nezveřejní.',embed=article_embed(key,title,text,source),view=PublishConfirm(i.user.id,key,title,text,source),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    brief=editorial_briefing(
+        stage='Náhled před předáním ke schválení — zatím nepublikováno',
+        service=key,
+        channel_mention=c.mention,
+        publisher_status=PUBLISHERS.status(key),
+        title=title,
+        body=text,
+        source=source,
+    )
+    await i.followup.send(
+        brief+'\nZkontroluj fakta, odkazy, osobní údaje a jazyk. Potvrzením koncept uložíš pro nezávislé schválení jiným redaktorem.',
+        embed=article_embed(key,title,text,source),
+        view=PublishConfirm(i.user.id,key,title,text,source),
+        ephemeral=True,
+        allowed_mentions=NO_MENTIONS,
+    )
 
 class PublishConfirm(discord.ui.View):
     def __init__(self,uid,key,title,text,source):
@@ -633,8 +651,11 @@ class PublishConfirm(discord.ui.View):
 
 class ArticleForm(discord.ui.Modal):
     def __init__(self,key):
-        super().__init__(title=EDITORIAL[key][0]+' | Nový příspěvek',timeout=600);self.key=key
-        self.head=discord.ui.TextInput(label='Nadpis',max_length=200);self.body=discord.ui.TextInput(label='Text a kontext',style=discord.TextStyle.paragraph,max_length=3500,placeholder=EDITORIAL[key][1][:100]);self.source=discord.ui.TextInput(label='Veřejný HTTPS zdroj (volitelný)',required=False,max_length=500)
+        super().__init__(title=(EDITORIAL[key][0]+' | Nový příspěvek')[:45],timeout=600);self.key=key
+        req_src=key in ('brief','security')
+        self.head=discord.ui.TextInput(label='Nadpis',max_length=200)
+        self.body=discord.ui.TextInput(label='Text a kontext',style=discord.TextStyle.paragraph,max_length=3500,placeholder=EDITORIAL[key][1][:100])
+        self.source=discord.ui.TextInput(label='Veřejný HTTPS zdroj (povinný)' if req_src else 'Veřejný HTTPS zdroj (volitelný)',required=req_src,max_length=500)
         for item in (self.head,self.body,self.source):self.add_item(item)
     async def on_submit(self,i):await preview_article(i,self.key,str(self.head),str(self.body),str(self.source))
     async def on_error(self,i,error):LOG.error('Article form: %s',type(error).__name__);await respond(i,'Náhled se nepodařilo vytvořit.')
@@ -667,19 +688,22 @@ async def help_command(i:discord.Interaction):
 async def status_command(i:discord.Interaction):
     if not check_guild(i):return await respond(i,'Pouze na CYLAB.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('CYLAB | Stav služeb','Aktuální údaje o provozu Discord aplikace. Nejde o monitoring laboratorní infrastruktury ani CYRIS.',0x313131,'SYSTEM / LIVE')
-    e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
-    e.add_field(name='Platforma',value=f'CYLAB 3.0 · jádro {VERSION}',inline=True)
-    e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
-    e.add_field(name='Provozní stav',value=IDENTITY.last.health if IDENTITY.last else 'Dosud neověřen',inline=True)
-    e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
-    if bot.panel_checked_at:
-        e.add_field(name='Čas kontroly',value=f"<t:{int(bot.panel_checked_at.timestamp())}:R> · {'Všechny panely připojeny při kontrole' if panels_complete(bot.panel_results) else 'Některé panely vyžadují kontrolu'}; nejde o průběžný audit.",inline=False)
+    members=online=None
     try:
-        fresh=await bot.fetch_guild(GUILD_ID,with_counts=True)
-        e.add_field(name='Členové / online (odhad Discordu)',value=f'{fresh.approximate_member_count if fresh.approximate_member_count is not None else "—"} / {fresh.approximate_presence_count if fresh.approximate_presence_count is not None else "—"}',inline=False)
-    except discord.HTTPException:e.add_field(name='Statistiky',value='Discord aktuálně neposkytl údaje.',inline=False)
-    e.timestamp=discord.utils.utcnow();await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+        fresh=await asyncio.wait_for(bot.fetch_guild(GUILD_ID,with_counts=True),timeout=10)
+        if fresh.id==GUILD_ID:
+            members=fresh.approximate_member_count
+            online=fresh.approximate_presence_count
+    except (discord.HTTPException,asyncio.TimeoutError):pass
+    view=status_layout(version=VERSION,ready=bot.is_ready(),
+        latency=bot.latency,installed=bot.installed,
+        health=IDENTITY.last.health if IDENTITY.last else None,
+        results=bot.panel_results,checked_at=bot.panel_checked_at,
+        lab_enabled=CHALLENGES.lab_enabled(),
+        verification_enabled=VERIFICATION.is_enabled(),
+        gate_enabled=VERIFICATION.is_command_gate_active(),
+        observatory_enabled=OBSERVATORY.enabled,members=members,online=online)
+    await i.followup.send(view=view,ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 async def render_desk_queue(i,page,status_val,mine):
     if not bot.installed or not check_guild(i):return await respond(i,'Fronta není dostupná.')
@@ -745,9 +769,16 @@ def article_detail_view(uid,r):
             await i.response.defer(ephemeral=True,thinking=True)
             try:cur=ARTICLES.get(r['id'])
             except ValueError:return await respond(i,'Článek není dostupný.')
-            if cur['status']!='pending' or str(i.user.id)==cur['author'] or await publication_target(i,cur['service']) is None:
+            c=await publication_target(i,cur['service'])
+            if cur['status']!='pending' or str(i.user.id)==cur['author'] or c is None:
                 return await respond(i,'Článek už nelze posoudit.')
-            await i.followup.send('**Nezávislé posouzení — schválit ihned**\nOvěř fakta, zdroj, soukromí a vhodnost pro veřejnou komunitu. Potvrzením uložíš rozhodnutí.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(i.user.id,cur['id'],True,'',0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            brief=editorial_briefing(
+                stage='Nezávislé posouzení — schválit k okamžité publikaci',
+                service=cur['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(cur['service']),
+                title=cur['title'],body=cur['body'],source=cur['source'],article=cur,
+                status_label=ARTICLE_STATUS[cur['status']],guild_id=GUILD_ID,reviewer_id=i.user.id,delay_minutes=0,approve=True,
+            )
+            await i.followup.send(brief,embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(i.user.id,cur['id'],True,'',0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
         app_b.callback=app_cb;v.add_item(app_b)
         sch_b=discord.ui.Button(label='Naplánovat',style=discord.ButtonStyle.primary)
         async def sch_cb(i):
@@ -764,9 +795,16 @@ def article_detail_view(uid,r):
                     cur=ARTICLES.get(r['id'])
                 except ValueError as exc:return await respond(j,str(exc))
                 await j.response.defer(ephemeral=True,thinking=True)
-                if cur['status']!='pending' or str(j.user.id)==cur['author'] or await publication_target(j,cur['service']) is None:
+                c=await publication_target(j,cur['service'])
+                if cur['status']!='pending' or str(j.user.id)==cur['author'] or c is None:
                     return await respond(j,'Článek už nelze posoudit.')
-                await j.followup.send(f'**Nezávislé posouzení — naplánovat (+{delay} min)**\nOvěř fakta, zdroj a vhodnost pro veřejnou komunitu.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],True,str(note).strip(),delay,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+                brief=editorial_briefing(
+                    stage=f'Nezávislé posouzení — naplánovat (+{delay} min)',
+                    service=cur['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(cur['service']),
+                    title=cur['title'],body=cur['body'],source=cur['source'],article=cur,
+                    status_label=ARTICLE_STATUS[cur['status']],guild_id=GUILD_ID,reviewer_id=j.user.id,delay_minutes=delay,approve=True,
+                )
+                await j.followup.send(brief,embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],True,str(note).strip(),delay,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
             m.on_submit=on_sub;await i.response.send_modal(m)
         sch_b.callback=sch_cb;v.add_item(sch_b)
         ret_b=discord.ui.Button(label='Vrátit autorovi',style=discord.ButtonStyle.danger)
@@ -780,9 +818,16 @@ def article_detail_view(uid,r):
                 await j.response.defer(ephemeral=True,thinking=True)
                 try:cur=ARTICLES.get(r['id'])
                 except ValueError:return await respond(j,'Článek není dostupný.')
-                if cur['status']!='pending' or str(j.user.id)==cur['author'] or await publication_target(j,cur['service']) is None:
+                c=await publication_target(j,cur['service'])
+                if cur['status']!='pending' or str(j.user.id)==cur['author'] or c is None:
                     return await respond(j,'Článek už nelze posoudit.')
-                await j.followup.send('**Nezávislé posouzení — vrátit autorovi**\nČlánek nebude zveřejněn; autor uvidí důvod vrácení.',embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],False,str(note).strip(),0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+                brief=editorial_briefing(
+                    stage='Nezávislé posouzení — vrátit autorovi',
+                    service=cur['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(cur['service']),
+                    title=cur['title'],body=cur['body'],source=cur['source'],article=cur,
+                    status_label=ARTICLE_STATUS[cur['status']],guild_id=GUILD_ID,reviewer_id=j.user.id,approve=False,
+                )
+                await j.followup.send(brief,embed=article_embed(cur['service'],cur['title'],cur['body'],cur['source']),view=ReviewDecision(j.user.id,cur['id'],False,str(note).strip(),0,cur['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
             m.on_submit=on_sub;await i.response.send_modal(m)
         ret_b.callback=ret_cb;v.add_item(ret_b)
     if is_author and r['status'] in ('rejected','withdrawn'):
@@ -812,9 +857,16 @@ def article_detail_view(uid,r):
                 s_val=None if is_digest else str(src)
                 try:
                     fresh,title,btxt,source=ARTICLES.revision_content(cur['id'],j.user.id,str(body),t_val,s_val)
-                    if await publication_target(j,fresh['service']) is None:return await respond(j,'Oprávnění není dostupné.')
+                    c=await publication_target(j,fresh['service'])
+                    if c is None:return await respond(j,'Oprávnění není dostupné.')
                 except ValueError as exc:return await respond(j,str(exc))
-                await j.followup.send('Náhled nové revize. Potvrzením se koncept vrátí do fronty ke schválení.',embed=article_embed(fresh['service'],title,btxt,source),view=RevisionDecision(j.user.id,cur['id'],fresh['revision'],str(body),t_val,s_val),ephemeral=True,allowed_mentions=NO_MENTIONS)
+                brief=editorial_briefing(
+                    stage=f"Náhled nové revize konceptu #{cur['id']} — čeká na nové schválení",
+                    service=fresh['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(fresh['service']),
+                    title=title,body=btxt,source=source,article=fresh,
+                    status_label=ARTICLE_STATUS[fresh['status']],guild_id=GUILD_ID,
+                )
+                await j.followup.send(brief,embed=article_embed(fresh['service'],title,btxt,source),view=RevisionDecision(j.user.id,cur['id'],fresh['revision'],str(body),t_val,s_val),ephemeral=True,allowed_mentions=NO_MENTIONS)
             m.on_submit=on_sub;await i.response.send_modal(m)
         rev_b.callback=rev_cb;v.add_item(rev_b)
     if is_author and r['status'] in ('pending','approved'):
@@ -856,31 +908,31 @@ async def article_listing(i,own):
     if not verified:return await respond(i,'Redakce není dostupná.')
     services=verified
     rows=ARTICLES.list(services,author=i.user.id if own else None,pending_only=not own)
-    e=embed('Redakce | Moje články' if own else 'Redakce | Fronta ke schválení','Vyber koncept níže pro náhled a přímé redakční akce.',ACCENT,'EDITORIAL / QUEUE')
-    for r in rows:
-        e.add_field(name=f'#{r["id"]} · {r["title"][:100]}',value=f'{EDITORIAL[r["service"]][0]} · {ARTICLE_STATUS[r["status"]]}',inline=False)
-    if not rows:e.add_field(name='Žádné položky',value='V této frontě nyní nic není.',inline=False)
-    v=discord.ui.View(timeout=300)
+    pick=None
     if rows:
         uid=i.user.id
-        pick=discord.ui.Select(placeholder='Otevřít detail a akce konceptu',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{EDITORIAL[r['service']][0]} · {ARTICLE_STATUS[r['status']]}"[:100],value=str(r['id'])) for r in rows])
+        pick=discord.ui.Select(placeholder='Otevřít náhled a akce konceptu…',options=[discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=f"{EDITORIAL[r['service']][0]} · {ARTICLE_STATUS[r['status']]}"[:100],value=str(r['id'])) for r in rows])
         async def open_art(j):
             if j.user.id!=uid:return await respond(j,'Tento přehled není dostupný.')
             await j.response.defer(ephemeral=True,thinking=True)
             try:r=ARTICLES.get(int(pick.values[0]))
             except ValueError:return await respond(j,'Článek není dostupný.')
-            if r['service'] not in editorial_services(j) or await publication_target(j,r['service']) is None:return await respond(j,'Článek není dostupný.')
+            c=await publication_target(j,r['service']) if r['service'] in editorial_services(j) else None
+            if c is None:return await respond(j,'Článek není dostupný.')
+            brief=editorial_briefing(
+                stage=f"Redakční detail a přesný veřejný náhled · #{r['id']}",
+                service=r['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(r['service']),
+                title=r['title'],body=r['body'],source=r['source'],article=r,
+                status_label=ARTICLE_STATUS[r['status']],guild_id=GUILD_ID,
+            )
             ae=article_embed(r['service'],r['title'],r['body'],r['source'])
-            ae.add_field(name='Stav konceptu',value=f'#{r["id"]} · revize {r["revision"]} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
-            if r['reason']:ae.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
             dv=article_detail_view(j.user.id,r)
-            dkw=dict(embed=validate_embed(ae),ephemeral=True,allowed_mentions=NO_MENTIONS)
+            dkw=dict(content=brief,embed=validate_embed(ae),ephemeral=True,allowed_mentions=NO_MENTIONS)
             if dv is not None:dkw['view']=dv
             await j.followup.send(**dkw)
-        pick.callback=open_art;v.add_item(pick)
-    kw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
-    if v.children:kw['view']=v
-    await i.followup.send(**kw)
+        pick.callback=open_art
+    view=editorial_queue_layout(rows,own=own,status_labels=ARTICLE_STATUS,select_control=pick)
+    await i.followup.send(view=view,ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 @bot.tree.command(name='redakcni-fronta',description='Zobrazit koncepty čekající na nezávislé schválení',guild=GUILD_OBJ)
 async def review_queue(i:discord.Interaction):await article_listing(i,False)
@@ -895,14 +947,17 @@ async def editorial_detail(i:discord.Interaction,cislo:int):
     await i.response.defer(ephemeral=True,thinking=True)
     try:r=ARTICLES.get(cislo)
     except ValueError:return await respond(i,'Článek není dostupný.')
-    if r['service'] not in services or await publication_target(i,r['service']) is None:return await respond(i,'Článek není dostupný.')
+    c=await publication_target(i,r['service']) if r['service'] in services else None
+    if c is None:return await respond(i,'Článek není dostupný.')
+    brief=editorial_briefing(
+        stage=f"Redakční detail a přesný veřejný náhled · #{cislo}",
+        service=r['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(r['service']),
+        title=r['title'],body=r['body'],source=r['source'],article=r,
+        status_label=ARTICLE_STATUS[r['status']],guild_id=GUILD_ID,
+    )
     e=article_embed(r['service'],r['title'],r['body'],r['source'])
-    e.add_field(name='Stav konceptu',value=f'#{cislo} · revize {r["revision"]} · {ARTICLE_STATUS[r["status"]]}\nAutor: <@{r["author"]}>',inline=False)
-    if r['reason']:e.add_field(name='Poznámka k posouzení',value=r['reason'],inline=False)
-    if r['publish_at']:e.add_field(name='Termín publikace',value=f'<t:{r["publish_at"]}:F>',inline=False)
-    if r['message_id']:e.add_field(name='Publikace',value=f'https://discord.com/channels/{GUILD_ID}/{r["channel_id"]}/{r["message_id"]}',inline=False)
     dv=article_detail_view(i.user.id,r)
-    dkw=dict(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    dkw=dict(content=brief,embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
     if dv is not None:dkw['view']=dv
     await i.followup.send(**dkw)
 
@@ -913,11 +968,18 @@ async def editorial_review(i:discord.Interaction,cislo:int,schvalit:bool,poznamk
     await i.response.defer(ephemeral=True,thinking=True)
     try:r=ARTICLES.get(cislo)
     except ValueError:return await respond(i,'Článek není dostupný.')
-    if await publication_target(i,r['service']) is None:return await respond(i,'Článek není dostupný.')
+    c=await publication_target(i,r['service'])
+    if c is None:return await respond(i,'Článek není dostupný.')
     # Explicit second step with the exact current content.
     if str(i.user.id)==r['author']:return await respond(i,'Vlastní článek musí posoudit jiný redaktor.')
     if r['status']!='pending':return await respond(i,'Článek už není ve frontě ke schválení.')
-    await i.followup.send(f'**Nezávislé posouzení — {"schválit" if schvalit else "vrátit"}**\n{"Odklad od potvrzení: "+str(za_minut)+" min." if schvalit else "Článek nebude zveřejněn."}\nOvěř fakta, zdroj, soukromí a vhodnost pro veřejnou komunitu. Potvrzením uložíš rozhodnutí.',embed=article_embed(r['service'],r['title'],r['body'],r['source']),view=ReviewDecision(i.user.id,cislo,schvalit,poznamka,za_minut,r['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    brief=editorial_briefing(
+        stage=f'Nezávislé posouzení — {"schválit" if schvalit else "vrátit autorovi"}',
+        service=r['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(r['service']),
+        title=r['title'],body=r['body'],source=r['source'],article=r,
+        status_label=ARTICLE_STATUS[r['status']],guild_id=GUILD_ID,reviewer_id=i.user.id,delay_minutes=za_minut,approve=schvalit,
+    )
+    await i.followup.send(brief,embed=article_embed(r['service'],r['title'],r['body'],r['source']),view=ReviewDecision(i.user.id,cislo,schvalit,poznamka,za_minut,r['revision']),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 class ReviewDecision(discord.ui.View):
     def __init__(self,uid,aid,approve,note,delay,revision):
@@ -963,9 +1025,16 @@ async def editorial_revise(i:discord.Interaction,cislo:int,text:str,nadpis:str|N
     await i.response.defer(ephemeral=True,thinking=True)
     try:
         r,title,body,source=ARTICLES.revision_content(cislo,i.user.id,text,nadpis,zdroj)
-        if await publication_target(i,r['service']) is None:return await respond(i,'Oprávnění není dostupné.')
+        c=await publication_target(i,r['service'])
+        if c is None:return await respond(i,'Oprávnění není dostupné.')
     except ValueError as exc:return await respond(i,str(exc))
-    await i.followup.send('Náhled nové revize. U týdenního digestu zůstává původní výběr a odkazy, mění se pouze český kontext. Potvrzením se koncept vrátí do fronty, nikoli do veřejného kanálu.',embed=article_embed(r['service'],title,body,source),view=RevisionDecision(i.user.id,cislo,r['revision'],text,nadpis,zdroj),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    brief=editorial_briefing(
+        stage=f'Náhled nové revize konceptu #{cislo} — čeká na nové schválení',
+        service=r['service'],channel_mention=c.mention,publisher_status=PUBLISHERS.status(r['service']),
+        title=title,body=body,source=source,article=r,
+        status_label=ARTICLE_STATUS[r['status']],guild_id=GUILD_ID,
+    )
+    await i.followup.send(brief+'\nU týdenního digestu zůstává původní výběr a odkazy, mění se pouze český kontext. Potvrzením se koncept vrátí do fronty, nikoli do veřejného kanálu.',embed=article_embed(r['service'],title,body,source),view=RevisionDecision(i.user.id,cislo,r['revision'],text,nadpis,zdroj),ephemeral=True,allowed_mentions=NO_MENTIONS)
 
 @bot.tree.command(name='redakcni-stahnout',description='Zastavit vlastní koncept nebo naplánovanou publikaci',guild=GUILD_OBJ)
 async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
@@ -999,11 +1068,10 @@ async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str='',potv
         mid=snowflake(zprava)
         c=await access.target(i.guild,r['service'],[i.user.id],snapshot)
         m=await asyncio.wait_for(c.fetch_message(mid),timeout=15)
-        current=article_embed(r['service'],r['title'],r['body'],r['source'])
-        legacy=legacy_article_embed(r['service'],r['title'],r['body'],r['source'])
+        candidates=article_reconciliation_candidates(r['service'],r['title'],r['body'],r['source'])
         wid=STATE.get(PUBLISHERS.key(r['service']))
-        native=matches_delivery(m,r,current,bot.user.id,GUILD_ID,c.id,mid) or matches_delivery(m,r,legacy,bot.user.id,GUILD_ID,c.id,mid)
-        branded=bool(wid and matches_delivery(m,r,current,bot.user.id,GUILD_ID,c.id,mid,webhook_id=wid))
+        native=matches_any_delivery(m,r,candidates,bot.user.id,GUILD_ID,c.id,mid)
+        branded=bool(wid and matches_any_delivery(m,r,candidates,bot.user.id,GUILD_ID,c.id,mid,webhook_id=wid))
         if not (native or branded):
             raise ValueError('Zpráva neodpovídá evidovanému článku a revizi.')
         if not potvrdit:return await respond(i,'Přesná zpráva ověřena. Opakuj s potvrdit:true pro zaevidování doručení. Bot nic neodešle.')
@@ -1044,7 +1112,7 @@ VERIFICATION_GROUP=VERIFICATION.register(GUILD_OBJ,respond,check_guild)
 
 register_knowledge(bot,GUILD_OBJ,ROLES,CHANNELS,KNOWLEDGE,embed,respond,check_verified)
 INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOICE_ROOMS,MODERATION)
-WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE,lab_enabled=CHALLENGES.lab_enabled)
+WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE,lab_enabled=CHALLENGES.lab_enabled,member_verified=lambda g,m:VERIFICATION.member_verified(g,m))
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
 from staff_appointments import register as register_appointments

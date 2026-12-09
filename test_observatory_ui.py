@@ -71,3 +71,28 @@ class ObservatoryUITests(unittest.IsolatedAsyncioTestCase):
             await self.svc.collect()
         self.assertEqual(self.o.health()['kev']['error'],'fetch-or-parse')
         self.assertIsNone(self.o.health()['github']['error'])
+
+class PublicationDesignTests(unittest.TestCase):
+    def row(self,service):
+        from observatory import SOURCES
+        feed=next(k for k,v in SOURCES.items() if v[1]==service)
+        return {'feed':feed,'title':'Testovací zdroj','url':'https://example.org/article','published':1700000000,
+                'summary':'Popis','severity':'unknown','category':None}
+    def test_security_unknown_severity_and_source(self):
+        from observatory_ui import format_auto_embed
+        e=format_auto_embed(self.row('security'))
+        self.assertEqual(e.author.name,'CYLAB | Security Radar')
+        self.assertEqual(e.color.value,0xAB400D)
+        fields={f.name:f.value for f in e.fields}
+        self.assertEqual(fields['Závažnost podle zdroje'],'Neuvedeno zdrojem')
+        self.assertIn('https://example.org/article',fields['Zdroj'])
+        brief=format_auto_embed(self.row('brief'))
+        self.assertNotIn('Kategorie',{f.name for f in brief.fields})
+        self.assertEqual(brief.fields,[])
+        self.assertIn('https://example.org/article',brief.description)
+    def test_digest_no_empty_or_invented_count(self):
+        from observatory_ui import format_daily_digest
+        self.assertIsNone(format_daily_digest('2026-12-09',[]))
+        e=format_daily_digest('2026-12-09',[self.row('brief')])
+        self.assertIn('Položky: 1',e.footer.text)
+        self.assertIn('https://example.org/article',e.description)

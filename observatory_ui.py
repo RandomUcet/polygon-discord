@@ -11,27 +11,30 @@ from design import (
     safe_text,validate_embed,v2_container,v2_text,v2_sep,v2_section,
 )
 from publication_hooks import PublicationHooks
+from publications import (
+    format_source_link,
+    render_daily_digest,
+    render_observatory_item,
+    render_security_radar_item,
+)
 
 LOG=logging.getLogger('polygon.observatory')
 
 def format_auto_embed(r):
+    """Distinct publication card for Observatory (tech news) or Security Radar (advisory)."""
     label,service,_=SOURCES[r['feed']]
-    title=safe_text(r['title'],200)
-    summary=safe_text(r.get('summary') or '',600)
-    meta=[f"**{label}**",f"<t:{r['published']}:D>"]
     if service=='security':
-        cat=RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní informace')
-        sev=SEVERITY_LABELS.get(r.get('severity','unknown'),'Neuvedeno zdrojem')
-        meta.append(cat)
-        if r.get('severity') not in (None,'unknown'):meta.append(sev)
-    lines=[' · '.join(meta)]
-    if service=='security':
-        techs=[TECH_LABELS[t] for t in (r.get('technologies') or '').split(',') if t in TECH_LABELS]
-        if techs:lines.append('-# Oblasti: '+', '.join(techs))
-    if summary:lines.extend(('',summary))
-    lines.extend(('',f'[Otevřít původní zdroj]({r["url"]})'))
-    e=discord.Embed(title=title,url=r['url'],description='\n'.join(lines),color=DARK_ORANGE if service=='security' else GRAPHITE)
-    return validate_embed(e)
+        return render_security_radar_item(
+            r,label,
+            category_labels=RADAR_CATEGORIES,
+            severity_labels=SEVERITY_LABELS,
+            tech_labels=TECH_LABELS,
+        )
+    return render_observatory_item(r,label)
+
+def format_daily_digest(today,items):
+    """Compact numbered editorial index; one card, clickable source titles."""
+    return render_daily_digest(today,items,{k:v[0] for k,v in SOURCES.items()})
 
 def link_view(url,label='Číst u zdroje'):
     v=discord.ui.View(timeout=None)
@@ -109,13 +112,8 @@ class ObservatoryService:
         try:hook=await self.publishers.resolve(g,'brief',ch) if self.publishers else None
         except (ValueError,discord.HTTPException,asyncio.TimeoutError):
             LOG.warning('Daily digest publication identity unavailable');return
-        lines=[]
-        for idx,r in enumerate(items,1):
-            line=f"`{idx:02}`  **[{safe_text(r['title'],120)}]({r['url']})**\n{SOURCES[r['feed']][0]} · <t:{r['published']}:d>"
-            if len('\n\n'.join(lines+[line]))>3800:break
-            lines.append(line)
-        if not lines:return
-        e=validate_embed(discord.Embed(title='Denní přehled · '+today,description='\n\n'.join(lines),color=GRAPHITE))
+        e=format_daily_digest(today,items)
+        if e is None:return
         # Reserve the date before the network call; do not duplicate an uncertain digest.
         self.store.update_config(last_daily_digest=today)
         try:await asyncio.wait_for(PublicationHooks.send(ch,hook,embed=e,allowed_mentions=self.none),timeout=20)
@@ -135,12 +133,21 @@ class ObservatoryService:
         def safe(s):
             return safe_text(s,400)
         def item_card(r):
-            e=svc.embed(f"Podnět #{r['id']}",safe(r['title']),GRAPHITE,'EDITORIAL / OBSERVATORY')
-            e.add_field(name='Zdroj',value=SOURCES[r['feed']][0])
-            e.add_field(name='Datum zdroje',value=f"<t:{r['published']}:D>")
-            if r.get('summary'):e.add_field(name='Výtah ze zdroje',value=safe_text(r['summary'],600),inline=False)
-            e.add_field(name='Otevřít originál',value=r['url'],inline=False)
-            e.add_field(name='Redakční kontrola',value='Ověř původní informace a relevanci pro CYLAB. Napiš vlastní české shrnutí; podnět není schválený článek.',inline=False)
+            label,svc_kind,_=SOURCES[r['feed']]
+            is_sec=svc_kind=='security'
+            e=svc.embed(
+                f"Podnět #{r['id']} · {safe_text(r['title'],180)}",
+                f"-# {'CYLAB | Security Radar' if is_sec else 'CYLAB | Observatory'} · {label} · <t:{r['published']}:D>\n\n"
+                +(safe_text(r['summary'],900) if r.get('summary') else 'Zdroj neobsahuje textový výtah — otevři originál.'),
+                DARK_ORANGE if is_sec else GRAPHITE,
+                'EDITORIAL / OBSERVATORY',
+            )
+            e.add_field(name='Původní zdroj',value=format_source_link(r['url'],label),inline=False)
+            if is_sec:
+                cat=RADAR_CATEGORIES.get(r.get('category'),'Bezpečnostní informace')
+                sev=SEVERITY_LABELS.get(r.get('severity','unknown'),'Neuvedeno zdrojem')
+                e.add_field(name='Klasifikace',value=f'{cat} · Závažnost dle zdroje: {sev}',inline=False)
+            e.add_field(name='Redakční postup',value='Ověř původní fakta a dopad pro komunitu. Napiš vlastní český text; podnět prochází nezávislým schválením v `/redakcni-fronta`.',inline=False)
             return validate_embed(e)
 
         class Draft(discord.ui.Modal,title='Vytvořit redakční koncept'):

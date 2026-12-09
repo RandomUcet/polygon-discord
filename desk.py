@@ -269,17 +269,22 @@ class Desk(Cases):
         return result
     def history(self,cid):
         return [dict(r) for r in self.db.execute('SELECT * FROM desk_events WHERE id=? ORDER BY seq DESC LIMIT 15',(str(cid),))]
-    def by_owner(self,uid,limit=20):
-        """User-facing discovery of all tracked cases belonging to a member."""
+    def by_owner(self,uid,limit=20,*,offset=0,filter='all'):
+        """Bounded private case discovery with deterministic ordering."""
+        if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:
+            raise ValueError('Neplatný rozsah případů.')
+        clause={'all':'','open':" AND d.phase='open'",'closed':" AND d.phase='closed'",
+                'pending':" AND d.phase NOT IN ('open','closed')"}.get(filter)
+        if clause is None:raise ValueError('Neplatný filtr.')
         rows=self.db.execute("""
             SELECT d.id,d.kind,d.phase,d.priority,d.created,d.updated,d.closed,
                    c.status,c.assignee,COALESCE(a.location,'active') AS location
             FROM desk_cases d
             JOIN cases c ON c.id=d.id
             LEFT JOIN desk_archive a ON a.id=d.id
-            WHERE d.owner=?
-            ORDER BY CASE d.phase WHEN 'open' THEN 0 ELSE 1 END, d.updated DESC
-            LIMIT ?""",(str(uid),limit)).fetchall()
+            WHERE d.owner=?"""+clause+"""
+            ORDER BY CASE d.phase WHEN 'open' THEN 0 ELSE 1 END, d.updated DESC,d.id DESC
+            LIMIT ? OFFSET ?""",(str(uid),limit,offset)).fetchall()
         return [dict(r) for r in rows]
     def workload(self):
         """Open-case assignment breakdown and actionable pending operations."""

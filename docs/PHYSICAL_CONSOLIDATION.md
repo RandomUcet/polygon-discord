@@ -1,5 +1,7 @@
 # CYLAB — Physical Community Consolidation (Runtime & Fresh Installer)
 
+> **Historical target, superseded for the live guild (2026-12-09).** The owner retained suggestions, journal, opportunities, paused Open Lab, Community Desk, all 17 audit streams and Dynamic Voice. Four public categories remain; the user-reported completed retirement was 44 roles (96 → 52 including managed/default roles and retained legacy assignments). This is not a new live inventory. The 39-role catalog below is a fresh-install target, not a deletion target for production. Initial Archive is owner-managed. Do not execute historical consolidation proposals on the live server.
+
 This document maps the physically consolidated CYLAB Discord topology (**14 public channels + 10 essential private channels, 39 roles, zero decorative separators, zero `CYLAB LIVE` stats channels**) and explains runtime compatibility during the transition from the legacy 28-channel / 94-role deployment.
 
 ChatGPT owns the live guild inventory (`scripts/prune_inventory.py`), physical deletion approval, and live execution. **No live Discord objects or production installer maps are modified by this PR, and the original migration backup remains untouched.**

@@ -36,7 +36,7 @@ class NoticeUITests(unittest.IsolatedAsyncioTestCase):
         await self.s.collect(self.g);await self.s.collect(self.g)
         self.member.send.assert_awaited_once()
         text=self.member.send.call_args.args[0]
-        self.assertIn('POLYGON',text);self.assertNotIn('SECRET',text)
+        self.assertIn('CYLAB',text);self.assertNotIn('POLYGON',text);self.assertNotIn('SECRET',text)
         self.assertEqual(self.n.counts(),{'sent':1})
     async def test_disabled_no_network(self):
         self.s.enabled=False;await self.s.collect(self.g);self.g.fetch_member.assert_not_awaited()

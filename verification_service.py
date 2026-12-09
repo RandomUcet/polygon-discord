@@ -25,9 +25,10 @@ from discord import app_commands
 
 from core import GUILD, MODERATION_STAFF, STAFF
 from design import DARK_ORANGE, GRAPHITE, SIGNAL_ORANGE, safe_text, validate_embed, v2_container, v2_sep, v2_text
-from topology_migration import build_grant_policy
+from topology_migration import (KEEP, _norm_overwrites, effective_bits,
+                                _fetch_onboarding_safe, _plan_onboarding)
 from verification import ChallengeBook
-from verification_grant import CommunityGrant, GrantPolicy
+from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl, VIEW, raw_ids
 from verification_ui import VerificationUI
 
 LOG = logging.getLogger('cylab.verification')
@@ -170,6 +171,117 @@ def verification_panel_embed(rules_id=None, panel_id=None):
     return validate_embed(e)
 
 
+def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,*,lab_enabled=False):
+    """Read-only check for the actually retained public channels, not a smaller historical topology."""
+    findings=[]
+    community_id=role_map.get('Community')
+    role=roles.get(community_id)
+    if guild_id not in roles or role is None or role.managed or role.permissions.value or role.position<=0:
+        return ['Role Community nebo @everyone není bezpečně ověřena.']
+    if policy is None or policy.guild_id!=guild_id or policy.role_id!=community_id:
+        findings.append('Chybí schválená politika Community.')
+    else:
+        try:check_channel_acl(channels.values(),policy)
+        except (ValueError,TypeError,AttributeError):findings.append('Skutečná ACL role Community neodpovídají uložené politice.')
+    staff_ids={role_map[k] for k in MODERATION_STAFF if k in role_map}
+    targets={k:channel_map.get(k) for k in sorted(KEEP)}
+    targets['panel']=state_map.get('panel')
+    for key,cid in targets.items():
+        ch=channels.get(cid)
+        if ch is None:
+            findings.append(f'{key}: kanál není dostupný.')
+            continue
+        try:
+            ow=_norm_overwrites(ch)
+            before=discord.Permissions(effective_bits(guild_id,set(),roles,ow)).view_channel
+            after=discord.Permissions(effective_bits(guild_id,{community_id},roles,ow)).view_channel
+        except (ValueError,KeyError,AttributeError,TypeError):
+            findings.append(f'{key}: přístup nelze vyhodnotit.')
+            continue
+        expected=(True,False) if key=='welcome' else (True,True) if key in ('rules','panel') else (False,False) if key=='labaccess' and not lab_enabled else (False,True)
+        if (before,after)!=expected:
+            findings.append(f'{key}: nový člen / Community = {int(before)}/{int(after)}, očekáváno {int(expected[0])}/{int(expected[1])}.')
+        # Additional role/member allows can defeat the entry deny or bypass the gate.
+        # This is deliberately conservative, not a proof of effective permissions.
+        if key not in ('rules','panel'):
+            conflicts=[o for o in ow if o['allow']&VIEW and (
+                o['type']=='member' or (o['type']=='role' and o['id'] not in {guild_id,community_id} and o['id'] not in staff_ids))]
+            if conflicts:findings.append(f'{key}: další role nebo člen má přímé VIEW_CHANNEL ({len(conflicts)}).')
+        else:
+            conflicts=[o for o in ow if o['deny']&VIEW and o['type']=='member']
+            if conflicts:findings.append(f'{key}: individuální zákaz přístupu ({len(conflicts)}).')
+
+    return findings
+
+def observed_grant_policy(guild_id,owner_id,role_map,channel_map,state_map,roles,channels,*,lab_enabled=False):
+    """Build policy from the real retained channels, never from hypothetical ACLs.
+    No adoption of extra channels or inherited category grants; any drift blocks.
+    """
+    cid=role_map.get('Community')
+    if type(cid) is not int or cid==guild_id or sum(rid==cid for rid in role_map.values())!=1:
+        raise ValueError('Mapa Community není jednoznačná.')
+    targets={k:channel_map.get(k) for k in KEEP}
+    targets['panel']=state_map.get('panel')
+    if any(type(x) is not int or x not in channels for x in targets.values()) or len(set(targets.values()))!=len(targets):
+        raise ValueError('Chybí jednoznačná mapa zachovaných veřejných kanálů.')
+    required=set(KEEP)-{'welcome','rules'}
+    if not lab_enabled:required.discard('labaccess')
+    required_ids={targets[k] for k in required}
+    welcome=targets['welcome']
+    permitted=required_ids|{welcome,targets['rules'],targets['panel']}
+    observed=[]
+    for channel_id,ch in channels.items():
+        if ch.id!=channel_id or ch.guild.id!=guild_id or getattr(ch,'_overwrites',None) is None:
+            raise ValueError('Neúplná nebo nejednoznačná inventura kanálů.')
+        for o in _norm_overwrites(ch):
+            if o['type']!='role' or o['id']!=cid:continue
+            if channel_id not in permitted:
+                raise ValueError('Community má ACL mimo schválené veřejné kanály.')
+            observed.append((channel_id,o['allow'],o['deny']))
+    policy=GrantPolicy(guild_id,owner_id,cid,frozenset({welcome}),tuple(sorted(observed)))
+    acl=policy.checked_acl()
+    if acl.get(welcome)!=(0,VIEW) or not required_ids<=acl.keys():
+        raise ValueError('Chybí skutečná ACL vstupu nebo některé zachované služby.')
+    check_channel_acl(channels.values(),policy)
+    findings=gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,lab_enabled=lab_enabled)
+    if findings:raise ValueError('Politiku nelze schválit: '+findings[0]+' Celý přehled: /overeni kontrola.')
+    return policy
+
+def bot_grant_findings(guild_id,role_map,roles,member,bot_id):
+    role=roles.get(role_map.get('Community'))
+    try:
+        if member.id!=bot_id or not member.bot or role is None:raise ValueError('Identita bota nesouhlasí.')
+        ids=raw_ids(member,roles,guild_id)
+        top=max((roles[rid] for rid in ids),key=lambda r:(r.position,-r.id))
+        bits=0
+        for rid in ids:bits|=roles[rid].permissions.value
+        p=discord.Permissions(bits)
+        if not (p.manage_roles or p.administrator) or (role.position,-role.id)>=(top.position,-top.id):
+            return ['Bot nemá potřebné oprávnění nebo hierarchii pro Community.']
+        return []
+    except (ValueError,TypeError,AttributeError,KeyError):
+        return ['Oprávnění nebo identitu bota nelze ověřit.']
+
+async def member_coverage(guild,roles,role_map,limit=20000):
+    """Full REST enumeration; only aggregate counts, no IDs retained or returned."""
+    counts={'verified':0,'staff_or_owner':0,'pending':0,'unverified':0,'bots':0}
+    staff={role_map[k] for k in MODERATION_STAFF if k in role_map}
+    after=0;total=0
+    while True:
+        page=await asyncio.wait_for(guild._state.http.get_members(guild.id,1000,after or None),timeout=90)
+        if not isinstance(page,list) or len(page)>1000:raise ValueError('Neúplná inventura členů.')
+        for m in page:
+            uid=int(m['user']['id']);ids={int(x) for x in m['roles']}
+            if uid<=after or not ids<=roles.keys() or total>=limit:raise ValueError('Neúplná inventura členů.')
+            after=uid;total+=1
+            if m['user'].get('bot'):key='bots'
+            elif m.get('pending'):key='pending'
+            elif uid==guild.owner_id or ids&staff:key='staff_or_owner'
+            elif role_map.get('Community') in ids:key='verified'
+            else:key='unverified'
+            counts[key]+=1
+        if len(page)<1000:return counts
+
 class VerificationService:
     """Coordinated CYLAB verification panel, accessible manual fallback & command gate."""
 
@@ -284,6 +396,8 @@ class VerificationService:
 
             @discord.ui.button(label='Přístupnější postup', style=discord.ButtonStyle.secondary, custom_id='cylab:verification:accessible:v1')
             async def accessible(self, i, button):
+                if not service.ui.eligible(i):
+                    return await service.ui.reply(i,'Ověřovací panel není dostupný v tomto kanálu nebo pro tento účet.')
                 desk_id = service.state.get('panel') if hasattr(service.state, 'get') else None
                 desk_ref = f'<#{desk_id}>' if desk_id else 'Community Desk'
                 rules_id = service.channels.get('rules')
@@ -292,7 +406,7 @@ class VerificationService:
                     '**Přístupnější ruční ověření**\n'
                     'Pokud ti formulář s kódem nevyhovuje (čtečka obrazovky, mobilní zařízení nebo technický problém), '
                     f'otevři soukromý ticket přes `/ticket` nebo v {desk_ref} s důvodem **Pomoc a dotazy**.\n'
-                    f'Pověřený člen týmu ti po potvrzení pravidel ({rules_ref}) udělí přístup ručně bez zadávání kódu.'
+                    f'Pověřený člen týmu může po potvrzení pravidel ({rules_ref}) a kontrole podmínek udělit přístup ručně bez zadávání kódu.'
                 )
                 await i.response.send_message(msg, ephemeral=True, allowed_mentions=NONE)
 
@@ -326,11 +440,50 @@ class VerificationService:
             return check_guild(i) and not i.user.bot and not i.user.pending and not i.user.is_timed_out() and i.user.id == i.guild.owner_id
 
         def is_mod_staff(i):
-            if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False):
+            if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False) or i.user.is_timed_out():
                 return False
             if i.user.id == i.guild.owner_id:
                 return True
             return bool(staff_ids & {r.id for r in i.user.roles}) and i.user.guild_permissions.moderate_members
+
+        @group.command(name='kontrola', description='Vlastník: živá kontrola připravenosti ověřování bez změn')
+        async def readiness_cmd(i: discord.Interaction, lab_aktivni: bool = False):
+            if not is_owner(i):return await respond(i,'Pouze vlastník serveru.')
+            await i.response.defer(ephemeral=True,thinking=True)
+            try:
+                g=await asyncio.wait_for(self.bot.fetch_guild(self.guild_id),timeout=20)
+                if g.id!=self.guild_id or g.owner_id!=i.user.id:raise ValueError('Vlastnictví se změnilo.')
+                owner=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=20)
+                if owner.id!=i.user.id or owner.bot or owner.pending or owner.is_timed_out():raise ValueError('Vlastník není ověřen.')
+                role_rows=await asyncio.wait_for(g.fetch_roles(),timeout=30)
+                channel_rows=await asyncio.wait_for(g.fetch_channels(),timeout=30)
+                roles={r.id:r for r in role_rows};channels={c.id:c for c in channel_rows}
+                if len(roles)!=len(role_rows) or len(channels)!=len(channel_rows):raise ValueError('Nejednoznačná inventura.')
+                smap=self.state.data['objects'] if hasattr(self.state,'data') else dict(self.state)
+                policy=self.store.load_policy()
+                findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=lab_aktivni)
+                if policy and policy.owner_id!=g.owner_id:findings.append('Uložená politika má jiného vlastníka.')
+                me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=20)
+                findings.extend(bot_grant_findings(g.id,self.roles,roles,me,self.bot.user.id))
+                ob=_plan_onboarding(await _fetch_onboarding_safe(g,timeout=90),self.roles,self.channels,smap)
+                if not ob['available']:findings.append('Discord Onboarding nelze ověřit.')
+                elif ob['protected_role_bypasses'] or ob['community_bypass_detected']:findings.append('Nativní onboarding umožňuje přidělit chráněnou roli.')
+                counts=await member_coverage(g,roles,self.roles)
+                if counts['unverified']:findings.append('Existující členové bez Community vyžadují revizi.')
+                if counts['pending']:findings.append('Členové čekají na nativní dokončení vstupu.')
+            except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError,KeyError):
+                return await i.followup.send('Kontrola není úplná. Žádné změny nebyly provedeny.',ephemeral=True,allowed_mentions=NONE)
+            summary=' · '.join(f'{label}: {counts[key]}' for key,label in (
+                ('verified','Ověřeno'),('staff_or_owner','Tým/vlastník'),('pending','Čeká'),('unverified','Bez Community'),('bots','Boti')))
+            view=discord.ui.LayoutView(timeout=180)
+            view.add_item(v2_container(
+                v2_text('-# CYLAB / OVĚŘENÍ\n## Kontrola připravenosti\n'+('Nálezy vyžadující revizi' if findings else 'Kontrolované podmínky bez nálezu')),
+                v2_sep(),v2_text('**Členství**\n'+summary),v2_sep(),
+                *[v2_text('\n'.join('• '+x for x in findings[n:n+8])) for n in range(0,len(findings),8)],
+                *([v2_text('Bez nálezu v této kontrole.')] if not findings else []),
+                v2_text('-# Pouze čtení. Nejde o povolení aktivace ani úplný test individuálních oprávnění. Auditní kanály se nemění.'),
+                accent=DARK_ORANGE if findings else GRAPHITE))
+            await i.followup.send(view=view,ephemeral=True,allowed_mentions=NONE)
 
         @group.command(name='stav', description='Tým: zobrazit stav ověřovací brány a GrantPolicy')
         async def status_cmd(i: discord.Interaction):
@@ -363,28 +516,43 @@ class VerificationService:
                 return await i.followup.send('Přidělení role nebylo jednoznačně potvrzeno readbackem. Ověř ručně.', ephemeral=True, allowed_mentions=NONE)
             await i.followup.send(f'Ruční ověření dokončeno pro **{safe_text(clen.display_name, 80)}**.', ephemeral=True, allowed_mentions=NONE)
 
-        @group.command(name='politika', description='Vlastník: sestavit a uložit GrantPolicy z aktuální kompaktní topologie')
+        @group.command(name='politika', description='Vlastník: ověřit a uložit skutečnou politiku Community')
+        @app_commands.describe(kompaktni='Kompatibilita se starším příkazem; vždy se kontrolují všechny zachované služby',lab_aktivni='Je Open Lab skutečně otevřený?',ulozit='Uložit ověřenou politiku (bez aktivace)')
         async def policy_cmd(i: discord.Interaction, kompaktni: bool = True, lab_aktivni: bool = False, ulozit: bool = False):
-            if not is_owner(i):
-                return await respond(i, 'Pouze vlastník serveru.')
-            await i.response.defer(ephemeral=True, thinking=True)
+            if not is_owner(i):return await respond(i,'Pouze vlastník serveru.')
+            await i.response.defer(ephemeral=True,thinking=True)
             try:
-                channels = {c.id: c for c in await asyncio.wait_for(i.guild.fetch_channels(), timeout=15)}
-                smap = self.state.data['objects'] if hasattr(self.state, 'data') else dict(self.state)
-                pol = build_grant_policy(
-                    i.guild.id, i.guild.owner_id, self.roles, self.channels, smap, channels,
-                    compact=kompaktni, lab_enabled=lab_aktivni,
-                )
-            except Exception as exc:
-                return await i.followup.send(f'GrantPolicy nelze sestavit: {safe_text(exc, 200)}', ephemeral=True, allowed_mentions=NONE)
+                if self.store.state()['enabled'] or self.store.state()['enforce_commands']:
+                    raise ValueError('Před změnou politiky vypni ověřovací bránu.')
+                g=await asyncio.wait_for(self.bot.fetch_guild(self.guild_id),timeout=20)
+                if g.id!=self.guild_id or g.owner_id!=i.user.id:raise ValueError('Vlastnictví se změnilo.')
+                owner=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=20)
+                if owner.id!=i.user.id or owner.bot or owner.pending or owner.is_timed_out():raise ValueError('Vlastník není ověřen.')
+                role_rows=await asyncio.wait_for(g.fetch_roles(),timeout=30)
+                channel_rows=await asyncio.wait_for(g.fetch_channels(),timeout=30)
+                roles={r.id:r for r in role_rows};channels={c.id:c for c in channel_rows}
+                if len(roles)!=len(role_rows) or len(channels)!=len(channel_rows):raise ValueError('Nejednoznačná inventura.')
+                smap=self.state.data['objects'] if hasattr(self.state,'data') else dict(self.state)
+                pol=observed_grant_policy(g.id,g.owner_id,self.roles,self.channels,smap,roles,channels,lab_enabled=lab_aktivni)
+                me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=20)
+                findings=bot_grant_findings(g.id,self.roles,roles,me,self.bot.user.id)
+                if findings:raise ValueError(findings[0])
+                ob=_plan_onboarding(await _fetch_onboarding_safe(g,timeout=90),self.roles,self.channels,smap)
+                if not ob['available'] or ob['protected_role_bypasses'] or ob['community_bypass_detected']:
+                    raise ValueError('Nativní onboarding není bezpečně ověřen.')
+                if ulozit:
+                    if self.store.state()['enabled'] or self.store.state()['enforce_commands']:
+                        raise ValueError('Režim ověřování se mezitím změnil.')
+                    self.store.save_policy(pol,i.user.id)
+            except ValueError as exc:
+                return await i.followup.send('GrantPolicy nelze uložit: '+safe_text(exc,300),ephemeral=True,allowed_mentions=NONE)
+            except (discord.HTTPException,asyncio.TimeoutError,TypeError,AttributeError,KeyError):
+                return await i.followup.send('GrantPolicy nelze ověřit. Žádné změny nebyly provedeny.',ephemeral=True,allowed_mentions=NONE)
             if not ulozit:
                 return await i.followup.send(
-                    f"Náhled GrantPolicy OK (`role_id={pol.role_id}`, vstupní kanály: `{sorted(pol.entry_channels)}`, ACL záznamů: **{len(pol.community_acl)}**). "
-                    'Pro uložení spusť znovu s `ulozit:True`.',
-                    ephemeral=True, allowed_mentions=NONE,
-                )
-            self.store.save_policy(pol, i.user.id)
-            await i.followup.send(view=self.status_view(), ephemeral=True, allowed_mentions=NONE)
+                    f'Náhled skutečné GrantPolicy: {len(pol.community_acl)} ACL záznamů, všechny zachované služby zkontrolovány. Pro uložení zopakuj s ulozit:True. Ověřování zůstane vypnuté.',
+                    ephemeral=True,allowed_mentions=NONE)
+            await i.followup.send(view=self.status_view(),ephemeral=True,allowed_mentions=NONE)
 
         @group.command(name='rezim', description='Vlastník: zapnout nebo vypnout ověřovací panel a příkazovou bránu')
         async def mode_cmd(i: discord.Interaction, zapnuto: bool, prikazy: bool = False, potvrdit: bool = False):

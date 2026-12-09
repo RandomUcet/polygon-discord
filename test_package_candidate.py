@@ -110,3 +110,9 @@ class PackageTests(unittest.TestCase):
             for i in a.infolist():
                 b.writestr(i,b'corrupt' if i.filename==PREFIX+'assets/brand/services/security.png' else a.read(i))
         with self.assertRaises(ValueError):verify(tampered)
+
+    def test_role_governance_distribution(self):
+        build(self.repo,self.sha,self.out)
+        with zipfile.ZipFile(self.out) as z:
+            for path in ('role_names.py','scripts/compact_legacy_roles.py','scripts/review_live_topology.py'):
+                self.assertIn(PREFIX+path,z.namelist())

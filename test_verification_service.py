@@ -162,3 +162,98 @@ class VerificationServiceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class VerificationReadinessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_member_coverage_separates_humans_and_bots(self):
+        from unittest.mock import AsyncMock
+        from verification_service import member_coverage
+        rows=[{'user':{'id':str(uid),'bot':bot},'roles':ids,'pending':pending} for uid,bot,ids,pending in [
+            (1,False,[],False),(2,False,['20'],False),(3,False,['10'],False),(4,False,[],True),(5,False,[],False),(6,True,[],False)]]
+        g=SimpleNamespace(id=100,owner_id=1,_state=SimpleNamespace(http=SimpleNamespace(get_members=AsyncMock(return_value=rows))))
+        counts=await member_coverage(g,{10:None,20:None},{'Community':20,'Administrator':10})
+        self.assertEqual(counts,{'verified':1,'staff_or_owner':2,'pending':1,'unverified':1,'bots':1})
+        rows[-1]['roles']=['999']
+        with self.assertRaises(ValueError):await member_coverage(g,{10:None,20:None},{'Community':20})
+    async def test_missing_role_fails_closed(self):
+        from verification_service import gate_findings
+        self.assertTrue(gate_findings(100,{'Community':20},{},{},{100:None},{},None))
+
+class VerificationPanelAccessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_accessible_help_rejects_wrong_channel(self):
+        from unittest.mock import AsyncMock
+        svc=VerificationService(SimpleNamespace(user=SimpleNamespace(id=1)),123,{'Community':20},{'welcome':100},{},SimpleNamespace())
+        view=svc.panel_view()
+        btn=next(c for c in view.children if c.custom_id=='cylab:verification:accessible:v1')
+        response=SimpleNamespace(send_message=AsyncMock(),is_done=lambda:False)
+        i=SimpleNamespace(guild=SimpleNamespace(id=123),channel_id=101,user=SimpleNamespace(id=2,bot=False,pending=False,is_timed_out=lambda:False),response=response)
+        await btn.callback(i)
+        self.assertIn('není dostupný',response.send_message.call_args.args[0])
+        i.channel_id=100
+        await btn.callback(i)
+        self.assertIn('sou kromý'.replace(' ',''),response.send_message.call_args.args[0])
+
+class VerificationReadinessPermissionTests(unittest.TestCase):
+    def role(self,id,position,**bits):
+        return SimpleNamespace(id=id,position=position,managed=False,permissions=discord.Permissions(**bits))
+    def test_bot_hierarchy_and_permissions(self):
+        from verification_service import bot_grant_findings
+        roles={1:self.role(1,0),10:self.role(10,2),11:self.role(11,5,manage_roles=True)}
+        member=SimpleNamespace(id=20,bot=True,_roles=[11])
+        self.assertEqual(bot_grant_findings(1,{'Community':10},roles,member,20),[])
+        roles[11].position=1
+        self.assertTrue(bot_grant_findings(1,{'Community':10},roles,member,20))
+        roles[11].position=5;roles[11].permissions=discord.Permissions.none()
+        self.assertTrue(bot_grant_findings(1,{'Community':10},roles,member,20))
+    def test_additional_allow_detected_even_when_base_scenarios_pass(self):
+        from verification_service import gate_findings
+        from verification_grant import VIEW
+        roles={1:self.role(1,0),10:self.role(10,2),11:self.role(11,3)}
+        def ow(id,allow,deny,kind='role'):
+            return SimpleNamespace(id=id,allow=allow,deny=deny,is_role=lambda:kind=='role',is_member=lambda:kind=='member')
+        ch=SimpleNamespace(id=20,_overwrites=[ow(1,0,VIEW),ow(10,VIEW,0),ow(11,VIEW,0)])
+        findings=gate_findings(1,{'Community':10},{'general':20},{},roles,{20:ch},None)
+        self.assertTrue(any(x.startswith('general: další role') for x in findings))
+        self.assertFalse(any(x.startswith('general: nový člen') for x in findings))
+
+class ObservedGrantPolicyTests(unittest.TestCase):
+    def fixture(self):
+        from topology_migration import KEEP
+        from verification_grant import VIEW
+        gid=1;community=10
+        roles={gid:SimpleNamespace(id=gid,position=0,managed=False,permissions=discord.Permissions.none()),
+               community:SimpleNamespace(id=community,position=1,managed=False,permissions=discord.Permissions.none())}
+        rm={'Community':community}
+        cm={key:100+i for i,key in enumerate(sorted(KEEP))}
+        state={'panel':200}
+        guild=SimpleNamespace(id=gid)
+        def ow(id,a,d):
+            return SimpleNamespace(id=id,allow=a,deny=d,is_role=lambda:True,is_member=lambda:False)
+        channels={}
+        for key,id in {**cm,**state}.items():
+            if key=='welcome':rows=[ow(gid,VIEW,0),ow(community,0,VIEW)]
+            elif key in ('rules','panel'):rows=[ow(gid,VIEW,0)]
+            elif key=='labaccess':rows=[ow(gid,0,VIEW)]
+            else:rows=[ow(gid,0,VIEW),ow(community,VIEW,0)]
+            channels[id]=SimpleNamespace(id=id,guild=guild,_overwrites=rows)
+        return rm,cm,state,roles,channels,ow
+    def test_retained_services_included(self):
+        from verification_service import observed_grant_policy
+        rm,cm,state,roles,channels,ow=self.fixture()
+        acl=observed_grant_policy(1,99,rm,cm,state,roles,channels).checked_acl()
+        for key in ('suggestions','journal','opportunities'):
+            self.assertEqual(acl[cm[key]],(GRANT_VIEW_BIT,0))
+        self.assertNotIn(cm['labaccess'],acl)
+    def test_missing_and_unapproved_acl_rejected(self):
+        from verification_service import observed_grant_policy
+        rm,cm,state,roles,channels,ow=self.fixture()
+        ch=channels[cm['journal']];saved=ch._overwrites
+        ch._overwrites=saved[:1]
+        with self.assertRaises(ValueError):observed_grant_policy(1,99,rm,cm,state,roles,channels)
+        ch._overwrites=saved
+        channels[999]=SimpleNamespace(id=999,guild=ch.guild,_overwrites=[ow(10,GRANT_VIEW_BIT,0)])
+        with self.assertRaises(ValueError):observed_grant_policy(1,99,rm,cm,state,roles,channels)
+    def test_direct_public_allow_rejected(self):
+        from verification_service import observed_grant_policy
+        rm,cm,state,roles,channels,ow=self.fixture()
+        channels[cm['general']]._overwrites[0]=ow(1,GRANT_VIEW_BIT,0)
+        with self.assertRaises(ValueError):observed_grant_policy(1,99,rm,cm,state,roles,channels)

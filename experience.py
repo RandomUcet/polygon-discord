@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from urllib.parse import urlsplit
 
-VERSION='2.0.0'
+VERSION='3.0.1-rc.1'
 @dataclass(frozen=True)
 class Service:
     title: str
@@ -18,17 +18,17 @@ class Service:
 SERVICES={
  'support':Service('Pomoc a dotazy','🛟','Potíže se serverem, rolemi nebo komunitními službami.','Nefungující role, přístup do kanálu, orientace na serveru.','Co se snažíš udělat? Co nefunguje? Co už jsi vyzkoušel/a?','Moderátor prověří problém nebo tě nasměruje k vhodné veřejné poradně.',0x313131),
  'safety':Service('Bezpečnost a moderace','🛡️','Neveřejné hlášení incidentu nebo porušení pravidel.','Obtěžování, spam, podvod, podezřelá zpráva, odvolání.','Co se stalo, kde a přibližně kdy? Přidej odkaz na zprávu, pokud je bezpečné jej sdílet.','Moderátor posoudí hlášení. Pokud se týká moderátora, můžeš kontaktovat vlastníka serveru přímo.',0xAB400D),
- 'collab':Service('Spolupráce','🤝','Školy, odborníci, přednášející a společné projekty.','Workshop, meziškolní spolupráce, návrh partnerství, pomoc s projektem.','Představ svůj návrh, cíl, předpokládanou roli Polygonu a případný termín.','Moderátor předá návrh příslušnému týmu mimo ticket po dohodě s tebou.',0xE15C19),
+ 'collab':Service('Spolupráce','🤝','Školy, odborníci, přednášející a společné projekty.','Workshop, meziškolní spolupráce, návrh partnerství, pomoc s projektem.','Představ svůj návrh, cíl, předpokládanou roli CYLAB a případný termín.','Moderátor předá návrh příslušnému týmu mimo ticket po dohodě s tebou.',0xE15C19),
  'lab':Service('Laboratoř a přístup','🧪','Žádost o laboratorní prostředí nebo pomoc s přístupem.','Izolované VM, výukový experiment, schválený projekt, technický problém s labem.','Popiš účel, očekávané prostředí, potřebné zdroje a přibližnou dobu využití.','Žádost posoudíme podle kapacity a bezpečnosti. Ticket sám o sobě neuděluje přístup.',0x313131),
 }
 STATUS={'open':'Čeká na převzetí','active':'V řešení','waiting':'Čeká na žadatele','review':'Předáno k posouzení'}
 TRANSITIONS={'open':{'active'},'active':{'waiting','review','open'},'waiting':{'active','review','open'},'review':{'active','waiting','open'}}
 EDITORIAL={
- 'news':('Bulletin','Oficiální informace Polygonu, změny komunity a důležitá oznámení.'),
- 'brief':('Polygon Brief','Technologické novinky s vysvětlením, proč jsou důležité.'),
- 'security':('Security Radar','Ověřené bezpečnostní informace, kontext a doporučené obranné kroky.'),
+ 'news':('Directorate','Oficiální oznámení komunity CYLAB, organizační změny a důležitá rozhodnutí.'),
+ 'brief':('Observatory','Technologické novinky z ověřených zdrojů s českým kontextem.'),
+ 'security':('Security Radar','Ověřené bezpečnostní informace, dopad a doporučené obranné kroky.'),
  'journal':('Lab Journal','Technický deník: co jsme postavili, ověřili nebo opravili.'),
- 'events':('Polygon Events','Akce s termínem, podmínkami účasti a odkazem na pořadatele.'),
+ 'events':('Events','Komunitní akce s termínem, kapacitou a podmínkami účasti.'),
  'labaccess':('Open Lab','Podmínky a dostupnost schválených laboratorních aktivit.'),
 }
 

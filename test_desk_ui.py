@@ -53,12 +53,45 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
     def interaction(self,user=None):
         response=SimpleNamespace(send_message=AsyncMock(),defer=AsyncMock(),edit_message=AsyncMock())
         response.is_done=lambda:bool(response.defer.await_count or response.send_message.await_count)
-        return SimpleNamespace(guild=self.g,user=user or self.requester,channel_id=300,response=response,followup=SimpleNamespace(send=AsyncMock()))
+        return SimpleNamespace(guild=self.g,user=user or self.requester,channel_id=300,response=response,followup=SimpleNamespace(send=AsyncMock()),edit_original_response=AsyncMock())
     async def cmd(self,name,i,*args):await self.group.get_command(name).callback(i,*args)
     async def confirm(self,i,action='uzavrit'):
         await self.cmd(action,i,'Případ vyřešen')
         v=i.followup.send.call_args.kwargs['view']
         await v.children[0].callback(i)
+    async def test_personal_cases_native_view_and_private_scope(self):
+        self.c.mention='<#300>'
+        i=self.interaction();await self.cmd('moje',i)
+        kw=i.followup.send.call_args.kwargs
+        self.assertTrue(kw['ephemeral'])
+        self.assertIsInstance(kw['view'],discord.ui.LayoutView)
+        self.assertIn('<#300>',str(kw['view'].to_components()))
+        j=self.interaction(self.other);await self.cmd('moje',j)
+        self.assertNotIn('<#300>',str(j.followup.send.call_args.kwargs['view'].to_components()))
+        self.c.topic='unmanaged'
+        k=self.interaction();await self.cmd('moje',k)
+        self.assertNotIn('<#300>',str(k.followup.send.call_args.kwargs['view'].to_components()))
+        self.assertIn('Kanál nedostupný',str(k.followup.send.call_args.kwargs['view'].to_components()))
+    async def test_personal_cases_ack_before_fetch_and_no_replay(self):
+        i=self.interaction();await self.cmd('moje',i)
+        view=i.followup.send.call_args.kwargs['view']
+        button=next(x for x in view.walk_children() if isinstance(x,discord.ui.Button) and x.label=='Obnovit')
+        other=self.interaction(self.other);await button.callback(other)
+        other.response.defer.assert_not_awaited()
+        j=self.interaction()
+        async def fetch(uid):
+            j.response.defer.assert_awaited_once_with(thinking=False)
+            return self.requester
+        self.g.fetch_member.side_effect=fetch
+        await button.callback(j)
+        j.edit_original_response.assert_awaited_once()
+        k=self.interaction();await button.callback(k)
+        k.response.defer.assert_not_awaited()
+    async def test_personal_cases_paging_and_filter(self):
+        self.assertEqual(len(self.store.by_owner(self.uid,1,filter='open')),1)
+        self.assertEqual(self.store.by_owner(self.uid,1,offset=1),[])
+        self.assertEqual(self.store.by_owner(self.uid,1,filter='closed'),[])
+        with self.assertRaises(ValueError):self.store.by_owner(self.uid,1,filter='unknown')
     async def test_close_then_reopen_same_channel(self):
         i=self.interaction();await self.confirm(i)
         self.assertEqual(self.store.phase(300),'closed')

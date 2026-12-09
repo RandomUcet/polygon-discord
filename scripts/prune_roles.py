@@ -6,6 +6,7 @@ import argparse,asyncio,getpass,json,os,sys
 from pathlib import Path
 import discord
 from core import GUILD,load_install,ROLE_KEYS
+from role_names import matches_role_name
 from production import validate_target,verify_revision,blocking_findings
 from preflight import inspect,ReadOnlyDesk,lab_is_paused
 from recovery import read_json
@@ -46,6 +47,16 @@ def targets(inventory,role_map,allow_assigned_separators):
     if set(x['id'] for x in rows)&set(role_map.values()):raise ValueError('Rušené ID má jiný aktivní klíč.')
     return sorted(rows,key=lambda x:x['key'])
 
+async def read_onboarding_with_retry(guild,delays=(5,15,30)):
+    """Retry only a failed read; never treat an unavailable response as empty."""
+    for attempt in range(len(delays)+1):
+        result=await _fetch_onboarding_safe(guild,timeout=90)
+        if result is not None:return result
+        if attempt<len(delays):
+            print('Onboarding dočasně neověřen; opakuji pouze čtení ('+str(attempt+1)+').',file=sys.stderr,flush=True)
+            await asyncio.sleep(delays[attempt])
+    raise ValueError('Onboarding nelze ověřit.')
+
 async def snapshot(guild,bot_id,rm,cm,state,rows,allow_assigned_separators):
     roles={r.id:r for r in await bounded(guild.fetch_roles())}
     channels=await bounded(guild.fetch_channels())
@@ -62,7 +73,7 @@ async def snapshot(guild,bot_id,rm,cm,state,rows,allow_assigned_separators):
     if not (p.administrator or p.manage_roles):raise ValueError('Bot nemá správu rolí.')
     members=await holders(guild,roles)
     if not members['complete']:raise ValueError('Aktuální členství nelze úplně ověřit.')
-    ob=_plan_onboarding(await _fetch_onboarding_safe(guild),rm,cm,state)
+    ob=_plan_onboarding(await read_onboarding_with_retry(guild),rm,cm,state)
     if not ob['available']:raise ValueError('Onboarding nelze ověřit.')
     refs=set(rm.values())
     for prompt in ob['before']['prompts']:
@@ -79,7 +90,7 @@ async def snapshot(guild,bot_id,rm,cm,state,rows,allow_assigned_separators):
         if r is None:
             result.append({'key':key,'id':rid,'status':'absent','findings':issues});continue
         count=members['counts'].get(rid,0)
-        if r.name!=row['name'] or r.name!=key:issues.append('identity_changed')
+        if r.name!=row['name'] or not matches_role_name(key,r.name):issues.append('identity_changed')
         if r.managed or r.permissions.value or getattr(r,'tags',None) is not None or rid==guild.id or rid in ids:
             issues.append('protected_or_privileged')
         if rank(r)>=rank(top):issues.append('above_bot')

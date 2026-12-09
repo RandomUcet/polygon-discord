@@ -8,6 +8,7 @@ from publication_access import PublicationAccess
 from permission_audit import effective,missing
 from permission_audit_ui import acl
 from design import SIGNAL_ORANGE,GRAPHITE,safe_text,validate_embed,v2_container,v2_text,v2_sep,v2_section
+from publications import render_opportunity_embed,source_host
 
 OPP_STATES={'pending':'Čeká na schválení','published':'Zveřejněno','rejected':'Zamítnuto','withdrawn':'Staženo','expired':'Ukončeno / po uzávěrce'}
 
@@ -31,38 +32,29 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
 
     def card(r,staff=False):
-        when='Průběžný / pravidelný program (ověř aktuální termín u pořadatele)' if r.get('ongoing') else f"<t:{r['starts']}:F> · uzávěrka <t:{r['deadline']}:F>"
-        body=(
-            f"-# {OPP_KINDS.get(r['kind'],r['kind'])} · {safe_text(r['organizer'],120)}\n\n"
-            f"{safe_text(r['body'],1400)}\n\n"
-            f"**Místo / forma:** {safe_text(r.get('location') or 'Online / dle pořadatele',120)}\n"
-            f"**Pro koho:** {safe_text(r.get('eligibility') or 'Studenti a členové komunity',140)}\n"
-            f"**Cena / podmínky:** {safe_text(r.get('cost') or 'Zdarma',100)}\n"
-            f"**Termín:** {when}\n"
-            f"**Oficiální stránka:** <{r['url']}>"
+        return render_opportunity_embed(
+            r,
+            kind_label=OPP_KINDS.get(r['kind'],r['kind']),
+            status_label=OPP_STATES.get(r['status'],r['status']),
+            staff=staff,
         )
-        e=embed(f"#{r['id']} · "+safe_text(r['title'],200),body,SIGNAL_ORANGE,'COMMUNITY / OPPORTUNITIES')
-        e.set_author(name='CYLAB  /  Příležitosti')
-        if staff:
-            e.add_field(name='Interní stav',value=OPP_STATES.get(r['status'],r['status']))
-            if r['note']:e.add_field(name='Poznámka',value=safe_text(r['note'],900),inline=False)
-        return validate_embed(e)
 
     def public_detail_layout(uid,r,back_cb=None):
-        when='Průběžný / pravidelný program (aktuální termín ověř u pořadatele)' if r.get('ongoing') else f"<t:{r['starts']}:F> · uzávěrka <t:{r['deadline']}:F>"
+        when='Průběžný / pravidelný program (aktuální termín ověř u pořadatele)' if r.get('ongoing') else f"<t:{r['starts']}:D> · uzávěrka <t:{r['deadline']}:D>"
+        host=source_host(r.get('url') or '')
         view=discord.ui.LayoutView(timeout=300)
         head=(
-            f"-# CYLAB PŘÍLEŽITOSTI · {OPP_KINDS.get(r['kind'],r['kind']).upper()}\n"
+            f"-# CYLAB  /  PŘÍLEŽITOSTI  ·  {OPP_KINDS.get(r['kind'],r['kind']).upper()}\n"
             f"## {safe_text(r['title'],180)}\n"
             f"{safe_text(r['body'],1200)}"
         )
-        open_btn=discord.ui.Button(label='Otevřít u pořadatele',style=discord.ButtonStyle.link,url=r['url'])
+        open_btn=discord.ui.Button(label=f'Otevřít ({host})'[:80] if host else 'Otevřít u pořadatele',style=discord.ButtonStyle.link,url=r['url'])
         meta=(
             f"**Pořadatel:** {safe_text(r['organizer'],140)}\n"
             f"**Místo / forma:** {safe_text(r.get('location') or 'Online / dle pořadatele',120)} · **Cena:** {safe_text(r.get('cost') or 'Zdarma',100)}\n"
             f"**Pro koho:** {safe_text(r.get('eligibility') or 'Studenti a členové komunity',140)}\n"
             f"**Termín:** {when}\n"
-            f"-# Přihlášení a podmínky se vždy řídí původním pořadatelem."
+            f"-# Registrace a podmínky se vždy řídí původním pořadatelem."
         )
         btns=[]
         if r['status']=='published':

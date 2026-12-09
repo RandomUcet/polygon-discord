@@ -1,0 +1,141 @@
+# CYLAB Publication & Editorial Design System
+
+## Overview
+
+All public CYLAB publications and editorial previews are composed in [publications.py](../publications.py) and delivered through the single Discord application and its verified incoming webhooks ([publication_hooks.py](../publication_hooks.py)).
+
+### Visual Identity Rules
+
+- **Signal Orange (`#E15C19`)**: official Directorate announcements, CYLAB Events, and Opportunities.
+- **Dark Orange (`#AB400D`)**: Security Radar defensive advisories and blocked/uncertain delivery warnings.
+- **Graphite (`#313131`)**: Observatory technology news, Daily Index, Lab Journal, and Open Lab updates.
+- **Slate (`#6B6B66`)**: inactive/closed event states and muted references.
+- **Typography**: Czech-first copy, restrained `-#` editorial kickers, clickable `[label (host)](url)` source links, native `<t:ts:D>` / `<t:ts:F>` timestamps, zero decorative emoji clutter, and zero fabricated metrics or severities.
+- **Official Instagram**: `https://www.instagram.com/sposdk_cylab/` is surfaced only where community-facing events/outreach apply (CYLAB Events publications and public calendar overview), never spammed onto Security Radar or technical logs.
+
+## Publication Matrix
+
+| Publication Type | Publisher Identity | Accent | Layout & Hierarchy | Delivery Mechanism |
+|---|---|---|---|---|
+| **Official Announcements (`news`)** | `CYLAB \| Directorate` | `#E15C19` | Editorial dispatch with `-# OFICIÁLNÍ OZNÁMENÍ · CYLAB` kicker + optional `Podrobnosti a dokumentace` link | Verified webhook / bot embed |
+| **Observatory Curated (`brief`)** | `CYLAB \| Observatory` | `#313131` | Editorial commentary with `-# REDAKČNÍ PŘEHLED · TECHNOLOGIE` + mandatory `Původní zdroj` attribution | Verified webhook / bot embed |
+| **Observatory Auto News** | `CYLAB \| Observatory · <Source>` | `#313131` | Clean fieldless magazine reader card with summary + inline source link | Verified webhook / bot embed |
+| **Observatory Daily Index** | `CYLAB \| Observatory · Denní přehled` | `#313131` | Numbered clickable index (`01`, `02`, …) with UTC date and exact item count | Verified webhook / bot embed |
+| **Security Radar Curated (`security`)** | `CYLAB \| Security Radar` | `#AB400D` | Defensive analysis + mandatory `Primární zdroj a doporučení` | Verified webhook / bot embed |
+| **Security Radar Auto Advisory** | `CYLAB \| Security Radar` | `#AB400D` | Blockquoted source excerpt + structured fields: `Kategorie`, `Závažnost podle zdroje` (`Neuvedeno zdrojem` when absent), `Dotčené oblasti` (optional), `Zdroj` | Verified webhook / bot embed |
+| **Lab Journal (`journal`)** | `CYLAB \| Lab Journal` | `#313131` | Engineering log with `-# TECHNICKÝ ZÁZNAM · VÝZKUM A INFRASTRUKTURA` + optional `Dokumentace / repozitář` | Verified webhook / bot embed |
+| **Community Events (`events`)** | `CYLAB \| Events` | `#E15C19` | Editorial announcement with `Účast a kalendář` cue + `/akce` interactive registration cards | Verified webhook / ephemeral card |
+| **Educational Opportunities** | `CYLAB \| Příležitosti` | `#E15C19` | Components V2 public browser/detail + structured staff review card | Components V2 `LayoutView` / ephemeral card |
+| **Open Lab (`labaccess`)** | `CYLAB \| Open Lab` | `#313131` | Operational update with `-# OTEVŘENÁ LABORATOŘ · PROVOZ A PODMÍNKY` (when lab mode is enabled) | Verified webhook / bot embed |
+
+## Editorial Workflow & Delivery Safety
+
+- **Queues (`/redakcni-fronta`, `/moje-clanky`)**: Native Components V2 (`discord.ui.LayoutView`) with status indicators (`●`, `▲`, `○`, `✕`), blocked-item counter, service labels, and direct selector.
+- **Previews & Reviews (`/publikovat`, `/redakce`, `/redakcni-detail`, `/redakcni-rozhodnuti`, `/redakcni-upravit`)**: Displays a structured Czech briefing header (publisher identity + webhook readiness, target channel mention, notification policy `bez zmínek rolí ani @everyone`, completeness counts, approval/revision status, and post-publication link or `/redakcni-overit` recovery steps for `blocked` drafts) above the **exact unmodified public embed**.
+- **Versioned Receipt Compatibility ([editorial_delivery.py](../editorial_delivery.py))**:
+  - Current deliveries use `v3` compositions and `CYLAB / <Service> / článek #<id> / revize <rev>` footers.
+  - Positive reconciliation (`/redakcni-overit`) accepts `v3`, previous `v2`, and legacy `v1` embed formats, historical service names (`Bulletin`, `Polygon Brief`, `Polygon Events`), rev-1 footers without revision suffix, and `POLYGON / ...` prefixes — while remaining strictly bound to guild, channel, message ID, revision, exact webhook/bot author ID, and unmodified content.
+- **No Automatic Resend**: Uncertain deliveries (`blocked` in Editorial, `uncertain` in Observatory auto-publish, reserved date in Daily Digest) never retry automatically.
+
+## Representative Offline Sample Payloads
+
+> **Note:** The samples below are **offline payload representations** generated by the Python renderers, not live Discord desktop/mobile screenshots. Live visual verification requires staging or owner review on Discord.
+
+### 1. CYLAB | Directorate (`news`)
+```text
+Author:      CYLAB | Directorate   | Color: #E15C19
+Title:       Jarní harmonogram komunitních workshopů
+Description: -# OFICIÁLNÍ OZNÁMENÍ · CYLAB
+
+             Otevíráme sérii praktických večerů zaměřených na DNSSEC,
+             síťovou diagnostiku a základy digitální forenziky.
+Field:       Podrobnosti a dokumentace -> [cylab.cz](https://cylab.cz/harmonogram)
+Footer:      CYLAB / Directorate / článek #14 / revize 1
+```
+
+### 2. CYLAB | Observatory (Auto News)
+```text
+Author:      CYLAB | Observatory · Cloudflare Blog   | Color: #313131
+Title:       Jak bezpečně provést rotaci DNSSEC klíčů (clickable URL)
+Description: -# Technologický výběr · <t:1765200000:D>
+
+             Praktický rozbor kroků při přechodu na nové ZSK/KSK klíče bez výpadku ověřování.
+
+             [Cloudflare Blog — otevřít celý článek (blog.cloudflare.com)](https://blog.cloudflare.com/...)
+Fields:      (none — clean single-column reader card)
+Footer:      Automatický výběr z ověřeného zdroje · úplný kontext v originálu
+```
+
+### 3. CYLAB | Observatory · Denní přehled (Daily Index)
+```text
+Author:      CYLAB | Observatory · Denní přehled   | Color: #313131
+Title:       Technologický přehled · 09.12.2026
+Description: -# Denní automatický index vybraných technických článků z ověřených zdrojů.
+
+             `01`  **[Novinky v jádru Linux 6.13](https://www.root.cz/...)**
+             -# Root.cz · <t:1765200000:d>
+
+             `02`  **[Aktualizace Kubernetes 1.32](https://kubernetes.io/...)**
+             -# Kubernetes Blog · <t:1765203600:d>
+Footer:      2026-12-09 UTC · Položky: 2 · automatický výběr
+```
+
+### 4. CYLAB | Security Radar (Auto Advisory)
+```text
+Author:      CYLAB | Security Radar   | Color: #AB400D
+Title:       CISA přidala zranitelnost hraničního firewallu do KEV (clickable URL)
+Description: -# Potvrzené zneužití · CISA KEV · <t:1765200000:D>
+
+             > Zdroj potvrzuje aktivní zneužití; doporučena okamžitá kontrola verze a aktualizace.
+Fields:      Kategorie: Potvrzené zneužití (inline)
+             Závažnost podle zdroje: Neuvedeno zdrojem (inline)
+             Dotčené oblasti: Sítě a protokoly, Linux
+             Zdroj: [CISA KEV (cisa.gov)](https://www.cisa.gov/...) · <t:1765200000:D>
+Footer:      Obranný přehled · ověř konkrétní verze a záplaty u vydavatele
+```
+
+### 5. CYLAB | Lab Journal (`journal`)
+```text
+Author:      CYLAB | Lab Journal   | Color: #313131
+Title:       Migrace laboratorních VLAN a izolace testovacích uzlů
+Description: -# TECHNICKÝ ZÁZNAM · VÝZKUM A INFRASTRUKTURA
+
+             Shrnutí změn v síťové segmentaci a ověření firewallových pravidel.
+Field:       Dokumentace / repozitář -> [github.com](https://github.com/RandomUcet/...)
+Footer:      CYLAB / Lab Journal / článek #18 / revize 1
+```
+
+### 6. CYLAB | Events (`events` editorial + `/akce` card)
+```text
+Author:      CYLAB | Events   | Color: #E15C19
+Title:       Workshop: Základy WireGuardu v domácí laboratoři
+Description: -# KOMUNITNÍ AKCE CYLAB · ZDARMA
+
+             Dvouhodinový praktický workshop pro studenty a správce sítí.
+Field:       Účast a kalendář -> Přihlášení a aktuální kapacitu najdeš v /akce prehled · Instagram @sposdk_cylab
+Footer:      CYLAB / Events / článek #21 / revize 1
+```
+
+### 7. CYLAB | Příležitosti (Components V2 Detail)
+```text
+Container (accent #E15C19):
+  Section:   -# CYLAB / PŘÍLEŽITOSTI · CTF SOUTĚŽ
+             ## Studentská kyberbezpečnostní soutěž
+             Veřejná týmová soutěž pro středoškoláky a vysokoškoláky.
+             [Accessory Link Button: Otevřít (example.org)]
+  Separator
+  Text:      Pořadatel · Místo / forma · Cena · Pro koho · Termín
+             -# Registrace a podmínky se vždy řídí původním pořadatelem.
+  Separator
+  ActionRow: [Nahlásit chybnou nabídku] [Zpět na přehled]
+```
+
+### 8. CYLAB | Open Lab (`labaccess`)
+```text
+Author:      CYLAB | Open Lab   | Color: #313131
+Title:       Plánovaná údržba laboratorních obrazů
+Description: -# OTEVŘENÁ LABORATOŘ · PROVOZ A PODMÍNKY
+
+             V neděli od 08:00 do 10:00 proběhne aktualizace základních výukových šablon.
+Footer:      CYLAB / Open Lab / článek #22 / revize 1
+```

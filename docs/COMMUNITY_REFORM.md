@@ -52,3 +52,36 @@ See `docs/IDENTITY.md`. No permission changes, Spark not included.
 
 ## Production feedback: Community Desk
 The existing ticket panel (`panel_message`) remains authoritative. Generic entry-panel initialization and status checks no longer overwrite the Desk result or create a duplicate `entry_desk`. Existing extra messages remain untouched; their optional removal needs explicit review. Control Centre initialization/resync notices no longer repeat the full panel list.
+
+## Organizational role lifecycle — review branch
+Owner-only /jmenovat and /odvolat cover the 16 mapped organization, recognition and project roles; never Administrator, Community, managed or self-service roles. Global permission ceilings follow the installer catalog (zero for identity, teams and ACL roles; Moderator and Community Manager limited to their respective catalog bits). Grants reject direct channel overwrites allowing high-risk management bits. Private confirmation shows mapped role, exact channel/category overwrite masks in an attachment and the single-role effect; revocation does not imply removal of all effective access. Membership, role and ACL fingerprint rechecked before a single write; fresh member readback required for either outcome. Pending or timed-out target members can have roles revoked. No automatic transfer of legacy roles. No live changes, no full member-effective permission simulation; live staging required.
+
+## Live inventory findings (2026-12-09)
+The existing installer style manifest prefixes real role display names. ID-bound role appointment and retirement now accept only the canonical key or its exact known historical display name, not arbitrary renamed roles. Existing moderator/manager global masks still require separate explicit review; unexpected rights are not silently accepted.
+
+## Owner scope decision — 2026-12-09
+Preserve the existing audit and moderation category and all 17 individual audit channels, their IDs, routing, webhooks, history and ACLs. No audit consolidation or automatic deletion is in scope. Initial Archive is handled manually by the owner; do not include it in further automated cleanup. Continue role governance, verified access and user-facing interaction/design work independently. This decision supersedes any earlier proposal to consolidate audit channels or automatically remove Initial Archive.
+
+## Member-facing UI iteration
+/cylab now uses native Components V2 rather than an embed with a separate control stack. Per-user navigation remains private, selected sections are recalculated on interaction, and direct service actions are checked against current access. Observatory and Security Radar automatic publications use a source-first branded card with explicit unknown severity, without changing audit webhooks, role notifications, publishing identities, receipt behavior or previously posted messages. Live desktop/mobile visual approval still pending.
+
+## Verification readiness, read-only
+The owner-only /overeni kontrola command checks actual mapped retained public channels (including suggestions, journal and opportunities), stored Community ACLs, native onboarding protected role bypasses and aggregate member coverage. No audit or archive changes. It does not activate the production gate. The profile/role UI now honors the verification gate even via persistent welcome buttons and rechecks fresh membership before mutation; the entry guide remains accessible.
+
+## First steps UI
+The private /zacni guide and legacy welcome-panel entry button open a native Components V2 guide that distinguishes pending Discord onboarding, timed-out accounts, unverified members and eligible members. It never recommends inaccessible channels or restricted role/dashboard actions. Refresh rechecks the member and is bound to the original requester. The redundant expanded role-catalog toggle is removed because both catalogs are now identical. Existing persistent welcome controls and all audit channels are preserved.
+
+## Personal profile and role selection
+`/profil` and `/role` now use private native V2 views across selection, single-role confirmation, result, profile and return navigation. No new permissions or bulk assignments. Persistent public welcome IDs remain unchanged. Live visual testing is pending.
+
+## Control Centre integration
+Antigravity PR #40 converts the existing six administrative tabs and confirmation/subviews to native Components V2, preserving existing owner-only operations and read-only Administrator controls. Integrated with the newer personal profile, verification and Desk changes. Integration review fixes exact active catalog counts and consumes confirmation once, including cancellation. No audit channel, webhook, routing, retention policy or live server state is changed by this integration; existing management commands remain explicit owner actions. Combined CI and live desktop/mobile validation are required before release.
+
+## Actual retained verification policy
+`/overeni politika` now reads the actual retained 17-channel public scope plus Community Desk. The legacy compact parameter is accepted for command compatibility but never excludes suggestions, journal or opportunities. Policy preview/save fails closed on missing channel IDs, unrelated Community ACLs, incorrect effective entry/public visibility, bot hierarchy or unavailable/unsafe native onboarding. Saving is only allowed with both gate modes disabled; no ACL changes, role grants or production activation occur. A separate owner-approved migration and live acceptance remain required.
+
+## Self-role REST checks
+Profile role changes use raw member role IDs and raw channel overwrites from fresh REST responses, including unresolved cached subjects. Unknown roles, missing ACL snapshots, duplicate channels and mismatched identities stop the operation. A timed-out or rejected write is read back once, never blindly retried. No live role or channel changes are performed by development/tests.
+
+## Public publication integration
+Integrates Antigravity PR #41 with the newer role-governance changes. Owner-provided production screenshot on 2026-12-09 confirms previous runtime had all 10 panels attached at last check (not end-to-end testing or new candidate acceptance). Production activation of verification, Administrator removal, live acceptance and Spark remain separate gates. No changes to audit channels or audit webhook policy.
