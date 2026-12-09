@@ -25,3 +25,6 @@ Uses exported DISCORD_TOKEN or hidden prompt; no gateway, member list, messages 
 
 ## Open Lab service pause
 Owner-only `/vyzvy lab-rezim zapnuto:False potvrdit:True` pauses new laboratory requests (including old modal submissions and lab ticket intake) and approvals; existing requests, rejection, withdrawal and existing tickets remain accessible. Persisted in the existing challenges database. Default unchanged for existing installations; owner can explicitly pause. Channel visibility, directory and editorial notices are separate integration tasks. No VM provisioning change.
+
+## Organizational appointments
+Owner-only `/jmenovat clen:<member> funkce:<position>` previews the exact mapped role, global permissions and count of channel ACLs; confirmation rechecks guild ownership, member role state, bot hierarchy, and exact role/ACL fingerprint before adding the single role. Founder is an institutional identity, not server ownership. No Community, Administrator, arbitrary ACL role or automatic bundle grant. Existing roles are not removed. Further live role catalog cleanup and detailed ACL preview remain required.

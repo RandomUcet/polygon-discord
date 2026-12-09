@@ -1023,6 +1023,8 @@ INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOI
 WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE)
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
+from staff_appointments import register as register_appointments
+APPOINTMENTS=register_appointments(bot,GUILD_OBJ,ROLES,respond)
 DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel,MODERATION)
 
 CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
