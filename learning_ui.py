@@ -14,6 +14,8 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
 
     def eligible(i):
         return check_guild(i) and not i.user.bot and not i.user.pending
+    def can_mutate(i):
+        return eligible(i) and not i.user.is_timed_out()
 
     def member_role_names(member):
         return [role_by_id[r.id] for r in getattr(member,'roles',()) if r.id in role_by_id]
@@ -55,7 +57,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild,knowledge=
             ):
                 b=discord.ui.Button(label=lbl,style=sty,disabled=(cur_state==st))
                 async def act(ev,target=st):
-                    if ev.user.id!=self.uid or not eligible(ev):return await respond(ev,'Tato akce není dostupná.')
+                    if ev.user.id!=self.uid or not can_mutate(ev):return await respond(ev,'Tato akce není dostupná.')
                     try:new_st=store.set_progress(ev.user.id,self.r['id'],target)
                     except ValueError as exc:return await respond(ev,str(exc))
                     self.stop()

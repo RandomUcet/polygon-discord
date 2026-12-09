@@ -180,7 +180,15 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
         if len(items) == 2:
             items.append(v2_text('Aktuálně nemáš přístup k žádným veřejným kanálům. Dokonči vstup a pravidla nebo kontaktuj tým.'))
         items.append(v2_sep())
-        items.append(v2_text(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}'))
+        if actions.get('ask'):
+            ask_b = discord.ui.Button(label='Zeptat se CYLAB', style=discord.ButtonStyle.secondary)
+            async def _go_ask(ev, fn=actions['ask']):
+                if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
+                await fn(ev)
+            ask_b.callback = _go_ask
+            items.append(v2_section(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}', ask_b))
+        else:
+            items.append(v2_text(f'**Sleduj CYLAB**\n{OFFICIAL_LINKS}'))
     else:
         sec_title, sec_sub, accent, entries = DIRECTORY_SECTIONS[tab]
         items.append(v2_text(f'-# CYLAB  /  ROZCESTNÍK\n## {sec_title}\n-# {sec_sub}'))
@@ -197,7 +205,7 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
         # Contextual direct action buttons for the selected section
         quick = []
         if tab == 'education':
-            for lbl, key, sty in (('CYLAB Learning', 'learning', discord.ButtonStyle.primary), ('Security Radar', 'radar', discord.ButtonStyle.secondary)):
+            for lbl, key, sty in (('CYLAB Learning', 'learning', discord.ButtonStyle.primary), ('Security Radar', 'radar', discord.ButtonStyle.secondary), ('Zeptat se CYLAB', 'ask', discord.ButtonStyle.secondary)):
                 if actions.get(key):
                     b = discord.ui.Button(label=lbl, style=sty)
                     async def _cb(ev, fn=actions[key]):
@@ -292,6 +300,7 @@ def build_command_reference_view(guild, member, roles_map, actions=None, tab='me
             '**Orientace a profil**\n'
             '**/rozcestnik** — interaktivní mapa tobě dostupných kanálů\n'
             '**/cylab** — osobní přehled kurzů, výzev a aktualit\n'
+            '**/zeptat** — strukturovaný dotaz nad veřejnými znalostmi CYLAB\n'
             '**/zacni** · **/role** · **/profil** — první kroky a dobrovolné zájmové role\n\n'
             '**Vzdělávání a praxe**\n'
             '**/uceni katalog** · **/uceni cesty** · **/uceni doporuceni** — kurzy a certifikace\n'
@@ -317,9 +326,9 @@ def build_command_reference_view(guild, member, roles_map, actions=None, tab='me
             '**/moderace centrum** — souhrn fronty případů a odvolání\n'
             '**/moderace warn** · **/moderace mute** · **/moderace kick** · **/moderace ban**\n'
             '**/moderace fronta** · **/moderace detail** · **/moderace historie**\n'
-            'Kontextové menu na člena: **Moderace · přehled člena** *(pouze čtení)*\n\n'
+            'Kontextové menu na člena: **Moderace člena** *(pouze čtení)*\n\n'
             '**Ochrana a podpora**\n'
-            '**/guard fronta** · **/guard stav** — incidenty a pravidla ochrany\n'
+            '**/guard fronta** · **/guard pravidla** — incidenty a pravidla ochrany\n'
             '**/ticket-fronta** · **/desk prehled** — fronta Community Desku\n'
             '**/prehledy moderace** — pracovní přehled moderace a odvolání'
         ))
@@ -371,15 +380,40 @@ def register_moderation_context_menu(bot, guild, roles_map, moderation_store, re
     staff_ids = {roles_map[k] for k in MODERATION_STAFF if k in roles_map}
 
     def can_review(i):
-        if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False):
+        if not check_guild(i) or i.user.bot or getattr(i.user, 'pending', False) or getattr(i.user, 'is_timed_out', lambda: False)():
             return False
         if i.user.id == i.guild.owner_id:
             return True
         return bool(staff_ids & {r.id for r in i.user.roles}) and i.user.guild_permissions.moderate_members
 
+    async def verify_fresh(i):
+        if not can_review(i):
+            return False
+        if not (hasattr(i.guild, 'fetch_member') and hasattr(i.guild, 'fetch_roles')):
+            return True
+        try:
+            m = await i.guild.fetch_member(i.user.id)
+            if m.id != i.user.id or m.bot or m.pending or m.is_timed_out():
+                return False
+            if m.id == i.guild.owner_id:
+                return True
+            raw = getattr(m, '_roles', None)
+            if raw is None:
+                return False
+            rs = {r.id: r for r in await i.guild.fetch_roles()}
+            if not ({i.guild.id} | set(raw)) <= rs.keys() or not (staff_ids & set(raw)):
+                return False
+            bits = rs[i.guild.id].permissions.value
+            for rid in raw:
+                bits |= rs[rid].permissions.value
+            p = discord.Permissions(bits)
+            return p.moderate_members or p.administrator
+        except (discord.HTTPException, ValueError, TypeError, AttributeError):
+            return False
+
     @bot.tree.context_menu(name='Moderace · přehled člena', guild=guild)
     async def member_mod_overview(i: discord.Interaction, member: discord.Member):
-        if not can_review(i):
+        if not await verify_fresh(i):
             return await respond(i, 'Tento přehled je dostupný pouze pověřeným moderátorům.')
         rows = moderation_store.history(member.id)[:5]
         view = discord.ui.LayoutView(timeout=180)

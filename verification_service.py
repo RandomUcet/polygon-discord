@@ -30,6 +30,7 @@ from topology_migration import (KEEP, _norm_overwrites, effective_bits,
 from verification import ChallengeBook
 from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl, VIEW, raw_ids
 from verification_ui import VerificationUI
+from launch_gate import launch, ensure_panel
 
 LOG = logging.getLogger('cylab.verification')
 NONE = discord.AllowedMentions.none()
@@ -99,6 +100,7 @@ class VerificationStore:
                 role_id=int(d['role_id']),
                 entry_channels=frozenset(int(x) for x in d['entry_channels']),
                 community_acl=tuple((int(c), int(a), int(dn)) for c, a, dn in d['community_acl']),
+                dynamic_voice_category=d.get('dynamic_voice_category'),
             )
             p.checked_acl()
             return p
@@ -113,6 +115,7 @@ class VerificationStore:
             'role_id': policy.role_id,
             'entry_channels': sorted(policy.entry_channels),
             'community_acl': [list(x) for x in policy.community_acl],
+            'dynamic_voice_category': policy.dynamic_voice_category,
         }, ensure_ascii=False)
         now = int(time.time())
         with self.db:
@@ -171,7 +174,7 @@ def verification_panel_embed(rules_id=None, panel_id=None):
     return validate_embed(e)
 
 
-def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,*,lab_enabled=False):
+def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,*,lab_enabled=False,bot_id=None):
     """Read-only check for the actually retained public channels, not a smaller historical topology."""
     findings=[]
     community_id=role_map.get('Community')
@@ -183,7 +186,7 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
     else:
         try:check_channel_acl(channels.values(),policy)
         except (ValueError,TypeError,AttributeError):findings.append('Skutečná ACL role Community neodpovídají uložené politice.')
-    staff_ids={role_map[k] for k in MODERATION_STAFF if k in role_map}
+    staff_ids={role_map[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in role_map}
     targets={k:channel_map.get(k) for k in sorted(KEEP)}
     targets['panel']=state_map.get('panel')
     for key,cid in targets.items():
@@ -205,7 +208,7 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
         # This is deliberately conservative, not a proof of effective permissions.
         if key not in ('rules','panel'):
             conflicts=[o for o in ow if o['allow']&VIEW and (
-                o['type']=='member' or (o['type']=='role' and o['id'] not in {guild_id,community_id} and o['id'] not in staff_ids))]
+                (o['type']=='member' and o['id']!=bot_id) or (o['type']=='role' and o['id'] not in {guild_id,community_id} and o['id'] not in staff_ids))]
             if conflicts:findings.append(f'{key}: další role nebo člen má přímé VIEW_CHANNEL ({len(conflicts)}).')
         else:
             conflicts=[o for o in ow if o['deny']&VIEW and o['type']=='member']
@@ -293,6 +296,9 @@ class VerificationService:
         self.state = state_map
         self.store = store
         self.book = book or ChallengeBook()
+        self.launch_lock=asyncio.Lock()
+        self.voice=None
+        self.lab_enabled=lambda:False
         self.grant_adapter = CommunityGrant(bot, self.roles, self.active_policy)
         entry_ids = [self.channels['welcome']] if 'welcome' in self.channels else []
         self.ui = VerificationUI(
@@ -301,6 +307,7 @@ class VerificationService:
             enabled=self.is_enabled,
             grant=self._audited_grant,
             book=self.book,
+            destinations={k:self.channels[k] for k in ('directory','general') if k in self.channels},
         )
 
     def active_policy(self):
@@ -329,7 +336,7 @@ class VerificationService:
         if user.id == guild.owner_id:
             return True
         role_ids = {r.id for r in getattr(user, 'roles', ())}
-        staff_ids = {self.roles[k] for k in MODERATION_STAFF if k in self.roles}
+        staff_ids = {self.roles[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in self.roles}
         if role_ids & staff_ids:
             return True
         policy=self.store.load_policy()
@@ -461,7 +468,7 @@ class VerificationService:
                 if len(roles)!=len(role_rows) or len(channels)!=len(channel_rows):raise ValueError('Nejednoznačná inventura.')
                 smap=self.state.data['objects'] if hasattr(self.state,'data') else dict(self.state)
                 policy=self.store.load_policy()
-                findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=lab_aktivni)
+                findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=lab_aktivni,bot_id=self.bot.user.id)
                 if policy and policy.owner_id!=g.owner_id:findings.append('Uložená politika má jiného vlastníka.')
                 me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=20)
                 findings.extend(bot_grant_findings(g.id,self.roles,roles,me,self.bot.user.id))
@@ -554,12 +561,32 @@ class VerificationService:
                     ephemeral=True,allowed_mentions=NONE)
             await i.followup.send(view=self.status_view(),ephemeral=True,allowed_mentions=NONE)
 
+        @group.command(name='spustit', description='Vlastník: nastavit veřejný vstup a zapnout ověření')
+        @app_commands.describe(potvrdit='Nastavit veřejné kanály, nahradit nativní onboarding ověřovacím panelem a aktivovat')
+        async def launch_cmd(i:discord.Interaction,potvrdit:bool=False):
+            if not is_owner(i):return await respond(i,'Pouze vlastník serveru.')
+            if not potvrdit:
+                return await respond(i,'Zapne ověření, skryje komunitní kanály před neověřenými členy, ponechá pravidla a Desk a vypne nativní Discord Onboarding. Stávající členové bez Community se mohou ověřit stejným panelem. Audit a interní kanály beze změny. Potvrď pomocí potvrdit:True.')
+            await i.response.defer(ephemeral=True,thinking=True)
+            async with self.launch_lock:
+                try:
+                    async with self.grant_adapter.lock:
+                        if self.voice is not None:
+                            async with self.voice.lock:result=await launch(self,i)
+                        else:result=await launch(self,i)
+                except (ValueError,discord.HTTPException,asyncio.TimeoutError,RuntimeError,AttributeError,KeyError) as exc:
+                    LOG.warning('Verification launch failed: %s',type(exc).__name__)
+                    return await i.followup.send('Spuštění nebylo potvrzeno: '+(safe_text(str(exc),400) if isinstance(exc,ValueError) else type(exc).__name__)+'. Ověř /overeni stav; nepovažuj server za ověřený.',ephemeral=True,allowed_mentions=NONE)
+            await i.followup.send(f'Ověření je aktivní. Panel <#{result["welcome"]}> · upraveno {result["changed"]} kanálů. Členové bez Community mohou použít ověření; pravidla a Desk zůstávají dostupné.',ephemeral=True,allowed_mentions=NONE)
+
         @group.command(name='rezim', description='Vlastník: zapnout nebo vypnout ověřovací panel a příkazovou bránu')
         async def mode_cmd(i: discord.Interaction, zapnuto: bool, prikazy: bool = False, potvrdit: bool = False):
             if not is_owner(i):
                 return await respond(i, 'Pouze vlastník serveru.')
             if (zapnuto or prikazy) and self.guild_id==GUILD:
-                return await respond(i,'Produkční aktivace čeká na ověření migrace a pokrytí stávajících členů.')
+                return await launch_cmd.callback(i,potvrdit)
+            if not zapnuto and self.is_enabled() and self.guild_id==GUILD:
+                return await respond(i,'Veřejná brána je již nastavena. Pro opravu nebo obnovení použij /overeni spustit potvrdit:True. Nevypínám samotný panel, aby noví členové nezůstali bez vstupu.')
             if not potvrdit:
                 return await respond(
                     i,
@@ -577,7 +604,7 @@ class VerificationService:
         async def panel_cmd(i: discord.Interaction, potvrdit: bool = False):
             if not is_owner(i):
                 return await respond(i, 'Pouze vlastník serveru.')
-            if potvrdit and self.guild_id==GUILD:return await respond(i,'Produkční publikace ověřovacího panelu čeká na schválenou migraci.')
+
             cid = self.channels.get('welcome')
             ch = i.guild.get_channel(cid) if cid else None
             if not isinstance(ch, discord.TextChannel):
@@ -590,8 +617,11 @@ class VerificationService:
                     f'Náhled ověřovacího panelu pro {ch.mention}. Pro odeslání spusť znovu s `potvrdit:True`.',
                     embed=e, ephemeral=True, allowed_mentions=NONE,
                 )
-            m = await asyncio.wait_for(ch.send(embed=e, view=self.panel_view(), allowed_mentions=NONE), timeout=15)
-            await respond(i, f'Ověřovací panel byl publikován v {ch.mention} (ID zprávy `{m.id}`).')
+            await i.response.defer(ephemeral=True,thinking=True)
+            async with self.launch_lock:
+                try:m=await ensure_panel(self,ch)
+                except (ValueError,discord.HTTPException,asyncio.TimeoutError) as exc:return await respond(i,'Panel nelze potvrdit: '+safe_text(str(exc),180))
+            await respond(i, f'Ověřovací panel je v {ch.mention} (ID zprávy `{m.id}`).')
 
         self.bot.tree.add_command(group, guild=guild_obj)
         return group

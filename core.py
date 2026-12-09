@@ -26,11 +26,11 @@ PUBLISH = {
     'brief': ('CYLAB / Brief', 0x313131, ('ACL · Editorial', 'Community Manager', 'Administrator')),
     'security': ('CYLAB / Security Radar', 0xAB400D, ('ACL · Editorial', 'Community Manager', 'Administrator')),
     'events': ('CYLAB / Events', 0xE15C19, ('Events Team', 'Community Manager', 'Administrator')),
-    'news': ('CYLAB / Bulletin', 0xE15C19, ('ACL · Editorial', 'Community Manager', 'Administrator')),
+    'news': ('CYLAB / Bulletin', 0xE15C19, ('Directorate', 'ACL · Editorial', 'Community Manager', 'Administrator')),
     'journal': ('CYLAB / Lab Journal', 0x313131, ('Infrastructure', 'ACL · Editorial', 'Administrator')),
     'labaccess': ('CYLAB / Open Lab', 0x313131, ('Infrastructure', 'Administrator')),
 }
-ROLE_KEYS = set(STAFF) | set(MODERATION_STAFF) | {n for k in REQUIRED_PUBLISH for n in PUBLISH[k][2]} | {'Infrastructure'}
+ROLE_KEYS = set(STAFF) | set(MODERATION_STAFF) | {'ACL · Editorial', 'Events Team', 'Infrastructure'}
 CHANNEL_KEYS = {'feedback', 'general', 'rules', 'directory', 'help', *REQUIRED_PUBLISH}
 TOPIC = 'POLYGON-TICKET:v1:'
 TICKET_TYPES = {'support':'Pomoc a dotazy','safety':'Bezpečnost a moderace','collab':'Spolupráce','lab':'Laboratoř a přístup'}

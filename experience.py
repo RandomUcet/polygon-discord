@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from urllib.parse import urlsplit
 
-VERSION='3.0.1-rc.1'
+VERSION='3.1.6'
 @dataclass(frozen=True)
 class Service:
     title: str

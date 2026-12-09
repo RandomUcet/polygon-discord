@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory() as tmp:
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
         expected={'cylab','polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','redakcni-upravit','redakcni-overit','znalosti','uceni','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard','jmenovat','rozcestnik','identita','overeni'}
         assert expected <= commands, expected-commands
+        assert bot.bot.tree.get_command('overeni',guild=bot.GUILD_OBJ).get_command('spustit') is not None
+        assert 'spark' in commands
         assert {p.name for p in bot.bot.tree.get_command('ticket-fronta',guild=bot.GUILD_OBJ).parameters}=={'strana','stav','moje'}
         for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel(),bot.ChallengePanel.ForumView(),bot.KnowledgePanel(),bot.OpportunitiesPanel(),bot.OpenLabPanel(),bot.RulesPanel(),bot.DirectoryPanel(),bot.VERIFICATION.panel_view()):
             assert view.is_persistent(), type(view).__name__
@@ -70,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
         assert {c.name for c in challenges.commands}=={'pripravit','upravit','schvalit','prehled','trasy','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost','lab','lab-rezim','startovni-balicek','procvicit','trenink','pokrok','forum','forum-pripojit'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'centrum','panely-obnovit','inicializovat-panely','panel-pripojit','vydavatel-pripojit','kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
+        assert {c.name for c in system.commands}=={'centrum','role-prava','panely-obnovit','inicializovat-panely','panel-pripojit','vydavatel-pripojit','kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)

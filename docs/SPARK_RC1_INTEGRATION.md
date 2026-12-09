@@ -1,0 +1,3 @@
+# Spark integration on CYLAB 3.0.1-rc.1
+
+New independent development branch, not deployed. Retains the exact RC1 public publication templates and role/permission fixes. Spark source files are carried forward from PR #37; automatic public publications and public news reader deliberately remain source-only. Cached AI editorial suggestions are available privately only while the environment and owner mode enable Spark; human independent editorial approval remains required. Spark starts disabled by default, uses existing editorial SQLite database and shared CYRIS admission broker. Previous staging review is historical, not evidence for the current candidate. Full CI and physical broker testing required. Audit channels and production state untouched.

@@ -65,3 +65,13 @@ class VerificationUITests(unittest.IsolatedAsyncioTestCase):
         submit=self.interaction();await modal.on_submit(submit)
         self.assertIn('není ověřen',submit.followup.send.call_args.args[0])
         await modal.on_submit(self.interaction());grant.assert_awaited_once()
+
+    async def test_success_includes_direct_community_links(self):
+        grant=AsyncMock(return_value='granted')
+        ui=VerificationUI(1,{7},enabled=lambda:True,grant=grant,destinations={'directory':8,'general':9})
+        i=self.interaction();await ui.open(i);modal=i.response.send_modal.call_args.args[0]
+        modal.answer._value=modal.challenge.code;modal.ack._value='ANO'
+        submit=self.interaction();await modal.on_submit(submit)
+        view=submit.followup.send.call_args.kwargs['view']
+        self.assertEqual([x.url for x in view.children],['https://discord.com/channels/1/8','https://discord.com/channels/1/9'])
+        self.assertTrue(submit.followup.send.call_args.kwargs['ephemeral'])

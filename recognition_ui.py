@@ -4,18 +4,27 @@ from discord import app_commands
 from recognition import SOURCE_KEYS,FORUM_SOURCE_KEYS,LEGACY_SOURCE_KEYS,THRESHOLD,parse_link
 from design import GOLD,validate_embed
 
-def register(bot,guild,roles,channels,store,embed,respond,check_guild):
+def register(bot,guild,roles,channels,store,embed,respond,check_guild,*,member_guild_ok=None):
     group=app_commands.Group(name='oceneni',description='Starboard: hodnotné příspěvky komunity')
     none=discord.AllowedMentions.none()
+    base_guild_ok=member_guild_ok or check_guild
     text_sources={channels[k] for k in (*SOURCE_KEYS,*LEGACY_SOURCE_KEYS) if k in channels}
     forum_sources={channels[k] for k in FORUM_SOURCE_KEYS if k in channels}
     team={roles[k] for k in ('Administrator','Moderator','Community Manager') if k in roles}
     def eligible(i):
         return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending and not i.user.is_timed_out()
-    def staff(i):return eligible(i) and (i.user.id==i.guild.owner_id or bool(team & {r.id for r in i.user.roles}))
+    def staff(i):return base_guild_ok(i) and bot.installed and not i.user.bot and not i.user.pending and not i.user.is_timed_out() and (i.user.id==i.guild.owner_id or bool(team & {r.id for r in i.user.roles}))
     async def current_staff(i):
         member=await i.guild.fetch_member(i.user.id)
-        return not member.bot and not member.pending and not member.is_timed_out() and (member.id==i.guild.owner_id or bool(team & {r.id for r in member.roles}))
+        if member.id!=i.user.id or member.bot or member.pending or member.is_timed_out():return False
+        raw=getattr(member,'_roles',None)
+        role_ids=set(raw) if raw is not None else {r.id for r in member.roles}
+        if hasattr(bot,'fetch_guild'):
+            try:
+                fresh=await bot.fetch_guild(i.guild.id)
+                if fresh.id!=guild.id or fresh.owner_id!=i.guild.owner_id:return False
+            except (discord.HTTPException,AttributeError):return False
+        return member.id==i.guild.owner_id or bool(team & role_ids)
     async def ack(i):
         if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
     async def source(i,cid,mid,author=None,cache=None):
@@ -140,7 +149,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         store.unvote(cislo,i.user.id);await respond(i,'Případná vlastní nominace byla odebrána.')
     @group.command(name='souhlas',description='Autor povolí nebo odmítne zveřejnění odkazu')
     async def consent(i:discord.Interaction,cislo:int,povolit:bool):
-        if not check_guild(i) or i.user.bot or (povolit and not eligible(i)):return await respond(i,'Volba není dostupná.')
+        if not base_guild_ok(i) or i.user.bot or (povolit and not eligible(i)):return await respond(i,'Volba není dostupná.')
         await ack(i)
         try:
             r=store.get(cislo)

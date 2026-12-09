@@ -1,8 +1,4 @@
-"""Transport for CYLAB verification, deliberately not wired to production yet.
-
-The eventual integration must supply an owner-enabled, fresh-REST role grant
-adapter. Never infer authorization from a display name or a successful quiz.
-"""
+"""CYLAB verification interaction transport; a code is anti-spam friction, not identity proof."""
 import asyncio,logging
 import discord
 from verification import ChallengeBook
@@ -11,15 +7,25 @@ LOG=logging.getLogger('cylab.verification')
 NONE=discord.AllowedMentions.none()
 
 class VerificationUI:
-    def __init__(self,guild_id,entry_channel_ids,*,enabled,grant,book=None):
+    def __init__(self,guild_id,entry_channel_ids,*,enabled,grant,book=None,destinations=None):
         self.guild_id=guild_id;self.entry_channel_ids=frozenset(entry_channel_ids)
         self.enabled=enabled;self.grant=grant;self.book=book or ChallengeBook()
+        self.destinations=dict(destinations or {})
     def eligible(self,i):
         return (i.guild is not None and i.guild.id==self.guild_id and i.channel_id in self.entry_channel_ids
                 and not i.user.bot and not i.user.pending and not i.user.is_timed_out())
     async def reply(self,i,text):
         if i.response.is_done():await i.followup.send(text,ephemeral=True,allowed_mentions=NONE)
         else:await i.response.send_message(text,ephemeral=True,allowed_mentions=NONE)
+    async def complete(self,i):
+        links=discord.ui.View(timeout=180)
+        for key,label in (('directory','Rozcestník CYLAB'),('general','Komunita')):
+            cid=self.destinations.get(key)
+            if cid:
+                links.add_item(discord.ui.Button(label=label,url=f'https://discord.com/channels/{self.guild_id}/{cid}'))
+        text='**Ověření dokončeno. Vítej v CYLAB!**\nKomunitní kanály jsou nyní dostupné. Zájmy a odběry si nastav přes `/role`.'
+        if links.children:await i.followup.send(text,view=links,ephemeral=True,allowed_mentions=NONE)
+        else:await self.reply(i,text)
     async def open(self,i):
         if not self.eligible(i) or not self.enabled():
             return await self.reply(i,'Ověření není nyní dostupné. Dokonči pravidla Discordu nebo kontaktuj podporu.')
@@ -52,10 +58,10 @@ class VerificationModal(discord.ui.Modal):
         try:
             # Adapter must re-read membership, gate policy, native onboarding
             # and target role; perform only idempotent grant and verify readback.
-            result=await asyncio.wait_for(s.grant(i),timeout=25)
+            result=await asyncio.wait_for(s.grant(i),timeout=150)
         except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError,AttributeError,KeyError):
             LOG.warning('Verification grant not verified')
             return await s.reply(i,'Přístup se nepodařilo ověřit. Zkontroluj své role nebo kontaktuj podporu.')
         if result not in ('granted','already_verified'):
             return await s.reply(i,'Přístup zatím není ověřen. Kontaktuj podporu.')
-        await s.reply(i,'Ověření dokončeno. Vítej v CYLAB! Zájmy a odběry si nastav přes /role.')
+        await s.complete(i)

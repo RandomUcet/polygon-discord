@@ -24,7 +24,9 @@ from identity import IdentityStore, IdentityService, ProfileCatalog, health_stat
 from identity_ui import register as register_identity
 from worker_health_ui import register as register_worker_health
 from navigator_ui import register as register_navigator, safe_ticket_panel, register_control_centre
-from directory_ui import register as register_directory
+from directory_ui import register as register_directory, visible_public_channels
+from spark import SparkStore, SparkIntelligence
+from spark_ui import register as register_spark
 from verification_service import VerificationStore, VerificationService
 from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
@@ -118,6 +120,7 @@ class CYLAB(discord.Client):
             if NOTIFICATIONS.enabled and not notification_worker.is_running():notification_worker.start()
             if not voice_worker.is_running():voice_worker.start()
             if OBSERVATORY.enabled and not observatory_worker.is_running():observatory_worker.start()
+            if SPARK.is_background_active() and not spark_worker.is_running():spark_worker.start()
             if not editorial_worker.is_running():
                 ARTICLES.recover();editorial_worker.start()
         except Exception:
@@ -159,7 +162,7 @@ class CYLAB(discord.Client):
     async def on_member_join(self, member):
         if AUDIT_MEMBERS:AUDIT.member_event(member,'member_join')
         await GUARD.join_with_attribution(member)
-        if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed:return
+        if not WELCOME or member.guild.id!=GUILD_ID or member.bot or not self.installed or VERIFICATION.is_enabled():return
         try:
             ch=member.guild.get_channel(CHANNELS['general'])
             if isinstance(ch,discord.TextChannel):
@@ -377,7 +380,7 @@ async def audit(g,text):
 
 def readable_ticket(i):
     parents={STATE.get('cases'),STATE.get('cases_archive')}-{None}
-    if not check_guild(i) or not bot.installed or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id not in parents:return False
+    if not check_guild(i) or not bot.installed or i.user.bot or getattr(i.user,'pending',False) or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id not in parents:return False
     data=parse_ticket(i.channel.topic)
     if not data:return False
     try:extra=CASES.route(i.channel_id,data[1],ROLES,allow_pending=True)
@@ -385,7 +388,7 @@ def readable_ticket(i):
     return data[0]==i.user.id or is_staff(i) or bool(extra & {r.id for r in i.user.roles})
 
 def closable(i):
-    if not check_guild(i) or not bot.installed or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id!=STATE.get('cases'):return False
+    if not check_guild(i) or not bot.installed or i.user.bot or getattr(i.user,'pending',False) or i.user.is_timed_out() or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id!=STATE.get('cases'):return False
     data=parse_ticket(i.channel.topic)
     if not data or CASES.phase(i.channel_id)!='open':return False
     try:extra=CASES.route(i.channel_id,data[1],ROLES)
@@ -584,7 +587,7 @@ async def ticket_close(i:discord.Interaction):
 @bot.tree.command(name='publikovat',description='Připravit příspěvek k nezávislému redakčnímu schválení',guild=GUILD_OBJ)
 @app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str,zdroj:str=''):
-    if not check_guild(i) or not bot.installed:return await respond(i,'Služba není dostupná.')
+    if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Služba není dostupná.')
     key=kanal.value
     if key not in PUBLISH:return await respond(i,'Neplatná služba.')
     if not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Nemáš redakční oprávnění pro tuto službu.')
@@ -664,7 +667,7 @@ class ArticleForm(discord.ui.Modal):
 @app_commands.choices(sluzba=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def editorial(i:discord.Interaction,sluzba:app_commands.Choice[str]):
     key=sluzba.value
-    if not check_guild(i) or not bot.installed or key not in PUBLISH or not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Tato redakční služba není pro tvou roli dostupná.')
+    if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out() or key not in PUBLISH or not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Tato redakční služba není pro tvou roli dostupná.')
     if key=='labaccess' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Nová oznámení pro Open Lab nelze připravit.')
     await i.response.send_modal(ArticleForm(key))
 
@@ -1053,7 +1056,7 @@ async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
 
 @bot.tree.command(name='redakcni-overit',description='Vlastník: ověřit doručenou zprávu nebo uzavřít neodeslaný blokovaný článek',guild=GUILD_OBJ)
 async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str='',potvrdit:bool=False,neodeslano:bool=False):
-    if not check_guild(i) or not bot.installed or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+    if not check_guild(i) or not bot.installed or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
     await i.response.defer(ephemeral=True,thinking=True)
     try:
         r=ARTICLES.get(cislo)
@@ -1122,6 +1125,10 @@ DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_gui
 CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_verified)
 
 VOICE=DynamicVoice(bot,GUILD_OBJ,STATE,VOICE_ROOMS,embed,respond,check_verified)
+VERIFICATION.voice=VOICE
+VERIFICATION.lab_enabled=CHALLENGES.lab_enabled
+VOICE.member_verified=VERIFICATION.member_verified
+VOICE.verification_role=lambda: (p.role_id if (p:=VERIFICATION.active_policy()) and p.dynamic_voice_category else None)
 VOICE.register()
 
 @tasks.loop(seconds=30)
@@ -1133,17 +1140,25 @@ EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,emb
 OPPORTUNITIES=Opportunities(EVENTS)
 OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_verified)
 
+CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_verified)
+LEARNING=Learning(CHALLENGES)
+LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_verified,knowledge=KNOWLEDGE)
+
 OBSERVATORY_STORE=Observatory(ARTICLES)
-OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_verified,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
+SPARK_STORE=SparkStore(ARTICLES)
+SPARK=SparkIntelligence(SPARK_STORE,sources={'learning':LEARNING,'knowledge':KNOWLEDGE,'challenges':CHALLENGES,'events':EVENTS,'opportunities':OPPORTUNITIES,'lab_enabled':CHALLENGES.lab_enabled})
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_verified,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS,spark=SPARK)
 OBSERVATORY.register()
 
 @tasks.loop(minutes=30)
 async def observatory_worker():
     if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
 
-CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_verified)
-LEARNING=Learning(CHALLENGES)
-LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_verified,knowledge=KNOWLEDGE)
+
+@tasks.loop(minutes=5)
+async def spark_worker():
+    if bot.installed and SPARK.is_background_active():
+        await HEALTH.run('spark',lambda:SPARK.run_background_cycle(OBSERVATORY_STORE))
 
 NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_verified,lambda:OBSERVATORY.enabled,actions={
     'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
@@ -1154,6 +1169,7 @@ NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,ch
     'recommend':lambda i:LEARNING_UI['recommend'](i),
     'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
     'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+    'ask':lambda i:SPARK_GROUP.open_ask_modal(i),
 },content={
     'learning':LEARNING,'challenges':CHALLENGES,'events':EVENTS,
     'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY_STORE,'knowledge':KNOWLEDGE,
@@ -1168,14 +1184,45 @@ DIRECTORY_OPEN=register_directory(bot,GUILD_OBJ,CHANNELS,STATE,respond,check_ver
     'navigator':lambda i:NAVIGATOR(i),
     'lab':lambda i:begin_ticket(i,'lab'),
     'ticket':lambda i:begin_ticket(i,'support'),
+    'ask':lambda i:SPARK_GROUP.open_ask_modal(i),
 },lab_enabled=CHALLENGES.lab_enabled,roles_map=ROLES)
+
+async def sync_spark_worker():
+    active=SPARK.is_background_active()
+    HEALTH.cycles['spark'].enabled=active
+    if active and bot.installed and not spark_worker.is_running():
+        spark_worker.start()
+    elif not active and spark_worker.is_running():
+        await stop_workers([spark_worker])
+
+def spark_allowed_actions(g,m):
+    vis=visible_public_channels(g,m,CHANNELS,STATE.data['objects'],lab_enabled=CHALLENGES.lab_enabled)
+    allowed={'directory','learning','ticket'}
+    if 'challenges' in vis:allowed.add('challenges')
+    if 'security' in vis:allowed.add('radar')
+    if 'events' in vis:allowed.add('events')
+    if 'opportunities' in vis:allowed.add('opportunities')
+    return allowed
+
+SPARK_OPS_CTX={'intelligence':INTELLIGENCE}
+SPARK_GROUP=register_spark(bot,GUILD_OBJ,SPARK,OBSERVATORY_STORE,respond,check_verified,actions={
+    'directory':lambda i:DIRECTORY_OPEN(i),
+    'learning':lambda i:LEARNING_UI['open'](i),
+    'challenges':lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i),
+    'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
+    'events':lambda i:bot.tree.get_command('akce',guild=GUILD_OBJ).get_command('prehled').callback(i),
+    'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+    'ticket':lambda i:begin_ticket(i,'support'),
+},visible_channels_fn=lambda g,m:', '.join(
+    f'#{c.name}' for c in visible_public_channels(g,m,CHANNELS,STATE.data['objects'],lab_enabled=CHALLENGES.lab_enabled).values()
+),sync_worker_fn=sync_spark_worker,ops_context=SPARK_OPS_CTX,owner_check_guild=check_guild,allowed_actions_fn=spark_allowed_actions)
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
 RECOGNITION=Recognition(CULTURE)
-register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_guild)
+register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_verified,member_guild_ok=check_guild)
 
-register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_guild,ROLES)
+register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_verified,ROLES,owner_check_guild=check_guild)
 DIGESTS=Digests(CULTURE)
 DIGESTS.recover()
 DIGEST_SERVICE=DigestService(bot,GUILD_OBJ,DIGESTS,INTELLIGENCE,embed,respond,check_guild)
@@ -1191,7 +1238,7 @@ async def gateway_worker():
 NOTICES=Notices(EVENTS)
 NOTICES.recover()
 NOTIFICATIONS=NotificationService(bot,GUILD_OBJ,CHANNELS.get('events'),NOTICES,os.environ.get('POLYGON_EVENT_DM','0')=='1')
-NOTIFICATIONS.register(embed,respond,check_guild)
+NOTIFICATIONS.register(embed,respond,check_guild,member_verified=check_verified)
 
 @tasks.loop(seconds=30)
 async def notification_worker():
@@ -1236,11 +1283,12 @@ async def digest_worker():
     if g is not None and bot.is_ready() and not g.unavailable:await HEALTH.run('digest',lambda:DIGEST_SERVICE.collect(g))
 
 HEALTH=WorkerHealth()
-WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
+WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'spark':spark_worker,'notifications':notification_worker}
 for name,interval,enabled in (
     ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,has_legacy_stats()),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
-    ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
+    ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('spark',300,SPARK.is_background_active()),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
+SPARK_OPS_CTX.update({'health':HEALTH,'workers':WORKERS})
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
 IDENTITY=IdentityService(bot,GUILD_ID,IdentityStore(EVENTS.db,GUILD_ID),
     ProfileCatalog(Path(__file__).resolve().parent/'assets'/'brand',os.environ.get('CYLAB_IDENTITY_CONFIG')))
@@ -1587,6 +1635,7 @@ CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
     'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
     'learning':LEARNING,'knowledge':KNOWLEDGE,'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY,'channels':CHANNELS,
+    'spark':SPARK,'open_spark_admin':lambda i:SPARK_GROUP.open_spark_admin(i),
     'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,'publishers':PUBLISHERS,'rules_preview':rules_embed,'rules_publish':publish_rules,
     'flags':lambda:{
         'Uvítání nových členů':WELCOME,
@@ -1596,6 +1645,9 @@ CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
         'Soukromá upozornění na akce':NOTIFICATIONS.enabled,
     },
 },embed,respond,check_guild,sync_all_panels)
+
+from role_permissions import register as register_role_permissions
+register_role_permissions(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,VERIFICATION,respond)
 
 @bot.tree.error
 async def error(i,err):

@@ -171,6 +171,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             button.callback=cb;buttons.append(button)
         if key=='start':
             if 'learn' in sections:add_action('Studovat','learning','learn',discord.ButtonStyle.primary)
+            add_action('Zeptat se CYLAB','ask','start')
             add_action('Můj profil','profile','start')
             add_action('Zájmy a odběry','roles','start')
         elif key=='learn':
@@ -438,6 +439,14 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
         root=Path(data_dir)
         sizes=[f"`{name}` {p.stat().st_size/1024:.0f} KiB" for name in DATABASES if (p:=root/name).exists()]
         if sizes:blocks.append('**Lokální úložiště**\n'+' · '.join(sizes))
+        if deps.get('spark'):
+            scfg=deps['spark'].effective_config()
+            idx=scfg.get('index') or {}
+            blocks.append(
+                '**Spark Intelligence**\n'
+                f"Stav: {status_badge('ok' if scfg['enabled'] else 'off',scfg['broker_state'])} · "
+                f"Index: **{idx.get('embedded',0)}/{idx.get('total',0)}** · Rozpočet: **{scfg['calls_today']}/{scfg['daily_budget']}**"
+            )
         return ('DIAGNOSTIKA','Diagnostika a obnova',f'Smyčky, rozpracované operace a úložiště · {scope}',blocks,GRAPHITE)
 
     class ConfirmOp(discord.ui.LayoutView):
@@ -1007,6 +1016,14 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
                         self.stop()
                         await i.edit_original_response(view=ControlView(self.uid,'workers',lvl,notice='Spuštěny smyčky: '+', '.join(started) if started else 'Všechny povolené smyčky již běží.'),allowed_mentions=none)
                     rst.callback=rst_cb;row1.append(rst)
+                if deps.get('open_spark_admin'):
+                    spb=discord.ui.Button(label='Spark Intelligence',style=discord.ButtonStyle.secondary)
+                    async def spb_cb(i):
+                        if i.user.id!=self.uid:return await respond(i,'Tento panel není dostupný.')
+                        lvl=await verify_operator(i,owner_only=True)
+                        if lvl!='owner':return await respond(i,'Pouze vlastník serveru.')
+                        await deps['open_spark_admin'](i)
+                    spb.callback=spb_cb;row1.append(spb)
                 unc=deps['audit_store'].uncertain_rows(15)
                 if unc:
                     usel=discord.ui.Select(placeholder='Uzavřít neověřený auditní záznam…',options=[
@@ -1046,7 +1063,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
 
     @group.command(name='panely-obnovit',description='Vlastník: znovu ověřit a připojit spravované vstupní panely bez restartu')
     async def repair_panels(i:discord.Interaction,potvrdit:bool=False):
-        if not check_guild(i) or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+        if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
         if not potvrdit:return await respond(i,'Znovu ověří spravované vstupní panely. Vlastní úpravy a neznámé zprávy zachová. Potvrď potvrdit:true.')
         lvl=await verify_operator(i,owner_only=True)
         if lvl!='owner':return await respond(i,'Oprávnění vlastníka nelze ověřit.')
@@ -1057,7 +1074,7 @@ def register_control_centre(bot,guild,roles,data_dir,deps,embed,respond,check_gu
 
     @group.command(name='inicializovat-panely',description='Vlastník: doplnit chybějící ovládací panely do stávajících kanálů')
     async def initialize_panels(i:discord.Interaction,potvrdit:bool=False):
-        if not check_guild(i) or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+        if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
         if not potvrdit:return await respond(i,'Vytvoří chybějící ovládání bez odstranění původních zpráv. Použij potvrdit:true.')
         lvl=await verify_operator(i,owner_only=True)
         if lvl!='owner':return await respond(i,'Oprávnění vlastníka nelze ověřit.')

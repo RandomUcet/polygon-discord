@@ -3,7 +3,7 @@
 Not a stable release approval. A verified backup, successful offline rehearsal,
 fresh REST preflight and typed owner/operator confirmation are mandatory.
 """
-import argparse,asyncio,getpass,logging,os,sys,signal,subprocess,re
+import argparse,asyncio,getpass,logging,os,sys,signal,subprocess,re,tempfile,time
 import discord
 from pathlib import Path
 from core import GUILD,PUBLISH,snowflake
@@ -12,7 +12,10 @@ from runtime_lock import exclusive_runtime
 from prepare_upgrade import verify_candidate
 
 PUBLISH_KEYS=set(PUBLISH)
-PUBLISH_MISSING={'send_messages','embed_links','attach_files'}
+PUBLISH_MISSING={'view_channel','send_messages','read_message_history','embed_links','attach_files'}
+# These findings are a projection with Administrator stripped, not current
+# access. Only the existing explicitly mapped publishing destinations qualify;
+# missing objects, privacy, role hierarchy and other findings remain blocking.
 PAUSED_LAB_MISSING={'view_channel','send_messages','read_message_history','embed_links','attach_files'}
 
 # CYLAB LIVE stats channels (live/members/online) are retired in favor of Identity & Presence.
@@ -97,15 +100,40 @@ async def serve(bot,token):
     finally:
         for sig in signals:loop.remove_signal_handler(sig)
 
+def prepare_once(installer,data,guild,work):
+    """One durable backup; disposable rehearsal lives in the caller's temp directory."""
+    from recovery import backup
+    from prepare_upgrade import prepare
+    installer,data=Path(installer).resolve(),Path(data).resolve()
+    if snowflake(guild)!=GUILD:raise ValueError('Nesprávný produkční server.')
+    validate_installer(installer,guild);validate_state(data/'state.json',guild)
+    root=data.parent/'backups'
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    snapshot=root/('upgrade-'+time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
+    rehearsal=Path(work)/'rehearsal'
+    backup(data,installer,guild,snapshot)
+    prepare(snapshot,rehearsal,guild)
+    print('Záloha: '+str(snapshot),flush=True)
+    return snapshot,rehearsal
+
 def main():
     p=argparse.ArgumentParser(description='CYLAB – kontrolované živé ověření existujícího serveru')
-    for key in ('installer','data','snapshot','rehearsal'):p.add_argument('--'+key,type=Path,required=True)
+    for key in ('installer','data'):p.add_argument('--'+key,type=Path,required=True)
+    for key in ('snapshot','rehearsal'):p.add_argument('--'+key,type=Path)
+    p.add_argument('--upgrade',action='store_true',help='Automaticky připraví jedinou zálohu a dočasnou offline zkoušku.')
     p.add_argument('--guild',type=int,required=True);p.add_argument('--confirm-guild',type=int,required=True)
     p.add_argument('--service',action='store_true',help='Výslovně schválený provoz bez interaktivního zadání; vyžaduje token z prostředí.')
     p.add_argument('--approved-commit',help='Úplný schválený Git SHA pro provoz služby.')
     a=p.parse_args()
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+    temporary=None
     try:
+        if a.upgrade:
+            if a.snapshot or a.rehearsal or a.guild!=GUILD or a.confirm_guild!=GUILD:raise ValueError('Upgrade vyžaduje správné potvrzení serveru a žádné ruční snapshot/rehearsal parametry.')
+            if a.service:verify_revision(a.approved_commit)
+            temporary=tempfile.TemporaryDirectory(prefix='cylab-rehearsal-')
+            a.snapshot,a.rehearsal=prepare_once(a.installer,a.data,a.guild,temporary.name)
+        elif not a.snapshot or not a.rehearsal:raise ValueError('Použij --upgrade nebo existující snapshot a rehearsal.')
         args=(a.guild,a.confirm_guild,a.installer,a.data,a.snapshot,a.rehearsal,a.service)
         gid,installer,data,snapshot=validate_target(*args)
         if a.service:
@@ -135,5 +163,8 @@ def main():
         p.exit(1,'LIVE START FAILED: '+type(exc).__name__+'\n')
     except (ValueError,RuntimeError,OSError,KeyError,TypeError) as exc:
         p.exit(1,'LIVE START FAILED: '+str(exc)+'\n')
+
+    finally:
+        if temporary is not None:temporary.cleanup()
 
 if __name__=='__main__':main()
