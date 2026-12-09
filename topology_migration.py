@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import tempfile
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 import discord
@@ -1366,6 +1367,51 @@ async def _edit_onboarding(guild, state_dict, reason):
     ), timeout=20)
 
 
+# Let discord.py obey route/global rate limits. A timed-out write is still
+# ambiguous; stop and read back, never blindly retry a mutation.
+MIGRATION_READ_TIMEOUT=90
+MIGRATION_WRITE_TIMEOUT=660
+
+def validate_presentation_resume(original,plan,roles,channels,expected_hash):
+    """Continue only original not-yet-applied operations, never expand scope."""
+    if (original.get('version')!=2 or original.get('presentation_only') is not True
+        or original.get('guild')!=plan['guild'] or original.get('stage')!='stage1'
+        or original.get('compact') is not True or original.get('lab_enabled')!=plan['lab_enabled']
+        or original.get('plan_hash')!=expected_hash or original.get('onboarding') or original.get('tags')
+        or not plan.get('presentation_only')):
+        raise ValueError('Původní záloha nebo schválený hash neodpovídají omezené migraci.')
+    pending={}
+    after_acls={x['id']:x['after_overwrites'] for x in original['channels']}
+    before_acls={x['id']:x['before_overwrites'] for x in original['channels']}
+    for old_key,new_key in (('roles','role_changes'),('role_colors','role_color_changes'),
+                            ('channels','channel_changes'),('style','style_changes')):
+        remaining=[]
+        seen=set()
+        for row in original[old_key]:
+            rid=row['id']
+            if rid in seen:raise ValueError('Duplicitní objekt v původní záloze.')
+            seen.add(rid)
+            obj=(roles if old_key in ('roles','role_colors') else channels).get(rid)
+            if obj is None:raise ValueError(f'Chybí původní objekt {old_key}/{rid}.')
+            if old_key=='roles':
+                actual,before,after=obj.permissions.value,row['before_mask'],row['after_mask']
+            elif old_key=='role_colors':
+                actual,before,after=obj.color.value,row['before_color'],row['after_color']
+            elif old_key=='channels':
+                actual,before,after=_norm_overwrites(obj),row['before_overwrites'],row['after_overwrites']
+            else:
+                actual,before,after=obj.name,row['before_name'],row['after_name']
+                acl=_norm_overwrites(obj)
+                if acl not in (row['acl'],before_acls.get(rid,row['acl']),after_acls.get(rid,row['acl'])):
+                    raise ValueError(f'ACL přejmenovávaného objektu se změnilo: {rid}.')
+            if actual==after:continue
+            if actual!=before:raise ValueError(f'Odchylka od původního plánu: {old_key}/{rid}.')
+            remaining.append(row)
+        if remaining!=plan[new_key]:
+            raise ValueError(f'Zbývající plán neodpovídá původní záloze: {old_key}.')
+        pending[old_key]=len(remaining)
+    return pending
+
 async def apply_migration(
     guild,
     actor_id,
@@ -1387,17 +1433,18 @@ async def apply_migration(
     include_role_colors=False,
     include_channel_style=False,
     presentation_only=False,
+    resume_from=None,
 ):
     """Owner-only, fresh-state validated, backup-first migration executor with readback verification."""
     # Stage 2 requires explicit verification runtime activation AND existing-member review!
     if stage == 'stage2' and not verification_active:
         raise ValueError('Ověřovací brána zatím není aktivována v runtime; fáze 2 je pouze náhled.')
     # 1. Fresh guild / owner / role / channel / onboarding snapshot.
-    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
-    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=MIGRATION_READ_TIMEOUT)}
+    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=MIGRATION_READ_TIMEOUT)}
     if int(actor_id) != int(guild.owner_id):
         raise PermissionError('Migraci topologie a oprávnění může provést pouze vlastník serveru.')
-    me = await asyncio.wait_for(guild.fetch_member(bot_id), timeout=10)
+    me = await asyncio.wait_for(guild.fetch_member(bot_id), timeout=MIGRATION_READ_TIMEOUT)
     bot_role_ids = getattr(me, '_roles', None) or [r.id for r in getattr(me, 'roles', ())]
     bot_top = max((fresh_roles[rid].position for rid in bot_role_ids if rid in fresh_roles), default=0)
     onboarding = await _fetch_onboarding_safe(guild)
@@ -1425,7 +1472,13 @@ async def apply_migration(
         raise ValueError('Migrace je blokována: ' + '; '.join(plan['blockers']))
     if plan['onboarding']['changes'] and (not apply_onboarding or not _has_exact_onboarding_writer(guild)):
         raise ValueError('Nejprve je nutné bezpečně sjednotit nativní onboarding. Žádné změny nebyly provedeny.')
-    if plan['plan_hash'] != expected_plan_hash:
+    if resume_from is not None:
+        if not presentation_only or Path(resume_from).resolve()==Path(backup_path).resolve():
+            raise ValueError('Pokračování vyžaduje původní a samostatnou novou zálohu.')
+        original=json.loads(Path(resume_from).read_text(encoding='utf-8'))
+        remaining=validate_presentation_resume(original,plan,fresh_roles,fresh_channels,expected_plan_hash)
+        print('Pokračování původní migrace: '+json.dumps(remaining,ensure_ascii=False),file=sys.stderr,flush=True)
+    elif plan['plan_hash'] != expected_plan_hash:
         raise ValueError('Stav serveru se od náhledu změnil (nesouhlasí plan_hash). Vytvoř nový náhled.')
     if plan['changes_count'] == 0:
         return {'status': 'already_current', 'plan_hash': plan['plan_hash'], 'applied': 0, 'backup': None}
@@ -1434,6 +1487,7 @@ async def apply_migration(
     backup = {
         'version': 2,
         'presentation_only':bool(presentation_only),
+        'resume_of':expected_plan_hash if resume_from is not None else None,
         'guild': guild.id,
         'stage': stage,
         'compact': bool(compact),
@@ -1460,6 +1514,7 @@ async def apply_migration(
         if apply_onboarding and plan['onboarding']['changes']:
             step = {'kind': 'onboarding', 'status': 'pending'}
             backup['steps'].append(step)
+            print('Migrace: '+str(step.get('key',step.get('role',step['kind']))),file=sys.stderr,flush=True)
             _write_private(backup_path, backup)
             await _edit_onboarding(guild, plan['onboarding']['after'], 'CYLAB 3.0.1: odstranění obejití onboardingu a aktualizace kanálů')
             # Readback verification
@@ -1477,16 +1532,17 @@ async def apply_migration(
         for item in plan['role_changes']:
             step = {'kind': 'role', 'id': item['id'], 'role': item['role'], 'status': 'pending'}
             backup['steps'].append(step)
+            print('Migrace: '+str(step.get('key',step.get('role',step['kind']))),file=sys.stderr,flush=True)
             _write_private(backup_path, backup)
             r = fresh_roles[item['id']]
             if presentation_only:
-                r={x.id:x for x in await asyncio.wait_for(guild.fetch_roles(),timeout=15)}.get(item['id'])
+                r={x.id:x for x in await asyncio.wait_for(guild.fetch_roles(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
                 if r is None or r.managed or r.position>=bot_top or r.permissions.value!=item['before_mask']:raise ValueError('Oprávnění nebo hierarchie role se změnily.')
             await asyncio.wait_for(
                 r.edit(permissions=discord.Permissions(item['after_mask']), reason='CYLAB 3.0.1: sjednocení oprávnění rolí'),
-                timeout=15,
+                timeout=MIGRATION_WRITE_TIMEOUT,
             )
-            after_roles = {x.id: x for x in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
+            after_roles = {x.id: x for x in await asyncio.wait_for(guild.fetch_roles(), timeout=MIGRATION_READ_TIMEOUT)}
             if after_roles.get(item['id']) is None or after_roles[item['id']].permissions.value != item['after_mask']:
                 step['status'] = 'uncertain'
                 _write_private(backup_path, backup)
@@ -1499,16 +1555,17 @@ async def apply_migration(
         for item in plan['role_color_changes']:
             step = {'kind': 'role_color', 'id': item['id'], 'role': item['role'], 'status': 'pending'}
             backup['steps'].append(step)
+            print('Migrace: '+str(step.get('key',step.get('role',step['kind']))),file=sys.stderr,flush=True)
             _write_private(backup_path, backup)
             r = fresh_roles[item['id']]
             if presentation_only:
-                r={x.id:x for x in await asyncio.wait_for(guild.fetch_roles(),timeout=15)}.get(item['id'])
+                r={x.id:x for x in await asyncio.wait_for(guild.fetch_roles(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
                 if r is None or r.managed or r.position>=bot_top or r.color.value!=item['before_color']:raise ValueError('Barva nebo hierarchie role se změnila.')
             await asyncio.wait_for(
                 r.edit(color=discord.Color(item['after_color']), reason='CYLAB 3.0.1: sjednocení barev organizačních rolí'),
-                timeout=15,
+                timeout=MIGRATION_WRITE_TIMEOUT,
             )
-            after_roles = {x.id: x for x in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
+            after_roles = {x.id: x for x in await asyncio.wait_for(guild.fetch_roles(), timeout=MIGRATION_READ_TIMEOUT)}
             obs_col = int(getattr(getattr(after_roles.get(item['id']), 'color', None), 'value', getattr(after_roles.get(item['id']), 'color', 0)) or 0)
             if after_roles.get(item['id']) is None or obs_col != item['after_color']:
                 step['status'] = 'uncertain'
@@ -1522,12 +1579,13 @@ async def apply_migration(
         for item in plan['tag_changes']:
             step = {'kind': 'forum_tags', 'id': item['id'], 'key': item['key'], 'status': 'pending'}
             backup['steps'].append(step)
+            print('Migrace: '+str(step.get('key',step.get('role',step['kind']))),file=sys.stderr,flush=True)
             _write_private(backup_path, backup)
             ch = fresh_channels[item['id']]
             tags = list(ch.available_tags) + [discord.ForumTag(name=t) for t in item['add_tags']]
             if len(tags)>20:raise ValueError('Fórum nemá prostor pro nové štítky.')
-            await asyncio.wait_for(ch.edit(available_tags=tags, reason='CYLAB 3.0.1: štítky sloučených fór'), timeout=15)
-            checked={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            await asyncio.wait_for(ch.edit(available_tags=tags, reason='CYLAB 3.0.1: štítky sloučených fór'), timeout=MIGRATION_WRITE_TIMEOUT)
+            checked={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
             if checked is None or sorted(x.name for x in checked.available_tags)!=sorted(x.name for x in tags):
                 step['status']='uncertain'
                 _write_private(backup_path,backup)
@@ -1540,14 +1598,15 @@ async def apply_migration(
         for item in plan['channel_changes']:
             step = {'kind': 'channel', 'id': item['id'], 'key': item['key'], 'status': 'pending'}
             backup['steps'].append(step)
+            print('Migrace: '+str(step.get('key',step.get('role',step['kind']))),file=sys.stderr,flush=True)
             _write_private(backup_path, backup)
             ch = fresh_channels[item['id']]
             if presentation_only:
-                ch={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+                ch={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
                 if ch is None or _norm_overwrites(ch)!=item['before_overwrites']:raise ValueError('ACL kanálu se mezitím změnilo.')
             ows = _build_discord_overwrites(guild, item['after_overwrites'], fresh_roles, guild.id)
-            await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: konsolidace kanálů'), timeout=15)
-            after_channels = {x.id: x for x in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+            await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: konsolidace kanálů'), timeout=MIGRATION_WRITE_TIMEOUT)
+            after_channels = {x.id: x for x in await asyncio.wait_for(guild.fetch_channels(), timeout=MIGRATION_READ_TIMEOUT)}
             observed = _norm_overwrites(after_channels[item['id']]) if item['id'] in after_channels else None
             if observed != item['after_overwrites']:
                 step['status'] = 'uncertain'
@@ -1559,23 +1618,26 @@ async def apply_migration(
         for item in plan['style_changes']:
             step={'kind':'channel_style','id':item['id'],'key':item['key'],'status':'pending'}
             backup['steps'].append(step);_write_private(backup_path,backup)
-            before={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            print('Migrace: '+item['key'],file=sys.stderr,flush=True)
+            before={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
             expected=next((x['after_overwrites'] for x in plan['channel_changes'] if x['id']==item['id']),item['acl'])
             if before is None or before.name!=item['before_name'] or _norm_overwrites(before)!=expected:raise ValueError('Název nebo ACL kanálu se mezitím změnily.')
-            await asyncio.wait_for(before.edit(name=item['after_name'],reason='CYLAB: sjednocení názvů kanálů'),timeout=15)
-            after={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            await asyncio.wait_for(before.edit(name=item['after_name'],reason='CYLAB: sjednocení názvů kanálů'),timeout=MIGRATION_WRITE_TIMEOUT)
+            after={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
             if after is None or after.name!=item['after_name'] or _norm_overwrites(after)!=expected:raise RuntimeError('Readback názvu nebo ACL nesouhlasí.')
             step['status']='verified';_write_private(backup_path,backup);applied+=1
     except Exception as exc:
         if backup['steps'] and backup['steps'][-1]['status'] == 'pending':
-            backup['steps'][-1]['status'] = 'failed'
+            backup['steps'][-1]['status'] = 'uncertain' if isinstance(exc,asyncio.TimeoutError) else 'failed'
             backup['steps'][-1]['error'] = type(exc).__name__
             _write_private(backup_path, backup)
         return {
             'status': 'partial_failure',
             'plan_hash': plan['plan_hash'],
             'applied': applied,
-            'error': str(exc),
+            'error': str(exc) or type(exc).__name__,
+            'error_type':type(exc).__name__,
+            'last_step':backup['steps'][-1] if backup['steps'] else None,
             'backup': str(backup_path),
         }
 
@@ -1592,8 +1654,8 @@ async def reconcile_migration(guild, backup_path):
     backup = json.loads(Path(backup_path).read_text(encoding='utf-8'))
     if int(backup['guild']) != int(guild.id):
         raise ValueError('Záloha patří k jinému serveru.')
-    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
-    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=MIGRATION_READ_TIMEOUT)}
+    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=MIGRATION_READ_TIMEOUT)}
     report = {'roles': [], 'role_colors': [], 'channels': [], 'style':[], 'onboarding': None}
     for item in backup.get('style',()):
         ch=fresh_channels.get(item['id'])
@@ -1658,8 +1720,8 @@ async def rollback_migration(guild, actor_id, backup_path):
     backup = json.loads(Path(backup_path).read_text(encoding='utf-8'))
     if int(backup['guild']) != int(guild.id):
         raise ValueError('Záloha patří k jinému serveru.')
-    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=15)}
-    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=15)}
+    fresh_roles = {r.id: r for r in await asyncio.wait_for(guild.fetch_roles(), timeout=MIGRATION_READ_TIMEOUT)}
+    fresh_channels = {c.id: c for c in await asyncio.wait_for(guild.fetch_channels(), timeout=MIGRATION_READ_TIMEOUT)}
 
     if backup.get('onboarding') and backup['onboarding'].get('before') and not _has_exact_onboarding_writer(guild):
         raise ValueError('Vrácení onboardingu vyžaduje ověřený adaptér; žádné změny nebyly provedeny.')
@@ -1681,8 +1743,8 @@ async def rollback_migration(guild, actor_id, backup_path):
         ch=fresh_channels[item['id']]
         if ch.name==item['before_name']:continue
         acl=_norm_overwrites(ch)
-        await asyncio.wait_for(ch.edit(name=item['before_name'],reason='CYLAB: vrácení názvu'),timeout=15)
-        check={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+        await asyncio.wait_for(ch.edit(name=item['before_name'],reason='CYLAB: vrácení názvu'),timeout=MIGRATION_WRITE_TIMEOUT)
+        check={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
         if check is None or check.name!=item['before_name'] or _norm_overwrites(check)!=acl:raise RuntimeError('Vrácení názvu nebylo potvrzeno.')
     # Restore in reverse order: channels -> role colors -> roles -> onboarding.
     for item in reversed(backup.get('channels', ())):
@@ -1690,9 +1752,9 @@ async def rollback_migration(guild, actor_id, backup_path):
         if ch is None:
             continue
         ows = _build_discord_overwrites(guild, item['before_overwrites'], fresh_roles, guild.id)
-        await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: vrácení migrace ze zálohy'), timeout=15)
+        await asyncio.wait_for(ch.edit(overwrites=ows, reason='CYLAB 3.0.1: vrácení migrace ze zálohy'), timeout=MIGRATION_WRITE_TIMEOUT)
         if backup.get('presentation_only'):
-            check={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=15)}.get(item['id'])
+            check={x.id:x for x in await asyncio.wait_for(guild.fetch_channels(),timeout=MIGRATION_READ_TIMEOUT)}.get(item['id'])
             if check is None or _norm_overwrites(check)!=item['before_overwrites']:raise RuntimeError('Vrácení ACL nebylo potvrzeno.')
         restored_channels += 1
 
@@ -1702,7 +1764,7 @@ async def rollback_migration(guild, actor_id, backup_path):
             continue
         await asyncio.wait_for(
             r.edit(color=discord.Color(item['before_color']), reason='CYLAB 3.0.1: vrácení barvy role ze zálohy'),
-            timeout=15,
+            timeout=MIGRATION_WRITE_TIMEOUT,
         )
         restored_role_colors += 1
 
@@ -1712,7 +1774,7 @@ async def rollback_migration(guild, actor_id, backup_path):
             continue
         await asyncio.wait_for(
             r.edit(permissions=discord.Permissions(item['before_mask']), reason='CYLAB 3.0.1: vrácení oprávnění ze zálohy'),
-            timeout=15,
+            timeout=MIGRATION_WRITE_TIMEOUT,
         )
         restored_roles += 1
 

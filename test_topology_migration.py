@@ -852,3 +852,18 @@ class PresentationRolloutTests(unittest.TestCase):
         manager=next(x for x in q['role_changes'] if x['role']=='Community Manager')
         self.assertTrue(discord.Permissions(manager['after_mask']).pin_messages)
         self.assertTrue(discord.Permissions(manager['after_mask']).bypass_slowmode)
+
+class PresentationResumeTests(unittest.TestCase):
+    def test_only_original_remaining_operations_are_allowed(self):
+        from topology_migration import validate_presentation_resume
+        role={'id':10,'before_mask':0,'after_mask':1024}
+        style={'id':11,'before_name':'old','after_name':'new','acl':[]}
+        original={'version':2,'presentation_only':True,'guild':1,'stage':'stage1','compact':True,'lab_enabled':False,'plan_hash':'original','onboarding':None,'tags':[],'roles':[role],'role_colors':[],'channels':[],'style':[style]}
+        plan={'guild':1,'presentation_only':True,'lab_enabled':False,'role_changes':[],'role_color_changes':[],'channel_changes':[],'style_changes':[style]}
+        roles={10:FakeRole(10,'done',permissions=1024)}
+        channels={11:FakeChannel(11,'old')}
+        self.assertEqual(validate_presentation_resume(original,plan,roles,channels,'original'),{'roles':0,'role_colors':0,'channels':0,'style':1})
+        with self.assertRaises(ValueError):validate_presentation_resume(original,{**plan,'style_changes':[]},roles,channels,'original')
+        with self.assertRaises(ValueError):validate_presentation_resume(original,plan,roles,channels,'other')
+        roles[10].permissions=discord.Permissions(2048)
+        with self.assertRaises(ValueError):validate_presentation_resume(original,plan,roles,channels,'original')

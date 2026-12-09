@@ -114,10 +114,11 @@ async def collect(
     action='preview',stage='stage1',reconcile_backup=None,
     compact=True,hide_secondary=False,lab_enabled=False,include_role_colors=False,include_channel_style=False,
     confirm_hash=None,owner_id=None,backup_path=None,
-    existing_members_reviewed=False,verification_active=False,confirm_rollback=False,check_members=False,presentation_only=False,
+    existing_members_reviewed=False,verification_active=False,confirm_rollback=False,check_members=False,presentation_only=False,resume_from=None,
 ):
     if gid==GUILD and action in ('apply','rollback') and (not presentation_only or stage!='stage1' or not compact):
         raise ValueError('Produkční zápisy povoleny pouze v omezeném režimu --presentation-only, fáze 1.')
+    if resume_from is not None and (action!='apply' or not presentation_only):raise ValueError('Pokračování vyžaduje --action apply a --presentation-only.')
     if presentation_only and (stage!='stage1' or not compact):raise ValueError('Prezentace vyžaduje kompaktní fázi 1.')
     mapped,channel_ids=load_install(installer,gid)
     state=json.loads((data/'state.json').read_text())
@@ -152,7 +153,7 @@ async def collect(
                 verification_active=verification_active,
                 catalog_path=catalog_path,lab_enabled=lab_enabled,
                 compact=compact,hide_secondary=hide_secondary,
-                include_role_colors=include_role_colors,include_channel_style=include_channel_style,presentation_only=presentation_only,
+                include_role_colors=include_role_colors,include_channel_style=include_channel_style,presentation_only=presentation_only,resume_from=resume_from,
             )
         roles={r.id:r for r in await asyncio.wait_for(g.fetch_roles(),timeout=20)}
         channels={c.id:c for c in await asyncio.wait_for(g.fetch_channels(),timeout=20)}
@@ -204,6 +205,7 @@ def main():
     p.add_argument('--confirm-hash',type=str,default=None,help='Exact plan_hash from preview required for --action apply.')
     p.add_argument('--owner-id',type=int,default=None,help='Exact Discord guild owner ID required for apply/rollback.')
     p.add_argument('--backup',type=Path,default=None,help='Atomic 0o600 pre-change backup JSON path.')
+    p.add_argument('--resume-from',type=Path,default=None,help='Continue original presentation backup; confirm its original full hash and choose a new backup.')
     p.add_argument('--confirm-rollback',action='store_true',help='Explicit confirmation required for --action rollback.')
     p.add_argument('--format',choices=('json','text'),default='json')
     p.add_argument('--out',type=Path,default=None,help='Optional path to write JSON report locally.')
@@ -217,7 +219,7 @@ def main():
         lab_enabled=args.lab_enabled,include_role_colors=args.include_role_colors,include_channel_style=args.include_channel_style,
         confirm_hash=args.confirm_hash,owner_id=args.owner_id,backup_path=args.backup,
         existing_members_reviewed=args.existing_members_reviewed,
-        verification_active=args.verification_active,confirm_rollback=args.confirm_rollback,check_members=args.member_coverage,presentation_only=args.presentation_only,
+        verification_active=args.verification_active,confirm_rollback=args.confirm_rollback,check_members=args.member_coverage,presentation_only=args.presentation_only,resume_from=args.resume_from,
     ))
     if args.action in ('apply','rollback'):
         with exclusive_runtime(args.data):result=execute()
