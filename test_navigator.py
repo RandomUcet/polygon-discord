@@ -234,31 +234,78 @@ class ControlCentreTests(unittest.IsolatedAsyncioTestCase):
         resp=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),defer=AsyncMock(),send_modal=AsyncMock())
         resp.is_done=lambda:bool(resp.defer.await_count or resp.send_message.await_count)
         return SimpleNamespace(guild=self.g,user=u,response=resp,followup=SimpleNamespace(send=AsyncMock()),edit_original_response=AsyncMock())
+    def _assert_v2(self,kwargs):
+        self.assertNotIn('embed',kwargs)
+        self.assertNotIn('embeds',kwargs)
+        view=kwargs['view']
+        self.assertIsInstance(view,discord.ui.LayoutView)
+        self.assertLessEqual(view.total_children_count,40)
+        for item in view.walk_children():
+            if isinstance(item,discord.ui.ActionRow):
+                self.assertLessEqual(len(item.children),5)
+            elif isinstance(item,discord.ui.Container):
+                self.assertIn(item.accent_colour.value,(0xE15C19,0x313131))
+        return view,str(view.to_components())
+    def _selects(self,view):
+        return [c for c in view.walk_children() if isinstance(c,discord.ui.Select)]
+    def _buttons(self,view):
+        return [c for c in view.walk_children() if isinstance(c,discord.ui.Button)]
     async def test_owner_guard_toggle_worker_restart_and_open_lab_tab(self):
         owner=self.user(self.owner_id);self.g.fetch_member.return_value=owner
         # Security tab -> open flood rule -> toggle on
         i=self.interaction(owner);await self.open_cc(i,'security')
-        view=i.followup.send.call_args.kwargs['view']
-        rsel=[c for c in view.children if isinstance(c,discord.ui.Select) and c.row==2][0]
+        view,_=self._assert_v2(i.followup.send.call_args.kwargs)
+        rsel=[s for s in self._selects(view) if 'Guard' in (s.placeholder or '')][0]
         rsel._values=['flood']
         j=self.interaction(owner);await rsel.callback(j)
-        rview=j.edit_original_response.call_args.kwargs['view']
-        k=self.interaction(owner);await rview.children[0].callback(k)
+        rview,rtxt=self._assert_v2(j.edit_original_response.call_args.kwargs)
+        self.assertIn('Zahlcení zprávami',rtxt)
+        self.assertNotIn('Vypnuto · Vypnuto',rtxt)
+        toggle=[b for b in self._buttons(rview) if b.label in ('Zapnout pravidlo','Vypnout pravidlo')][0]
+        k=self.interaction(owner);await toggle.callback(k)
+        self._assert_v2(k.edit_original_response.call_args.kwargs)
         self.assertEqual(self.guard_store.rules()['flood']['enabled'],1)
         # Workers tab -> start stopped loop
         w_i=self.interaction(owner);await self.open_cc(w_i,'workers')
-        wview=w_i.followup.send.call_args.kwargs['view']
-        btn=[c for c in wview.children if isinstance(c,discord.ui.Button) and 'Spustit' in c.label][0]
+        wview,_=self._assert_v2(w_i.followup.send.call_args.kwargs)
+        btn=[b for b in self._buttons(wview) if 'Spustit' in (b.label or '')][0]
         w_j=self.interaction(owner);await btn.callback(w_j)
+        self._assert_v2(w_j.edit_original_response.call_args.kwargs)
         self.assertTrue(self.worker.running)
         # Integrations / Open Lab tab renders pending lab requests using env_type
         self.challenges.create_lab_request(100000000000000010,'sandbox','Testování izolovaného Linux prostředí pro výuku.',4)
         l_i=self.interaction(owner);await self.open_cc(l_i,'integrations')
-        emb=str(l_i.followup.send.call_args.kwargs['embed'].to_dict())
-        self.assertIn('Čekající žádosti Open Lab (1)',emb)
+        _,ltxt=self._assert_v2(l_i.followup.send.call_args.kwargs)
+        self.assertIn('Čekající žádosti Open Lab (1)',ltxt)
     async def test_admin_is_read_only_on_security_and_workers(self):
         adm=self.user(50,roles=(1,));self.g.fetch_member.return_value=adm
-        i=self.interaction(adm);await self.open_cc(i,'security')
-        view=i.followup.send.call_args.kwargs['view']
-        # Admin only gets section selector + refresh button on security tab (no owner mutation controls)
-        self.assertEqual(len(view.children),2)
+        for tab in ('security','workers'):
+            i=self.interaction(adm);await self.open_cc(i,tab)
+            view,_=self._assert_v2(i.followup.send.call_args.kwargs)
+            # Admin only gets section selector + refresh button (no owner mutation controls)
+            self.assertEqual(len(self._selects(view)),1)
+            self.assertEqual([b.label for b in self._buttons(view)],['Obnovit'])
+        # Non-staff member is rejected
+        member=self.user(77);self.g.fetch_member.return_value=member
+        m_i=self.interaction(member);await self.open_cc(m_i,'overview')
+        self.assertTrue(m_i.followup.send.await_count)
+        self.assertIn('vlastníkovi',m_i.followup.send.call_args.args[0].lower())
+    async def test_all_tabs_render_v2_and_panel_resync_confirmation(self):
+        owner=self.user(self.owner_id);self.g.fetch_member.return_value=owner
+        for tab in ('overview','setup','content','news','security','capacity','workers'):
+            i=self.interaction(owner);await self.open_cc(i,tab)
+            _,txt=self._assert_v2(i.followup.send.call_args.kwargs)
+            self.assertNotIn('Aktivní · Aktivní',txt)
+            self.assertNotIn('Vypnuto · Vypnuto',txt)
+        # Setup tab -> Obnovit panely -> ConfirmOp V2 -> Potvrdit executes resync
+        s_i=self.interaction(owner);await self.open_cc(s_i,'setup')
+        sview,_=self._assert_v2(s_i.followup.send.call_args.kwargs)
+        resync_btn=[b for b in self._buttons(sview) if b.label=='Obnovit panely'][0]
+        c_i=self.interaction(owner);await resync_btn.callback(c_i)
+        cview,ctxt=self._assert_v2(c_i.edit_original_response.call_args.kwargs)
+        self.assertIn('Obnova panelů',ctxt)
+        confirm_btn=[b for b in self._buttons(cview) if b.label=='Potvrdit obnovu panelů'][0]
+        done_i=self.interaction(owner);await confirm_btn.callback(done_i)
+        _,dtxt=self._assert_v2(done_i.edit_original_response.call_args.kwargs)
+        self.resync.assert_awaited_once()
+        self.assertIn('Panely znovu ověřeny',dtxt)
