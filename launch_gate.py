@@ -3,12 +3,16 @@ import asyncio,copy
 import discord
 from core import MODERATION_STAFF,PUBLISH
 from topology_migration import KEEP,_norm_overwrites,_build_discord_overwrites,effective_bits,_fetch_onboarding_safe,_plan_onboarding,_edit_onboarding,PROTECTED_ROLES
-from verification_grant import GrantPolicy,VIEW,check_channel_acl,raw_ids
+from verification_grant import GrantPolicy,VIEW,MEMBER_BITS,check_channel_acl,raw_ids
 
 NONE=discord.AllowedMentions.none()
 READ=discord.Permissions(read_message_history=True,use_application_commands=True).value
 ENTRY_WRITE=discord.Permissions(send_messages=True,send_messages_in_threads=True,create_public_threads=True,create_private_threads=True,add_reactions=True).value
 PUBLISH_BOT=discord.Permissions(view_channel=True,send_messages=True,read_message_history=True,embed_links=True,attach_files=True).value
+TEXT_MEMBER=MEMBER_BITS & ~discord.Permissions(connect=True,speak=True,stream=True,use_voice_activation=True).value
+VOICE_MEMBER=discord.Permissions(view_channel=True,connect=True,speak=True,stream=True,use_voice_activation=True,read_message_history=True,use_application_commands=True).value
+READ_ONLY={'directory',*PUBLISH}
+PUBLISH_WRITE=discord.Permissions(send_messages=True,embed_links=True,attach_files=True,send_messages_in_threads=True,create_public_threads=True,create_private_threads=True,add_reactions=True).value
 
 def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False):
     cid=rm.get('Community')
@@ -49,7 +53,9 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         if entry or always:row_change(after,'role',gid,deny=ENTRY_WRITE,clear=ENTRY_WRITE)
         after=[x for x in after if not (x['type']=='role' and x['id']==cid)]
         if entry:row_change(after,'role',cid,deny=VIEW)
-        elif not always and not paused:row_change(after,'role',cid,allow=VIEW)
+        elif not always and not paused:
+            member_allow=VIEW if voice else VOICE_MEMBER if key=='lobby' else VIEW|READ if key in READ_ONLY else TEXT_MEMBER
+            row_change(after,'role',cid,allow=member_allow,clear=MEMBER_BITS)
         if not voice:
             for x in after:
                 if x['type']=='role' and x['id'] in (gid,cid):continue
@@ -61,9 +67,17 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
                     x['allow']&=~VIEW;x['deny']&=~VIEW
             if not always and not paused:
                 for sid in staff:row_change(after,'role',sid,allow=VIEW)
-            if key in PUBLISH and not paused:
-                # Exact bot member, not @everyone or Community. Preserve the gate.
-                row_change(after,'member',bot_id,allow=PUBLISH_BOT,clear=PUBLISH_BOT)
+            if key in READ_ONLY:
+                # Readers use the Community role, publication roles only gain write
+                # permission (not VIEW), and cannot bypass verification by themselves.
+                writers={rm[k] for k in PUBLISH[key][2] if k in rm} if key in PUBLISH and not paused else set()
+                row_change(after,'role',gid,deny=PUBLISH_WRITE,clear=PUBLISH_WRITE)
+                for x in after:
+                    if x['type']=='role' and x['id'] not in {gid,cid} and x['id'] not in writers:
+                        x['allow']&=~PUBLISH_WRITE
+                    elif x['type']=='member' and x['id']!=bot_id:x['allow']&=~PUBLISH_WRITE
+                for rid in writers:row_change(after,'role',rid,allow=PUBLISH_BOT&~VIEW,clear=PUBLISH_BOT&~VIEW)
+                if not paused:row_change(after,'member',bot_id,allow=PUBLISH_BOT,clear=PUBLISH_BOT)
         else:
             # DynamicVoice's managed shape deliberately contains only bot/everyone/Community.
             if any(x['id'] not in {gid,cid,bot_id} for x in after):raise ValueError('Dynamic Voice obsahuje vlastní ACL; nejprve ukonči vlastní konfiguraci vstupu.')

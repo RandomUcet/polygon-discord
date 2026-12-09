@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace as S
 import discord
-from launch_gate import public_plan
+from launch_gate import public_plan,TEXT_MEMBER
 from topology_migration import KEEP
 from verification_grant import VIEW
 
@@ -22,7 +22,7 @@ class PublicLaunchTests(unittest.TestCase):
         self.assertEqual(expected[sm['panel']],(True,True))
         self.assertEqual(expected[cm['general']],(False,True))
         self.assertEqual(expected[cm['labaccess']],(False,False))
-        self.assertEqual(policy.checked_acl()[cm['general']],(VIEW,0))
+        self.assertEqual(policy.checked_acl()[cm['general']],(TEXT_MEMBER,0))
     def test_refuses_unmapped_public_channel_without_touching_it(self):
         roles,cm,sm,channels=self.fixture()
         channels[999]=S(id=999,guild=S(id=1),name='unknown',_overwrites=[])
@@ -64,7 +64,7 @@ class LaunchFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result['welcome'],cm['welcome'])
                 self.assertEqual(store.state()['enabled'],1)
                 self.assertEqual(store.state()['enforce_commands'],1)
-                self.assertEqual(store.load_policy().checked_acl()[cm['general']],(VIEW,0))
+                self.assertEqual(store.load_policy().checked_acl()[cm['general']],(TEXT_MEMBER,0))
                 from verification_grant import check_channel_acl
                 check_channel_acl(channels.values(),store.load_policy())
                 result2=await launch(svc,S(user=owner))
@@ -99,3 +99,22 @@ class PublishGateTests(unittest.TestCase):
             self.assertTrue(effective_bits(1,{10},roles,after)&VIEW)
             self.assertFalse(effective_bits(1,set(),roles,after,member_id=56)&VIEW)
         self.assertFalse(any(x['type']=='member' and x['id']==55 for x in rows[cm['labaccess']]))
+
+class CommunityRightsTests(unittest.TestCase):
+    def test_explicit_member_rights_and_publisher_cannot_bypass(self):
+        from topology_migration import effective_bits
+        from launch_gate import PUBLISH_WRITE
+        roles,cm,sm,channels=PublicLaunchTests().fixture()
+        roles[1].permissions=discord.Permissions.none()
+        roles[12]=S(permissions=discord.Permissions.none())
+        policy,changes,_=public_plan(1,99,{'Community':10,'Moderator':11,'ACL · Editorial':12},cm,sm,roles,channels,55)
+        rows={cid:after for cid,before,after in changes}
+        p=lambda key,ids:discord.Permissions(effective_bits(1,ids,roles,rows[cm[key]]))
+        self.assertTrue(p('general',{10}).send_messages)
+        self.assertTrue(p('help',{10}).create_public_threads)
+        self.assertTrue(p('lobby',{10}).connect)
+        self.assertTrue(p('news',{10}).view_channel)
+        self.assertFalse(p('news',{10}).send_messages)
+        self.assertTrue(p('news',{10,12}).send_messages)
+        self.assertFalse(p('news',{12}).view_channel)
+        self.assertFalse(p('general',set()).view_channel)

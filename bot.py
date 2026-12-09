@@ -1646,6 +1646,9 @@ CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     },
 },embed,respond,check_guild,sync_all_panels)
 
+from role_permissions import register as register_role_permissions
+register_role_permissions(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,VERIFICATION,respond)
+
 @bot.tree.error
 async def error(i,err):
     cmd=getattr(getattr(i,'command',None),'qualified_name','unknown')
