@@ -12,7 +12,10 @@ from runtime_lock import exclusive_runtime
 from prepare_upgrade import verify_candidate
 
 PUBLISH_KEYS=set(PUBLISH)
-PUBLISH_MISSING={'send_messages','embed_links','attach_files'}
+PUBLISH_MISSING={'view_channel','send_messages','read_message_history','embed_links','attach_files'}
+# These findings are a projection with Administrator stripped, not current
+# access. Only the existing explicitly mapped publishing destinations qualify;
+# missing objects, privacy, role hierarchy and other findings remain blocking.
 PAUSED_LAB_MISSING={'view_channel','send_messages','read_message_history','embed_links','attach_files'}
 
 # CYLAB LIVE stats channels (live/members/online) are retired in favor of Identity & Presence.

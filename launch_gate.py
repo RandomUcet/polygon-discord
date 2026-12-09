@@ -1,13 +1,14 @@
 """Single owner action for the existing CYLAB public entry. Only mapped public ACLs."""
 import asyncio,copy
 import discord
-from core import MODERATION_STAFF
+from core import MODERATION_STAFF,PUBLISH
 from topology_migration import KEEP,_norm_overwrites,_build_discord_overwrites,effective_bits,_fetch_onboarding_safe,_plan_onboarding,_edit_onboarding,PROTECTED_ROLES
 from verification_grant import GrantPolicy,VIEW,check_channel_acl,raw_ids
 
 NONE=discord.AllowedMentions.none()
 READ=discord.Permissions(read_message_history=True,use_application_commands=True).value
 ENTRY_WRITE=discord.Permissions(send_messages=True,send_messages_in_threads=True,create_public_threads=True,create_private_threads=True,add_reactions=True).value
+PUBLISH_BOT=discord.Permissions(view_channel=True,send_messages=True,read_message_history=True,embed_links=True,attach_files=True).value
 
 def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False):
     cid=rm.get('Community')
@@ -60,6 +61,9 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
                     x['allow']&=~VIEW;x['deny']&=~VIEW
             if not always and not paused:
                 for sid in staff:row_change(after,'role',sid,allow=VIEW)
+            if key in PUBLISH and not paused:
+                # Exact bot member, not @everyone or Community. Preserve the gate.
+                row_change(after,'member',bot_id,allow=PUBLISH_BOT,clear=PUBLISH_BOT)
         else:
             # DynamicVoice's managed shape deliberately contains only bot/everyone/Community.
             if any(x['id'] not in {gid,cid,bot_id} for x in after):raise ValueError('Dynamic Voice obsahuje vlastní ACL; nejprve ukonči vlastní konfiguraci vstupu.')

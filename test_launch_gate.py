@@ -83,3 +83,19 @@ class EntryAccessTests(unittest.TestCase):
             p=effective_bits(1,set(),roles,rows[id])
             self.assertEqual(p&READ,READ)
             self.assertFalse(p&ENTRY_WRITE)
+
+class PublishGateTests(unittest.TestCase):
+    def test_bot_retains_publish_access_without_opening_gate(self):
+        from launch_gate import PUBLISH_BOT
+        from topology_migration import effective_bits
+        from core import PUBLISH
+        roles,cm,sm,channels=PublicLaunchTests().fixture()
+        _,changes,_=public_plan(1,99,{'Community':10,'Moderator':11},cm,sm,roles,channels,55)
+        rows={cid:after for cid,before,after in changes}
+        for key in set(PUBLISH)-{'labaccess'}:
+            cid=cm[key];after=rows[cid]
+            self.assertEqual(effective_bits(1,set(),roles,after,member_id=55)&PUBLISH_BOT,PUBLISH_BOT)
+            self.assertFalse(effective_bits(1,set(),roles,after)&VIEW)
+            self.assertTrue(effective_bits(1,{10},roles,after)&VIEW)
+            self.assertFalse(effective_bits(1,set(),roles,after,member_id=56)&VIEW)
+        self.assertFalse(any(x['type']=='member' and x['id']==55 for x in rows[cm['labaccess']]))

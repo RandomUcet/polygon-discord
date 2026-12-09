@@ -6,6 +6,13 @@ class ProductionAcceptanceTests(unittest.TestCase):
         findings=[{'area':'kanály','object':'brief','issues':['send_messages','embed_links']}]
         self.assertEqual(blocking_findings({'administrator':True,'findings':findings}),[])
         self.assertEqual(blocking_findings({'administrator':False,'findings':findings}),findings)
+    def test_active_gate_publish_projection_does_not_prevent_admin_restart(self):
+        keys=('brief','security','events','news','journal')
+        findings=[{'area':'kanály','object':key,'issues':['view_channel','send_messages','read_message_history','embed_links','attach_files']} for key in keys]
+        self.assertEqual(blocking_findings({'administrator':True,'findings':findings}),[])
+        self.assertEqual(blocking_findings({'administrator':False,'findings':findings}),findings)
+        wrong=[{'area':'kanály','object':'news','issues':['chybí nebo nesprávný typ']},{'area':'kanály','object':'audit_news','issues':['view_channel']},{'area':'soukromí','object':'cases','issues':['view_channel']}]
+        self.assertEqual(blocking_findings({'administrator':True,'findings':wrong}),wrong)
     def test_unknown_acl_and_missing_maps_block(self):
         findings=[{'area':'soukromí','object':'cases','issues':['chybí zákaz veřejného zobrazení']},
                   {'area':'instalační mapa / role','object':'Moderator','issues':['ID již neexistuje']}]
