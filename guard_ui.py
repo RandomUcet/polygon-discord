@@ -4,12 +4,13 @@ import discord
 from discord import app_commands
 from guard import RULES,INCIDENT_STATES,REACTION_LABELS,InviteTracker
 from design import RED,GOLD,command_links,validate_embed
+from core import MODERATION_STAFF
 
 class GuardService:
     def __init__(self,bot,guild,audit,store,roles,member_events,content_events=False):
         self.bot,self.guild,self.audit,self.store,self.roles,self.member_events=bot,guild,audit,store,roles,member_events
         self.content_events=content_events
-        self.staff={roles[k] for k in ('Administrator','Moderator') if k in roles}
+        self.staff={roles[k] for k in MODERATION_STAFF if k in roles}
         self.invites=InviteTracker()
     def message(self,m):
         if not self.audit.active() or not self.bot.installed or not self.bot.is_ready() or m.author.bot or m.webhook_id or not self.audit.visible_public(m.channel):return

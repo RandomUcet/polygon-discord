@@ -290,6 +290,7 @@ async def respond(i,text):
 
 async def open_ticket(i,kind,subject,details,specialist=False):
     if not check_guild(i) or not bot.installed or kind not in TICKET_TYPES:return await respond(i,'Služba není dostupná.')
+    if kind=='lab' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Nové žádosti nepřijímáme.')
     if not (3<=len(subject)<=100 and 10<=len(details)<=1500):return await respond(i,'Vyplň předmět (3–100 znaků) a popis (10–1500 znaků).')
     if i.user.bot or getattr(i.user,'pending',False):return await respond(i,'Nejdřív dokonči vstup na server.')
     await i.response.defer(ephemeral=True,thinking=True)
@@ -332,6 +333,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
                 if kind!='safety' and existing_kind=='safety':continue
                 return await respond(i,f'Již máš otevřený ticket: {c.mention}')
         if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
+        if kind=='lab' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven.')
         c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request')
         c=await bot.fetch_channel(c.id)
         if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
@@ -452,6 +454,7 @@ def intake_embed(subject,details):
 
 async def begin_ticket(i,kind):
     if not check_guild(i) or not bot.installed or kind not in SERVICES:return await respond(i,'Služba není dostupná.')
+    if kind=='lab' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Nové žádosti nepřijímáme.')
     if i.user.bot or getattr(i.user,'pending',False):return await respond(i,'Nejdřív dokonči vstup na server.')
     await i.response.send_modal(Intake(kind))
 
@@ -1020,6 +1023,8 @@ INTELLIGENCE=Intelligence(CASES,ARTICLES,KNOWLEDGE,CULTURE,EVENTS,CHALLENGES,VOI
 WelcomeView=register_community(bot,GUILD_OBJ,ROLES,CHANNELS,embed,respond,check_guild,lambda i:NAVIGATOR(i),intelligence=INTELLIGENCE)
 
 register_moderation(bot,GUILD_OBJ,ROLES,MODERATION,embed,respond,check_guild)
+from staff_appointments import register as register_appointments
+APPOINTMENTS=register_appointments(bot,GUILD_OBJ,ROLES,respond)
 DESK_GROUP=register_desk(bot,GUILD_OBJ,ROLES,STATE,CASES,embed,respond,check_guild,staff_roles,refresh_case_panel,MODERATION)
 
 CULTURE_GROUP,IdeasPanel=register_culture(bot,GUILD_OBJ,ROLES,CHANNELS,CULTURE,embed,respond,check_guild)
