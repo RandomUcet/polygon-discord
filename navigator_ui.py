@@ -6,8 +6,21 @@ from navigator import SECTIONS,capabilities,missing_permissions
 from design import (
     command_links,validate_embed,footer,safe_text,
     SIGNAL_ORANGE,DARK_ORANGE,GRAPHITE,
-    panel_lines,status_badge,
+    panel_lines,status_badge,v2_container,v2_text,v2_sep,
 )
+
+def dashboard_layout(e,select,buttons):
+    """Native V2 dashboard: one navigation surface, structured content and actions."""
+    view=discord.ui.LayoutView(timeout=300)
+    title=e.title.removeprefix('CYLAB | ')
+    items=[v2_text('-# CYLAB / OSOBNÍ PROSTOR\n## '+title+'\n'+(e.description or '')),
+           discord.ui.ActionRow(select),v2_sep()]
+    for field in e.fields:
+        items.append(v2_text('**'+field.name+'**\n'+field.value))
+    if buttons:
+        items.extend([v2_sep(),discord.ui.ActionRow(*buttons)])
+    view.add_item(v2_container(*items,accent=e.color.value if e.color else GRAPHITE))
+    return view
 
 def register(bot,guild,roles,channels,state,embed,respond,check_guild,observatory,actions=None,content=None):
     none=discord.AllowedMentions.none()
@@ -51,7 +64,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
         if key=='start':
             # Live personalized member dashboard: what is relevant right now + direct actions.
             learning=content.get('learning')
-            if learning is not None and learning.count_published()>0:
+            if 'learn' in sections and learning is not None and learning.count_published()>0:
                 recs,_=learning.recommend_for_roles(i.user.id,member_roles(i.user),limit=2)
                 prog=learning.progress_summary(i.user.id)
                 rec_lines=[f"• **{safe_text(r['title'],70)}** ({r['provider']})" for r in recs]
@@ -72,11 +85,11 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 evs=ev_store.listing('public',i.user.id,1)
                 if evs:highlights.append(f"Nejbližší akce: **{safe_text(evs[0]['title'],80)}** (<t:{evs[0]['starts']}:D>)")
             opp_store=content.get('opportunities')
-            if opp_store is not None:
+            if opp_store is not None and 'opportunities' in visible:
                 opps=opp_store.list('public',i.user.id,1)
-                if opps:highlights.append(f"Příležitosti: **{len(opps)}** aktivních soutěží a studentských programů")
+                if opps:highlights.append(f"Příležitost: **{safe_text(opps[0]['title'],80)}**")
             obs_store=content.get('observatory')
-            if obs_store is not None:
+            if obs_store is not None and 'security' in visible:
                 sec=obs_store.latest('security',page=1,page_size=1)
                 if sec:highlights.append(f"Security Radar: **{safe_text(sec[0]['title'],85)}**")
             if highlights:
@@ -130,51 +143,55 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             field('Bezpečnost a audit','**/guard pravidla** · **/system audit** · **/system retence** · **/voice diagnostika**')
         return validate_embed(e),key,sections,team
 
-    class Navigation(discord.ui.View):
-        def __init__(self,uid,key,sections,team=()):
-            super().__init__(timeout=300);self.uid=uid
-            options=[discord.SelectOption(label=s.label,value=k,description=s.description[:100],emoji=s.icon,default=k==key) for k,s in SECTIONS.items() if k in sections]
-            select=discord.ui.Select(placeholder='Přejít do jiné části CYLAB',options=options)
-            async def chosen(i):
-                if i.user.id!=self.uid or not eligible(i):return await respond(i,'Tento rozcestník není dostupný.')
-                e,current,available,t=render(i,select.values[0])
-                self.stop()
-                await i.response.edit_message(embed=e,view=Navigation(self.uid,current,available,t),allowed_mentions=none)
-            select.callback=chosen;self.add_item(select)
-            refresh=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.secondary,row=1)
-            async def reload(i):
-                if i.user.id!=self.uid or not eligible(i):return await respond(i,'Tento rozcestník není dostupný.')
-                e,current,available,t=render(i,key)
-                self.stop()
-                await i.response.edit_message(embed=e,view=Navigation(self.uid,current,available,t),allowed_mentions=none)
-            refresh.callback=reload;self.add_item(refresh)
-            def add_action(label,action_key,style=discord.ButtonStyle.primary,row=1):
-                fn=actions.get(action_key)
-                if not fn:return
-                b=discord.ui.Button(label=label,style=style,row=row)
-                async def cb(i):
-                    if i.user.id!=self.uid or not eligible(i):return await respond(i,'Tento rozcestník není dostupný.')
-                    await fn(i)
-                b.callback=cb;self.add_item(b)
-            if key=='start':
-                add_action('Kurzy a cesty','learning',discord.ButtonStyle.primary,1)
-                add_action('Novinky a Radar','radar',discord.ButtonStyle.secondary,1)
-                add_action('Vybrat role','roles',discord.ButtonStyle.secondary,1)
-            elif key=='learn':
-                add_action('Otevřít CYLAB Learning','learning',discord.ButtonStyle.primary,1)
-                add_action('Doporučení pro mě','recommend',discord.ButtonStyle.secondary,1)
-            elif key=='community':
-                add_action('Příležitosti','opportunities',discord.ButtonStyle.primary,1)
-                add_action('Novinky a Radar','radar',discord.ButtonStyle.secondary,1)
-            elif key=='support':
-                add_action('Moje tickety','tickets',discord.ButtonStyle.primary,1)
-            elif key=='control' or (key=='team' and 'control' in team):
-                add_action('Control Centre','control',discord.ButtonStyle.primary,1)
+    def navigation(i,e,key,sections,team):
+        uid=i.user.id
+        options=[discord.SelectOption(label=s.label,value=k,description=s.description[:100],default=k==key) for k,s in SECTIONS.items() if k in sections]
+        select=discord.ui.Select(placeholder='Přejít do jiné části CYLAB',options=options)
+        buttons=[]
+        async def change(ev,target):
+            if ev.user.id!=uid or not eligible(ev):return await respond(ev,'Tento rozcestník není dostupný.')
+            card,current,available,t=render(ev,target)
+            nxt=navigation(ev,card,current,available,t)
+            await ev.response.edit_message(view=nxt,allowed_mentions=none)
+            view.stop()
+        async def chosen(ev):await change(ev,select.values[0])
+        select.callback=chosen
+        def add_action(label,action_key,required,style=discord.ButtonStyle.secondary):
+            fn=actions.get(action_key)
+            if not fn:return
+            button=discord.ui.Button(label=label,style=style)
+            async def cb(ev):
+                if ev.user.id!=uid or not eligible(ev) or ev.user.is_timed_out():
+                    return await respond(ev,'Tato akce není dostupná.')
+                available,t,_,_,_=snapshot(ev)
+                if required not in available or (action_key=='control' and 'control' not in t):
+                    return await respond(ev,'Přístup k této službě se změnil.')
+                await fn(ev)
+            button.callback=cb;buttons.append(button)
+        if key=='start':
+            if 'learn' in sections:add_action('Studovat','learning','learn',discord.ButtonStyle.primary)
+            add_action('Můj profil','profile','start')
+            add_action('Zájmy a odběry','roles','start')
+        elif key=='learn':
+            add_action('Otevřít katalog','learning','learn',discord.ButtonStyle.primary)
+            add_action('Doporučení','recommend','learn')
+        elif key=='community':
+            add_action('Příležitosti','opportunities','community',discord.ButtonStyle.primary)
+            add_action('Security Radar','radar','community')
+        elif key=='support':
+            add_action('Moje tickety','tickets','support',discord.ButtonStyle.primary)
+        elif key=='control' or (key=='team' and 'control' in team):
+            add_action('Control Centre','control',key,discord.ButtonStyle.primary)
+        refresh=discord.ui.Button(label='Obnovit',style=discord.ButtonStyle.secondary)
+        async def reload(ev):await change(ev,key)
+        refresh.callback=reload;buttons.append(refresh)
+        view=dashboard_layout(e,select,buttons)
+        return view
 
     async def open_nav(i):
         if not eligible(i):return await respond(i,'Rozcestník je dostupný členům CYLAB po dokončení vstupu.')
         e,key,sections,team=render(i,'start')
-        await i.response.send_message(embed=e,view=Navigation(i.user.id,key,sections,team),ephemeral=True,allowed_mentions=none)
+        await i.response.send_message(view=navigation(i,e,key,sections,team),ephemeral=True,allowed_mentions=none)
 
     def admin(i):
         return eligible(i) and not i.user.is_timed_out() and (i.user.id==i.guild.owner_id or roles.get('Administrator') in {r.id for r in i.user.roles})
