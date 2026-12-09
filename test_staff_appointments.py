@@ -100,3 +100,10 @@ class AppointmentLifecycleTests(unittest.IsolatedAsyncioTestCase):
         channels=[(10,[Overwrite('role',1,0,view),Overwrite('role',2,view,0),Overwrite('member',9,0,view)])]
         self.assertEqual(access_projection(1,9,99,roles,set(),2,channels)[2],())
         self.assertEqual(access_projection(1,9,9,roles,set(),2,channels)[2],())
+
+class DriftedRoleRevocationTests(unittest.TestCase):
+    def test_only_revoke_privileged_drift(self):
+        def role(id,name,**p):return S(id=id,name=name,position=id,managed=False,permissions=discord.Permissions(**p))
+        roles={1:role(1,'@everyone'),2:role(2,'◆ Moderator',manage_roles=True),3:role(3,'bot',manage_roles=True)}
+        with self.assertRaises(ValueError):plan_role({'Moderator':2},'Moderator',roles,{3},1,{2})
+        self.assertEqual(plan_role({'Moderator':2},'Moderator',roles,{3},1,{2},remove=True).id,2)

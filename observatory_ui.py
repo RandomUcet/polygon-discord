@@ -44,7 +44,7 @@ def format_daily_digest(today,items):
     if not lines:return None
     e=discord.Embed(title='Denní přehled',description='\n\n'.join(lines),color=GRAPHITE)
     e.set_author(name='CYLAB Observatory')
-    e.set_footer(text=f'{today} UTC · {len(lines)} zdrojů · automatický výběr')
+    e.set_footer(text=f'{today} UTC · Položky: {len(lines)} · automatický výběr')
     return validate_embed(e)
 
 def link_view(url,label='Číst u zdroje'):

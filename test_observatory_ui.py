@@ -91,5 +91,5 @@ class PublicationDesignTests(unittest.TestCase):
         from observatory_ui import format_daily_digest
         self.assertIsNone(format_daily_digest('2026-12-09',[]))
         e=format_daily_digest('2026-12-09',[self.row('brief')])
-        self.assertIn('1 zdrojů',e.footer.text)
+        self.assertIn('Položky: 1',e.footer.text)
         self.assertIn('https://example.org/article',e.description)

@@ -18,12 +18,12 @@ ROLE_CEILINGS={'Moderator':MODERATOR_BITS,'Community Manager':MANAGER_BITS}
 FORBIDDEN=discord.Permissions(administrator=True,manage_roles=True,manage_guild=True,manage_channels=True,manage_webhooks=True).value
 NONE=discord.AllowedMentions.none()
 
-def plan_role(role_map,position,roles,bot_ids,gid,target_ids):
+def plan_role(role_map,position,roles,bot_ids,gid,target_ids,*,remove=False):
     rid=role_map.get(position)
     if position not in POSITIONS or not rid or rid==gid or list(role_map.values()).count(rid)!=1:
         raise ValueError('Funkce není dostupná.')
     role=roles.get(rid)
-    if role is None or role.managed or not matches_role_name(position,role.name) or role.position<=0 or role.permissions.value&~ROLE_CEILINGS.get(position,0):
+    if role is None or role.managed or not matches_role_name(position,role.name) or role.position<=0 or (not remove and role.permissions.value&~ROLE_CEILINGS.get(position,0)):
         raise ValueError('Role má neočekávanou identitu nebo privilegia.')
     if not (set(bot_ids)|set(target_ids)|{gid})<=roles.keys():raise ValueError('Role člena nelze ověřit.')
     rank=lambda r:(r.position,-r.id)
@@ -93,7 +93,7 @@ class Appointments:
         if len(roles)!=len(rows):raise ValueError('Nejednoznačné role.')
         raw=getattr(member,'_roles',None);bot_raw=getattr(me,'_roles',None)
         if raw is None or bot_raw is None:raise ValueError('Členství nelze ověřit.')
-        role=plan_role(self.roles,position,roles,bot_raw,g.id,raw)
+        role=plan_role(self.roles,position,roles,bot_raw,g.id,raw,remove=remove)
         # Bind confirmation to exact ACL and role facts, not cached display labels.
         acls=[];seen=set();channel_facts=[]
         for c in await g.fetch_channels():

@@ -64,26 +64,34 @@ class NavigatorUITests(unittest.IsolatedAsyncioTestCase):
         response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock(),defer=AsyncMock())
         response.is_done=lambda:bool(response.defer.await_count or response.send_message.await_count)
         return SimpleNamespace(guild=self.g,user=u or self.user(),response=response,followup=SimpleNamespace(send=AsyncMock()))
+    def selector(self,v):
+        return next(x for x in v.walk_children() if isinstance(x,discord.ui.Select))
+    def refresh(self,v):
+        return next(x for x in v.walk_children() if isinstance(x,discord.ui.Button) and x.label=='Obnovit')
+    def payload(self,kwargs):
+        self.assertNotIn('embed',kwargs)
+        self.assertIsInstance(kwargs['view'],discord.ui.LayoutView)
+        return str(kwargs['view'].to_components())
     async def test_private_navigator(self):
         i=self.interaction();await self.open(i)
         kw=i.response.send_message.call_args.kwargs;self.assertTrue(kw['ephemeral'])
-        self.assertNotIn('team',[o.value for o in kw['view'].children[0].options])
-        self.assertNotIn('203',str(kw['embed'].to_dict()))
+        self.assertNotIn('team',[o.value for o in self.selector(kw['view']).options])
+        self.assertNotIn('203',self.payload(kw))
     async def test_research_sees_observatory(self):
         i=self.interaction(self.user(roles=[3]));await self.open(i)
-        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['team']
-        j=self.interaction(i.user);await v.children[0].callback(j)
-        e=str(j.response.edit_message.call_args.kwargs['embed'].to_dict())
+        v=i.response.send_message.call_args.kwargs['view'];self.selector(v)._values=['team']
+        j=self.interaction(i.user);await self.selector(v).callback(j)
+        e=self.payload(j.response.edit_message.call_args.kwargs)
         self.assertIn('Observatory',e);self.assertNotIn('Moderace a podpora',e)
     async def test_selection_rechecks_roles(self):
         i=self.interaction(self.user(roles=[3]));await self.open(i)
-        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['team']
-        i.user.roles=[];j=self.interaction(i.user);await v.children[0].callback(j)
-        self.assertIn('Můj CYLAB',j.response.edit_message.call_args.kwargs['embed'].title)
+        v=i.response.send_message.call_args.kwargs['view'];self.selector(v)._values=['team']
+        i.user.roles=[];j=self.interaction(i.user);await self.selector(v).callback(j)
+        self.assertIn('Můj CYLAB',self.payload(j.response.edit_message.call_args.kwargs))
     async def test_other_user_rejected(self):
         i=self.interaction();await self.open(i)
-        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['learn']
-        j=self.interaction(self.user(20));await v.children[0].callback(j)
+        v=i.response.send_message.call_args.kwargs['view'];self.selector(v)._values=['learn']
+        j=self.interaction(self.user(20));await self.selector(v).callback(j)
         j.response.edit_message.assert_not_awaited()
     async def test_pending_member_rejected(self):
         i=self.interaction(self.user(pending=True));await self.open(i)
@@ -104,38 +112,40 @@ class NavigatorUITests(unittest.IsolatedAsyncioTestCase):
     async def test_native_command_mentions(self):
         self.bot.command_ids={'zacni':100000000000000001}
         i=self.interaction();await self.open(i)
-        e=str(i.response.send_message.call_args.kwargs['embed'].to_dict())
+        e=self.payload(i.response.send_message.call_args.kwargs)
         self.assertIn('</zacni:100000000000000001>',e)
         self.assertIn('**/role**',e)
     async def test_admin_no_owner_only_links(self):
         i=self.interaction(self.user(roles=[1]));await self.open(i)
         v=i.response.send_message.call_args.kwargs['view']
-        self.assertNotIn('control',[o.value for o in v.children[0].options])
-        v.children[0]._values=['team']
-        j=self.interaction(i.user);await v.children[0].callback(j)
-        e=str(j.response.edit_message.call_args.kwargs['embed'].to_dict())
+        self.assertNotIn('control',[o.value for o in self.selector(v).options])
+        self.selector(v)._values=['team']
+        j=self.interaction(i.user);await self.selector(v).callback(j)
+        e=self.payload(j.response.edit_message.call_args.kwargs)
         self.assertIn('/system kontrola',e);self.assertNotIn('/system retence',e)
     async def test_owner_control_compact(self):
         i=self.interaction(self.user(99));await self.open(i)
         v=i.response.send_message.call_args.kwargs['view']
-        self.assertIn('control',[o.value for o in v.children[0].options])
-        v.children[0]._values=['control']
-        j=self.interaction(i.user);await v.children[0].callback(j)
-        e=j.response.edit_message.call_args.kwargs['embed']
-        self.assertIn('Control Centre',e.title);self.assertLessEqual(len(e.fields),7)
-        self.assertIn('/system retence',str(e.to_dict()))
+        self.assertIn('control',[o.value for o in self.selector(v).options])
+        self.selector(v)._values=['control']
+        j=self.interaction(i.user);await self.selector(v).callback(j)
+        kw=j.response.edit_message.call_args.kwargs
+        e=self.payload(kw)
+        self.assertIn('Control Centre',e)
+        self.assertLessEqual(sum(isinstance(x,discord.ui.TextDisplay) for x in kw['view'].walk_children()),8)
+        self.assertIn('/system retence',e)
     async def test_refresh_rechecks_access(self):
         i=self.interaction(self.user(99));await self.open(i)
-        v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['control']
-        j=self.interaction(i.user);await v.children[0].callback(j)
+        v=i.response.send_message.call_args.kwargs['view'];self.selector(v)._values=['control']
+        j=self.interaction(i.user);await self.selector(v).callback(j)
         v=j.response.edit_message.call_args.kwargs['view']
         self.g.owner_id=88
-        k=self.interaction(i.user);await v.children[1].callback(k)
-        self.assertIn('Můj CYLAB',k.response.edit_message.call_args.kwargs['embed'].title)
+        k=self.interaction(i.user);await self.refresh(v).callback(k)
+        self.assertIn('Můj CYLAB',self.payload(k.response.edit_message.call_args.kwargs))
     async def test_other_user_refresh_denied(self):
         i=self.interaction();await self.open(i)
         v=i.response.send_message.call_args.kwargs['view']
-        j=self.interaction(self.user(20));await v.children[1].callback(j)
+        j=self.interaction(self.user(20));await self.refresh(v).callback(j)
         j.response.edit_message.assert_not_awaited()
 
 class TicketPanelTests(unittest.TestCase):
