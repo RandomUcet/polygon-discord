@@ -380,7 +380,7 @@ async def audit(g,text):
 
 def readable_ticket(i):
     parents={STATE.get('cases'),STATE.get('cases_archive')}-{None}
-    if not check_guild(i) or not bot.installed or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id not in parents:return False
+    if not check_guild(i) or not bot.installed or i.user.bot or getattr(i.user,'pending',False) or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id not in parents:return False
     data=parse_ticket(i.channel.topic)
     if not data:return False
     try:extra=CASES.route(i.channel_id,data[1],ROLES,allow_pending=True)
@@ -388,7 +388,7 @@ def readable_ticket(i):
     return data[0]==i.user.id or is_staff(i) or bool(extra & {r.id for r in i.user.roles})
 
 def closable(i):
-    if not check_guild(i) or not bot.installed or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id!=STATE.get('cases'):return False
+    if not check_guild(i) or not bot.installed or i.user.bot or getattr(i.user,'pending',False) or i.user.is_timed_out() or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id!=STATE.get('cases'):return False
     data=parse_ticket(i.channel.topic)
     if not data or CASES.phase(i.channel_id)!='open':return False
     try:extra=CASES.route(i.channel_id,data[1],ROLES)
@@ -587,7 +587,7 @@ async def ticket_close(i:discord.Interaction):
 @bot.tree.command(name='publikovat',description='Připravit příspěvek k nezávislému redakčnímu schválení',guild=GUILD_OBJ)
 @app_commands.choices(kanal=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def publish(i:discord.Interaction,kanal:app_commands.Choice[str],nadpis:str,text:str,zdroj:str=''):
-    if not check_guild(i) or not bot.installed:return await respond(i,'Služba není dostupná.')
+    if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Služba není dostupná.')
     key=kanal.value
     if key not in PUBLISH:return await respond(i,'Neplatná služba.')
     if not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Nemáš redakční oprávnění pro tuto službu.')
@@ -667,7 +667,7 @@ class ArticleForm(discord.ui.Modal):
 @app_commands.choices(sluzba=[app_commands.Choice(name=v[0],value=k) for k,v in PUBLISH.items() if k in CHANNELS])
 async def editorial(i:discord.Interaction,sluzba:app_commands.Choice[str]):
     key=sluzba.value
-    if not check_guild(i) or not bot.installed or key not in PUBLISH or not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Tato redakční služba není pro tvou roli dostupná.')
+    if not check_guild(i) or not bot.installed or i.user.bot or i.user.pending or i.user.is_timed_out() or key not in PUBLISH or not authorized(i.user.id,i.guild.owner_id,[r.id for r in i.user.roles],ROLES,PUBLISH[key][2]):return await respond(i,'Tato redakční služba není pro tvou roli dostupná.')
     if key=='labaccess' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven. Nová oznámení pro Open Lab nelze připravit.')
     await i.response.send_modal(ArticleForm(key))
 
@@ -1056,7 +1056,7 @@ async def editorial_withdraw(i:discord.Interaction,cislo:int,duvod:str):
 
 @bot.tree.command(name='redakcni-overit',description='Vlastník: ověřit doručenou zprávu nebo uzavřít neodeslaný blokovaný článek',guild=GUILD_OBJ)
 async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str='',potvrdit:bool=False,neodeslano:bool=False):
-    if not check_guild(i) or not bot.installed or i.user.id!=i.guild.owner_id:return await respond(i,'Pouze vlastník serveru.')
+    if not check_guild(i) or not bot.installed or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
     await i.response.defer(ephemeral=True,thinking=True)
     try:
         r=ARTICLES.get(cislo)
@@ -1220,9 +1220,9 @@ SPARK_GROUP=register_spark(bot,GUILD_OBJ,SPARK,OBSERVATORY_STORE,respond,check_v
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
 
 RECOGNITION=Recognition(CULTURE)
-register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_guild)
+register_recognition(bot,GUILD_OBJ,ROLES,CHANNELS,RECOGNITION,embed,respond,check_verified,member_guild_ok=check_guild)
 
-register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_guild,ROLES)
+register_intelligence(bot,GUILD_OBJ,INTELLIGENCE,embed,respond,check_verified,ROLES,owner_check_guild=check_guild)
 DIGESTS=Digests(CULTURE)
 DIGESTS.recover()
 DIGEST_SERVICE=DigestService(bot,GUILD_OBJ,DIGESTS,INTELLIGENCE,embed,respond,check_guild)
@@ -1238,7 +1238,7 @@ async def gateway_worker():
 NOTICES=Notices(EVENTS)
 NOTICES.recover()
 NOTIFICATIONS=NotificationService(bot,GUILD_OBJ,CHANNELS.get('events'),NOTICES,os.environ.get('POLYGON_EVENT_DM','0')=='1')
-NOTIFICATIONS.register(embed,respond,check_guild)
+NOTIFICATIONS.register(embed,respond,check_guild,member_verified=check_verified)
 
 @tasks.loop(seconds=30)
 async def notification_worker():

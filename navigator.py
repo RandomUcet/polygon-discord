@@ -1,6 +1,6 @@
 """Shared discovery model. Navigation is advisory, never an authorization grant."""
 from dataclasses import dataclass
-from core import PUBLISH
+from core import MODERATION_STAFF,PUBLISH
 from design import GOLD,TEAL,BLUE,VIOLET
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ def capabilities(user_roles,owner,role_ids,visible,writable,installed,mutations,
     if visible&{'general','suggestions','events','opportunities','show','discussion','development'} or voice_active:result.add('community')
     team=set()
     if installed and mutations:
-        if has('Administrator','Moderator'):team.add('moderation')
+        if has(*MODERATION_STAFF):team.add('moderation')
         if has('Administrator','Education Team'):
             if 'archive' in visible:team.add('knowledge')
             if 'challenges' in visible:team.add('challenges')

@@ -52,7 +52,7 @@ class NotificationService:
                 except (discord.HTTPException,asyncio.TimeoutError,OSError):
                     self.store.finish(r,'uncertain',int(self.clock()))
                 else:self.store.finish(r,'sent',int(self.clock()),m.id)
-    def register(self,embed,respond,check_guild):
+    def register(self,embed,respond,check_guild,*,member_verified=None):
         group=self.bot.tree.get_command('akce',guild=self.guild)
         system=self.bot.tree.get_command('system',guild=self.guild)
         if group is None or system is None:raise RuntimeError('Missing command groups')
@@ -64,8 +64,8 @@ class NotificationService:
             if not eligible(i):return await respond(i,'Nastavení není dostupné.')
             if povolit is True:
                 c=i.guild.get_channel(svc.channel or 0)
-                if i.user.pending or i.user.is_timed_out() or not isinstance(c,discord.TextChannel) or not c.permissions_for(i.user).view_channel:
-                    return await respond(i,'Povolení upozornění vyžaduje přístup do kalendáře.')
+                if (member_verified is not None and not member_verified(i)) or i.user.pending or i.user.is_timed_out() or not isinstance(c,discord.TextChannel) or not c.permissions_for(i.user).view_channel:
+                    return await respond(i,'Povolení upozornění vyžaduje dokončené ověření a přístup do kalendáře.')
             if povolit is not None:svc.store.preference(i.user.id,povolit)
             enabled=svc.store.enabled(i.user.id)
             await respond(i,('Soukromá upozornění: povolena.' if enabled else 'Soukromá upozornění: vypnuta.')+
