@@ -1,0 +1,27 @@
+# Copy to /etc/systemd/system/polygon.service ONLY after successful live acceptance.
+# Replace SNAPSHOT, REHEARSAL and APPROVED_SHA with exact verified values.
+# Stop every other bot process first. Keep the token in a root-owned 0600 file.
+[Unit]
+Description=Polygon Discord community
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=administrator
+Group=administrator
+WorkingDirectory=/home/administrator/polygon-discord
+EnvironmentFile=/etc/polygon-bot.env
+ExecStart=/home/administrator/polygon-discord/.venv/bin/python /home/administrator/polygon-discord/production.py --service --guild 1579192544305221632 --confirm-guild 1579192544305221632 --installer /home/administrator/polygon-discord/installer --data /home/administrator/polygon-discord/data --snapshot SNAPSHOT --rehearsal REHEARSAL --approved-commit APPROVED_SHA
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

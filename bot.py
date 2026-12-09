@@ -1,8 +1,9 @@
 import asyncio, logging, os, sys, math, sqlite3
 from editorial import Editorial
 from editorial_delivery import receipt_footer,matches as matches_delivery
+from publication_hooks import PublicationHooks,IDENTITIES
 from publication_access import PublicationAccess
-from design import embed, GOLD as ACCENT, command_index, panel_lines, panels_complete, validate_embed, command_links
+from design import embed, footer, GOLD as ACCENT, command_index, panel_lines, panels_complete, validate_embed, command_links
 from audit_stream import AuditStream
 from audit_stream_ui import AuditService
 from audit_sources import Sources
@@ -18,6 +19,8 @@ from entry_panels import EntryPanels
 from permission_audit_ui import register as register_permission_audit
 from challenges import Challenges
 from challenge_ui import register as register_challenges, sync_challenge_panel
+from learning import Learning
+from learning_ui import register as register_learning
 from observatory import Observatory
 from observatory_ui import ObservatoryService
 from events import Events
@@ -73,13 +76,14 @@ GUARD_LINKS=os.environ.get('POLYGON_GUARD_LINKS','0')=='1'
 NO_MENTIONS=discord.AllowedMentions.none()
 
 
-class Polygon(discord.Client):
+class CYLAB(discord.Client):
     def __init__(self):
         intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True;intents.message_content=GUARD_LINKS
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None
     async def setup_hook(self):
-        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel())
+        self.add_view(TicketPanel()); self.add_view(ClosePanel()); self.add_view(WelcomeView()); self.add_view(IdeasPanel()); self.add_view(EventsPanel()); self.add_view(ChallengePanel()); self.add_view(ChallengePanel.ForumView())
+        self.add_view(KnowledgePanel()); self.add_view(OpportunitiesPanel()); self.add_view(OpenLabPanel()); self.add_view(RulesPanel()); self.add_view(DirectoryPanel())
         # Never sync global commands or touch another guild.
         self.command_ids=command_index(await self.tree.sync(guild=GUILD_OBJ))
     async def on_ready(self):
@@ -105,7 +109,7 @@ class Polygon(discord.Client):
         except Exception:
             LOG.exception('Inicializace selhala. Ukončuji; stav zůstává uložen.')
             await self.close();raise
-        LOG.info('POLYGON ONLINE / version %s / guild %s',VERSION,GUILD_ID)
+        LOG.info('CYLAB ONLINE / version %s / guild %s',VERSION,GUILD_ID)
     async def close(self):
         await stop_workers(WORKERS.values())
         await super().close()
@@ -147,7 +151,8 @@ class Polygon(discord.Client):
                 await ch.send(embed=welcome_embed(member),view=WelcomeView(),allowed_mentions=NO_MENTIONS)
         except discord.HTTPException: LOG.warning('Uvítání se nepodařilo odeslat.')
 
-bot=Polygon()
+bot=CYLAB()
+PUBLISHERS=PublicationHooks(bot,STATE,CHANNELS)
 
 async def sync_all_panels(g):
     bot.panel_results.clear();bot.panel_checked_at=None
@@ -165,6 +170,7 @@ async def sync_all_panels(g):
     for key in ENTRY_PANELS.views:
         status=await ENTRY_PANELS.existing(g,key)
         if status is not None:bot.panel_results[key]=status
+        else:bot.panel_results.setdefault(key,'not-configured')
     bot.panel_checked_at=discord.utils.utcnow()
     return dict(bot.panel_results)
 
@@ -172,6 +178,12 @@ async def initialize_entry_panels(g):
     async with bot.lock:
         await sync_all_panels(g)
         for key in ENTRY_PANELS.views:
+            if key=='rules':continue  # Community policy requires its own explicit approval.
+            if bot.panel_results.get(key)=='already-current' and STATE.get('entry_'+key):
+                try:
+                    status=await asyncio.wait_for(ENTRY_PANELS.refresh_known_legacy(g,key),timeout=30)
+                    if status:bot.panel_results[key]=status
+                except (discord.HTTPException,asyncio.TimeoutError,ValueError,AttributeError):bot.panel_results[key]='unavailable'
             if bot.panel_results.get(key) in ('not-configured','custom-components-preserved','unmanaged-message','unmanaged-thread','archived-or-locked','entry-tag-required'):
                 bot.panel_results[key]=await ENTRY_PANELS.publish(g,key)
         bot.panel_checked_at=discord.utils.utcnow()
@@ -223,12 +235,12 @@ async def setup(g):
         if k not in ('feedback',) and not isinstance(g.get_channel(CHANNELS[k]),(discord.TextChannel,discord.ForumChannel)):raise RuntimeError('Chybí viditelný kanál '+k)
     feedback=g.get_channel(CHANNELS['feedback'])
     if not isinstance(feedback,discord.CategoryChannel):raise RuntimeError('Chybí Community Desk')
-    live_name='━━・📊 POLYGON LIVE・━━';live=await ensure(g,'live',discord.CategoryChannel,live_name,lambda:g.create_category(live_name,overwrites=public_ows(g),position=0,reason='POLYGON live'))
+    live_name='━━・📊 CYLAB LIVE・━━';live=await ensure(g,'live',discord.CategoryChannel,live_name,lambda:g.create_category(live_name,overwrites=public_ows(g),position=0,reason='CYLAB live'))
     for key,name in stat_names(None,None).items():
-        await ensure(g,key,discord.VoiceChannel,name,lambda:g.create_voice_channel(name,category=live,overwrites=public_ows(g,True),reason='POLYGON statistics'),live)
-    private_name='━━・🎫 COMMUNITY CASES・━━';cases=await ensure(g,'cases',discord.CategoryChannel,private_name,lambda:g.create_category(private_name,overwrites=private_ows(g),reason='POLYGON private cases'))
-    log_name='「📋」ticket-log';log=await ensure(g,'ticketlog',discord.TextChannel,log_name,lambda:g.create_text_channel(log_name,category=cases,overwrites=private_ows(g),reason='POLYGON case metadata'),cases)
-    panel_name='「🎫」otevřít-ticket';panel=await ensure(g,'panel',discord.TextChannel,panel_name,lambda:g.create_text_channel(panel_name,category=feedback,overwrites=public_ows(g),reason='POLYGON support desk'),feedback)
+        await ensure(g,key,discord.VoiceChannel,name,lambda:g.create_voice_channel(name,category=live,overwrites=public_ows(g,True),reason='CYLAB statistics'),live)
+    private_name='━━・🎫 COMMUNITY CASES・━━';cases=await ensure(g,'cases',discord.CategoryChannel,private_name,lambda:g.create_category(private_name,overwrites=private_ows(g),reason='CYLAB private cases'))
+    log_name='「📋」ticket-log';log=await ensure(g,'ticketlog',discord.TextChannel,log_name,lambda:g.create_text_channel(log_name,category=cases,overwrites=private_ows(g),reason='CYLAB case metadata'),cases)
+    panel_name='「🎫」otevřít-ticket';panel=await ensure(g,'panel',discord.TextChannel,panel_name,lambda:g.create_text_channel(panel_name,category=feedback,overwrites=public_ows(g),reason='CYLAB support desk'),feedback)
     # Refuse private-channel drift (extra role/member allows, public visibility).
     verify_private(g,cases);verify_private(g,log)
     if not panel.permissions_for(g.default_role).view_channel or panel.permissions_for(g.default_role).send_messages:raise RuntimeError('Panel musí být veřejný a pouze pro čtení.')
@@ -238,7 +250,10 @@ async def setup(g):
     else:
         m=await panel.fetch_message(STATE.get('panel_message'))
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
-        if safe_ticket_panel(m,g.me.id):
+        def comparable(e):
+            return {k:v for k,v in e.to_dict().items() if k not in ('type','flags')}
+        known=[desk_embed(),*old_entry_embeds('desk')]
+        if safe_ticket_panel(m,g.me.id) and any(comparable(m.embeds[0])==comparable(e) or comparable(m.embeds[0])==comparable(e.copy().set_footer(text=e.footer.text.replace('CYLAB','POLYGON',1))) for e in known):
             await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
             panel_result='updated'
         else:
@@ -267,7 +282,7 @@ async def update_stats():
     for k,name in stat_names(fresh.approximate_member_count,fresh.approximate_presence_count).items():
         c=g.get_channel(STATE.get(k))
         if not isinstance(c,discord.VoiceChannel) or c.category_id!=STATE.get('live'):raise RuntimeError('Statistics channel unavailable')
-        if c.name!=name:await c.edit(name=name,reason='POLYGON statistics')
+        if c.name!=name:await c.edit(name=name,reason='CYLAB statistics')
 
 async def respond(i,text):
     if i.response.is_done():await i.followup.send(text,ephemeral=True)
@@ -317,7 +332,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
                 if kind!='safety' and existing_kind=='safety':continue
                 return await respond(i,f'Již máš otevřený ticket: {c.mention}')
         if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
-        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='POLYGON private support request')
+        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request')
         c=await bot.fetch_channel(c.id)
         if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
         if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise RuntimeError('Nový ticket není otevřený.')
@@ -331,7 +346,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
 async def audit(g,text):
     c=await bot.fetch_channel(STATE.get('ticketlog'))
     if isinstance(c,discord.TextChannel):
-        verify_private(g,c);e=embed('Záznam komunitní služby',text,0x6E7D89,'OPERATIONS / AUDIT');e.timestamp=discord.utils.utcnow();await c.send(embed=e,allowed_mentions=NO_MENTIONS)
+        verify_private(g,c);e=embed('Záznam komunitní služby',text,0x6B6B66,'OPERATIONS / AUDIT');e.timestamp=discord.utils.utcnow();await c.send(embed=e,allowed_mentions=NO_MENTIONS)
 
 def readable_ticket(i):
     parents={STATE.get('cases'),STATE.get('cases_archive')}-{None}
@@ -372,7 +387,7 @@ async def refresh_case_panel(c,kind):
             await m.edit(embeds=[case_embed(c.id,kind),*m.embeds[1:]],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
     except discord.HTTPException:LOG.warning('Ticket panel update failed: %s',c.id)
 
-def desk_embed():
+def legacy_desk_embed():
     e=embed('Community Desk | Jak ti můžeme pomoci?','Jedno místo pro podporu, bezpečnost, spolupráci i laboratorní žádosti. Vyber službu, vyplň krátký formulář a Polygon ti založí soukromý ticket.',ACCENT,'COMMUNITY SERVICES / 01')
     for service in SERVICES.values():
         e.add_field(name=f'{service.emoji}  {service.title}',value=f'{service.summary}\n*Příklady:* {service.examples}',inline=False)
@@ -381,30 +396,59 @@ def desk_embed():
     e.add_field(name='03 / Soukromí a bezpečnost',value='Případ vidí žadatel, pověření moderátoři, bot a správci s oprávněním Administrator. U spolupráce a laboratoře lze výslovně přizvat odborný tým už ve formuláři. Neposílej hesla, tokeny ani citlivé osobní údaje. Při bezprostředním ohrožení kontaktuj příslušnou pomoc. Po uzavření zůstane soukromý kanál pouze pro čtení; lze jej znovu otevřít. Bot nevytváří přepis. Evidence obsahuje stav, důvody a hodnocení.',inline=False)
     return e
 
+def desk_embed():
+    copy=(
+        'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu v nabídce pod zprávou.\n\n'
+        '**Pomoc a dotazy**\n'
+        'Role, přístup do kanálů a orientace na serveru.\n\n'
+        '**Bezpečnost a moderace**\n'
+        'Obtěžování, podvod, porušení pravidel nebo citlivé hlášení.\n\n'
+        '**Spolupráce**\n'
+        'Školy, přednášející, společné projekty a workshopy.\n\n'
+        '**Laboratoř a přístup**\n'
+        'Žádost o izolované prostředí nebo pomoc s laboratorním přístupem.\n\n'
+        f'Běžné technické otázky patří do <#{CHANNELS["help"]}>.\n\n'
+        '-# Po odeslání formuláře vznikne soukromý kanál (vidí jej žadatel, moderátoři, bot a správci; odborný tým pouze po tvém souhlasu). Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.'
+    )
+    e=embed('Community Desk | Jak ti můžeme pomoci?',copy,ACCENT,'COMMUNITY SERVICES / 01')
+    e.set_author(name='CYLAB  /  Community Desk')
+    return validate_embed(e)
+
 def welcome_embed(member):
-    e=embed('Vítej v Polygonu!',f'Ahoj, **{discord.utils.escape_markdown(member.display_name)}**. Jsme otevřená česko-slovenská technologická komunita. Znalosti, spolupráce a praktické zkušenosti bez poplatků.',ACCENT,'WELCOME / COMMUNITY')
-    for title,text in [('01 / Začni tady',f'<#{CHANNELS["rules"]}> · <#{CHANNELS["directory"]}>'),('02 / Najdi svoje téma','V Kanály a role nebo přes /role si nastav zájmy a oznámení. Role nejsou soutěž o status.'),('03 / Zapoj se',f'<#{CHANNELS["general"]}> · <#{CHANNELS["help"]}> · <#{CHANNELS.get("projects",CHANNELS["general"])}>'),('04 / Potřebuješ pomoc?',f'<#{STATE.get("panel")}> · `/polygon`')]:e.add_field(name=title,value=text,inline=False)
-    return e
+    name=discord.utils.escape_markdown(member.display_name)
+    copy=(
+        f'Vítej, **{name}**. CYLAB spojuje lidi kolem technologií, bezpečnosti a bezplatného vzdělávání.\n\n'
+        f'`01`　Projdi si <#{CHANNELS["rules"]}> a <#{CHANNELS["directory"]}>.\n'
+        '`02`　Nastav si oblasti zájmu přes tlačítko **Vybrat role** nebo `/role`.\n'
+        f'`03`　Začni diskusí v <#{CHANNELS["general"]}>, dotazem v <#{CHANNELS["help"]}> nebo kurzy v **Otevřít CYLAB**.\n\n'
+        '-# Představení je dobrovolné. Nemusíš být expert ani sdílet osobní údaje.'
+    )
+    return validate_embed(embed('Vítej v CYLAB',copy,ACCENT,'WELCOME / COMMUNITY'))
 
 def case_embed(cid,kind):
     service=SERVICES[kind];case=CASES.get(cid)
-    e=embed(f'{service.emoji}  {service.title}',service.next_step,service.color,f'CASE / {cid}')
     meta=CASES.meta(cid);phase=CASES.phase(cid)
-    e.add_field(name='Stav',value=STATUS[case['status']] if phase=='open' else PHASES[phase],inline=True)
-    e.add_field(name='Priorita',value=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal'],inline=True)
-    e.add_field(name='Oblast',value=ROUTING[kind],inline=True)
     try:routed=CASES.route(cid,kind,ROLES,allow_pending=True)
     except ValueError:routed=set()
     team_label=(', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')) if routed else 'Moderace'
-    e.add_field(name='Pověřený tým',value=team_label,inline=True)
-    e.add_field(name='Řešitel',value=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato',inline=True)
-    e.add_field(name='Jak pokračovat',value='Doplň relevantní informace v této místnosti. Řešitel může měnit prioritu nebo předat případ. Pro historii, uzavření, znovuotevření a hodnocení použij /desk. Souhlas s odborným týmem můžeš odvolat přes /desk odvolat-souhlas.',inline=False)
-    e.add_field(name='Soukromí',value='Neuváděj přístupové údaje. Místnost vidí žadatel, moderátoři, bot a správci s Administrator. Pokud žadatel souhlasil, také pověřený odborný tým. Uzavření zachová kanál pouze pro čtení. Bot neuchovává vlastní přepis.',inline=False)
-    return e
+    state_label=STATUS[case['status']] if phase=='open' else PHASES[phase]
+    prio_label=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal']
+    owner_label=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato'
+    body=(
+        f'{service.next_step}\n\n'
+        f'**Stav:** {state_label} · **Priorita:** {prio_label}\n'
+        f'**Oblast:** {ROUTING[kind]} · **Tým:** {team_label}\n'
+        f'**Řešitel:** {owner_label}\n\n'
+        'Doplň podklady přímo sem. Historii, uzavření, znovuotevření i hodnocení najdeš pod `/desk`; souhlas s odborným týmem lze odvolat přes `/desk odvolat-souhlas`.\n\n'
+        '-# Neuváděj hesla ani tokeny. Místnost vidí žadatel, moderátoři, bot a správci (a odborný tým jen se souhlasem). Uzavřený kanál zůstává pro čtení; bot nevytváří přepis.'
+    )
+    e=embed(f'Případ #{cid} · {service.title}',body,service.color,f'CASE / {cid}')
+    e.set_author(name='CYLAB  /  Community Desk')
+    return validate_embed(e)
 
 def intake_embed(subject,details):
-    e=embed('Podklady k žádosti',discord.utils.escape_markdown(details),0x6E7D89,'CASE / INTAKE')
-    e.add_field(name='Předmět',value=discord.utils.escape_markdown(subject),inline=False);return e
+    body=f'**{discord.utils.escape_markdown(subject)}**\n\n{discord.utils.escape_markdown(details)}'
+    return validate_embed(embed('Podklady k žádosti',body,0x6B6B66,'CASE / INTAKE'))
 
 async def begin_ticket(i,kind):
     if not check_guild(i) or not bot.installed or kind not in SERVICES:return await respond(i,'Služba není dostupná.')
@@ -492,7 +536,11 @@ class ClosePanel(discord.ui.View):
     async def workflow(self,i,select):await case_action(i,select.values[0])
     async def on_error(self,i,error,item):LOG.error('Close panel: %s',type(error).__name__);await respond(i,'Operace selhala.')
 
-@bot.tree.command(name='polygon',description='Rozcestník a služby Polygonu',guild=GUILD_OBJ)
+@bot.tree.command(name='cylab',description='Rozcestník a služby CYLAB',guild=GUILD_OBJ)
+async def cylab(i:discord.Interaction):
+    await NAVIGATOR(i)
+
+@bot.tree.command(name='polygon',description='Starší alias rozcestníku CYLAB',guild=GUILD_OBJ)
 async def polygon(i:discord.Interaction):
     await NAVIGATOR(i)
 
@@ -519,12 +567,20 @@ async def publication_target(i,key):
     try:return await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(i.guild,key,[i.user.id])
     except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
 
-def article_embed(key,title,text,source):
+def legacy_article_embed(key,title,text,source):
     label,color,_=PUBLISH[key]
     e=embed(title,text,color,EDITORIAL[key][0].upper())
-    e.set_author(name='POLYGON / '+EDITORIAL[key][0]);e.timestamp=discord.utils.utcnow()
+    e.set_author(name='CYLAB / '+EDITORIAL[key][0]);e.timestamp=discord.utils.utcnow()
     if source:e.add_field(name='Zdroj / další informace',value=source,inline=False)
     return e
+
+def article_embed(key,title,text,source):
+    _,color,_=PUBLISH[key]
+    # The body is authored editorial copy, not a generic fact-card template.
+    e=discord.Embed(title=title,description=text,color=color,timestamp=discord.utils.utcnow())
+    e.set_author(name=IDENTITIES[key])
+    if source:e.add_field(name='Původní zdroj' if key in ('brief','security') else 'Další informace',value=source,inline=False)
+    return validate_embed(e)
 
 async def preview_article(i,key,title,text,source):
     if not (1<=len(title.strip())<=200 and 1<=len(text.strip())<=3500):return await respond(i,'Nadpis 1–200 znaků, text 1–3500 znaků.')
@@ -585,13 +641,13 @@ async def case_status_command(i:discord.Interaction,stav:app_commands.Choice[str
 async def help_command(i:discord.Interaction):
     await NAVIGATOR(i)
 
-@bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb Polygon Bota',guild=GUILD_OBJ)
+@bot.tree.command(name='stav',description='Zobrazit aktuální stav služeb CYLAB Bota',guild=GUILD_OBJ)
 async def status_command(i:discord.Interaction):
-    if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
+    if not check_guild(i):return await respond(i,'Pouze na CYLAB.')
     await i.response.defer(ephemeral=True,thinking=True)
-    e=embed('Polygon | Stav služeb','Aktuální údaje o provozu této aplikace. Nejde o monitoring CYLAB ani CYRIS.',0x83B9AA,'SYSTEM / LIVE')
+    e=embed('CYLAB | Stav služeb','Aktuální údaje o provozu Discord aplikace. Nejde o monitoring laboratorní infrastruktury ani CYRIS.',0x313131,'SYSTEM / LIVE')
     e.add_field(name='Připojení Discordu',value=f'Aktivní · {round(bot.latency*1000)} ms' if bot.is_ready() and math.isfinite(bot.latency) else 'Neověřeno',inline=True)
-    e.add_field(name='Platforma',value=f'Polygon 3.0 · jádro {VERSION}',inline=True)
+    e.add_field(name='Platforma',value=f'CYLAB 3.0 · jádro {VERSION}',inline=True)
     e.add_field(name='Inicializace',value='Dokončena' if bot.installed else 'Nedokončena',inline=True)
     e.add_field(name='Panely · poslední kontrola',value=panel_lines(bot.panel_results),inline=False)
     if bot.panel_checked_at:
@@ -920,7 +976,12 @@ async def editorial_reconcile(i:discord.Interaction,cislo:int,zprava:str='',potv
         mid=snowflake(zprava)
         c=await access.target(i.guild,r['service'],[i.user.id],snapshot)
         m=await asyncio.wait_for(c.fetch_message(mid),timeout=15)
-        if not matches_delivery(m,r,article_embed(r['service'],r['title'],r['body'],r['source']),bot.user.id,GUILD_ID,c.id,mid):
+        current=article_embed(r['service'],r['title'],r['body'],r['source'])
+        legacy=legacy_article_embed(r['service'],r['title'],r['body'],r['source'])
+        wid=STATE.get(PUBLISHERS.key(r['service']))
+        native=matches_delivery(m,r,current,bot.user.id,GUILD_ID,c.id,mid) or matches_delivery(m,r,legacy,bot.user.id,GUILD_ID,c.id,mid)
+        branded=bool(wid and matches_delivery(m,r,current,bot.user.id,GUILD_ID,c.id,mid,webhook_id=wid))
+        if not (native or branded):
             raise ValueError('Zpráva neodpovídá evidovanému článku a revizi.')
         if not potvrdit:return await respond(i,'Přesná zpráva ověřena. Opakuj s potvrdit:true pro zaevidování doručení. Bot nic neodešle.')
         if i.guild.owner_id!=i.user.id:raise ValueError('Oprávnění již není dostupné.')
@@ -944,7 +1005,8 @@ async def publish_due_articles():
             c=await PublicationAccess(bot,GUILD_ID,ROLES,CHANNELS).target(g,r['service'],[int(r['author']),int(r['reviewer'])])
             e=article_embed(r['service'],r['title'],r['body'],r['source'])
             e.set_footer(text=receipt_footer(r))
-            m=await c.send(embed=e,allowed_mentions=NO_MENTIONS)
+            hook=await PUBLISHERS.resolve(g,r['service'],c)
+            m=await asyncio.wait_for(PUBLISHERS.send(c,hook,embed=e,allowed_mentions=NO_MENTIONS),timeout=20)
             ARTICLES.finish(r['id'],c.id,m.id)
         except asyncio.CancelledError:
             ARTICLES.fail(r['id'],'Odeslání přerušeno. Před novým pokusem ověř cílový kanál.')
@@ -972,22 +1034,32 @@ async def voice_worker():
 
 EVENTS_GROUP,EventsPanel=register_events(bot,GUILD_OBJ,ROLES,CHANNELS,EVENTS,embed,respond,check_guild)
 OPPORTUNITIES=Opportunities(EVENTS)
-register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
+OPEN_OPPORTUNITIES=register_opportunities(bot,GUILD_OBJ,ROLES,CHANNELS,OPPORTUNITIES,embed,respond,check_guild)
 
-OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,Observatory(ARTICLES),embed,respond,check_guild,publication_target,os.environ.get('POLYGON_OBSERVATORY','0')=='1')
+OBSERVATORY_STORE=Observatory(ARTICLES)
+OBSERVATORY=ObservatoryService(bot,GUILD_OBJ,OBSERVATORY_STORE,embed,respond,check_guild,publication_target,(os.environ.get('POLYGON_OBSERVATORY','0')=='1' or bool(OBSERVATORY_STORE.enabled_feeds())),channels=CHANNELS,publishers=PUBLISHERS)
 OBSERVATORY.register()
 
-@tasks.loop(hours=1)
+@tasks.loop(minutes=30)
 async def observatory_worker():
     if bot.installed:await HEALTH.run('observatory',OBSERVATORY.collect)
 
 CHALLENGE_GROUP,ChallengePanel=register_challenges(bot,GUILD_OBJ,ROLES,CHANNELS,CHALLENGES,embed,respond,check_guild)
+LEARNING=Learning(CHALLENGES)
+LEARNING_UI=register_learning(bot,GUILD_OBJ,ROLES,CHANNELS,LEARNING,embed,respond,check_guild,knowledge=KNOWLEDGE)
 
 NAVIGATOR=register_navigator(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,embed,respond,check_guild,lambda:OBSERVATORY.enabled,actions={
     'roles':lambda i:bot.tree.get_command('role',guild=GUILD_OBJ).callback(i),
     'profile':lambda i:bot.tree.get_command('profil',guild=GUILD_OBJ).callback(i),
     'tickets':lambda i:DESK_GROUP.get_command('moje').callback(i),
     'control':lambda i:CONTROL_CENTRE(i),
+    'learning':lambda i:LEARNING_UI['open'](i),
+    'recommend':lambda i:LEARNING_UI['recommend'](i),
+    'radar':lambda i:OBSERVATORY.open_reader(i,'security'),
+    'opportunities':lambda i:OPEN_OPPORTUNITIES(i,'public',1),
+},content={
+    'learning':LEARNING,'challenges':CHALLENGES,'events':EVENTS,
+    'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY_STORE,'knowledge':KNOWLEDGE,
 })
 
 register_permission_audit(bot,GUILD_OBJ,ROLES,CHANNELS,STATE,CASES,embed,respond,check_guild)
@@ -1059,31 +1131,311 @@ HEALTH=WorkerHealth()
 WORKERS={'digest':digest_worker,'retention':retention_worker,'audit':audit_worker,'stats':stats,'gateway':gateway_worker,'voice':voice_worker,'editorial':editorial_worker,'observatory':observatory_worker,'notifications':notification_worker}
 for name,interval,enabled in (
     ('digest',300,True),('retention',300,True),('audit',30,True),('stats',600,True),('gateway',300,any(e.url for e in GATEWAY.endpoints.values())),('voice',30,True),
-    ('editorial',60,True),('observatory',3600,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
+    ('editorial',60,True),('observatory',1800,OBSERVATORY.enabled),('notifications',30,NOTIFICATIONS.enabled)):
     HEALTH.add(name,interval,enabled)
 register_worker_health(bot,GUILD_OBJ,HEALTH,WORKERS,embed,respond,check_guild)
+
+class KnowledgePanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    @discord.ui.button(label='Prohlédnout znalosti',style=discord.ButtonStyle.primary,custom_id='polygon:knowledge:browse:v1')
+    async def browse(self,i,button):
+        cmd=bot.tree.get_command('znalosti',guild=GUILD_OBJ).get_command('hledat')
+        await cmd.callback(i)
+    @discord.ui.button(label='Kurzy a studijní cesty',style=discord.ButtonStyle.secondary,custom_id='polygon:knowledge:learning:v1')
+    async def learn(self,i,button):
+        await LEARNING_UI['open'](i)
+
+class OpportunitiesPanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    @discord.ui.button(label='Prohlédnout příležitosti',style=discord.ButtonStyle.primary,custom_id='polygon:opportunities:browse:v1')
+    async def browse(self,i,button):
+        await OPEN_OPPORTUNITIES(i,'public',1)
+    @discord.ui.button(label='Kurzy a certifikace',style=discord.ButtonStyle.secondary,custom_id='polygon:opportunities:learning:v1')
+    async def learn(self,i,button):
+        await LEARNING_UI['open'](i)
+
+class OpenLabPanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    @discord.ui.button(label='Žádost o prostředí (Open Lab)',style=discord.ButtonStyle.primary,custom_id='polygon:lab:request:v1')
+    async def req(self,i,button):
+        await begin_ticket(i,'lab')
+    @discord.ui.button(label='Praktické výzvy',style=discord.ButtonStyle.secondary,custom_id='polygon:lab:challenges:v1')
+    async def ch(self,i,button):
+        await CHALLENGE_GROUP.get_command('prehled').callback(i)
+
 from culture_ui import SEED_TEXT as IDEAS_SEED
 from challenge_ui import SEED_TEXT as CHALLENGE_SEED
+KNOWLEDGE_SEED='Ověřené české návody a technické zdroje komunity CYLAB. Použij tlačítka níže.'
+def rules_embed():
+    # Editorial composition: single reading column, stable numbering, zero Unicode dividers.
+    copy=(
+        '-# Platí pro všechny členy serveru bez výjimky, včetně členů týmu.\n\n'
+        '`01`　**Respektuj ostatní.** Věcný nesouhlas je v pořádku; obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
+        '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního obsahu.\n\n'
+        '`03`　**Chraň soukromí.** Bez svolení nesdílej osobní údaje, soukromé konverzace, přístupy ani neveřejné materiály.\n\n'
+        '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří výhradně do vlastních nebo písemně povolených izolovaných prostředí.\n\n'
+        '`05`　**Pracuj poctivě se zdroji.** Respektuj licence a jasně odlišuj ověřená fakta od vlastních domněnek.\n\n'
+        '`06`　**Nezneužívej jméno CYLAB.** Základní komunitní vzdělávání je zdarma; nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+        '`07`　Dodržuj **platné právo** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
+        '`08`　**Citlivé věci řeš neveřejně.** Hlášení patří do soukromého ticketu přes Community Desk, ne do veřejného sporu.\n\n'
+        '`09`　**Přiměřená moderace a přezkum.** Každé opatření odpovídá okolnostem případu a lze proti němu podat odvolání.\n\n'
+        '-# Postupuje se podle závažnosti konkrétního případu, nikoli mechanicky podle počtu prohřešků.'
+    )
+    e=embed('Pravidla komunity',copy,0xAB400D,'ENTRY / RULES')
+    e.set_author(name='CYLAB  /  Community Safety')
+    return validate_embed(e)
+
+class RulesPanel(discord.ui.View):
+    def __init__(self):super().__init__(timeout=None)
+    def valid(self,i):
+        return check_guild(i) and i.channel_id==CHANNELS.get('rules') and i.message is not None and i.message.id==STATE.get('entry_rules') and i.message.author.id==bot.user.id
+    @discord.ui.button(label='Moderování a odvolání',style=discord.ButtonStyle.secondary,custom_id='polygon:rules:moderation:v1')
+    async def moderation(self,i,button):
+        if not self.valid(i):return await respond(i,'Neověřený panel.')
+        e=embed('Moderování v CYLAB','Cílem je bezpečná komunita a přiměřená reakce na porušení pravidel.',ACCENT,'COMMUNITY / MODERATION')
+        e.add_field(name='Jak se postupuje',value='Tým posuzuje okolnosti. Evidované varování nebo dočasný timeout má konkrétní důvod. Závažné porušení může vyžadovat další opatření správců.',inline=False)
+        e.add_field(name='Přezkoumání rozhodnutí',value='Vlastní evidované případy najdeš přes **/moderace moje**. V detailu případu můžeš podat odvolání. Přezkoumání provádí oprávněný hodnotitel; při uznání se eviduje náprava.',inline=False)
+        desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
+        e.add_field(name='Kontakt',value=f'{desk_ref} · soukromý ticket. Pokud nemáš přístup, kontaktuj vedení dostupným způsobem.',inline=False)
+        await i.response.send_message(embed=validate_embed(e),ephemeral=True,allowed_mentions=NO_MENTIONS)
+    @discord.ui.button(label='Nahlásit problém',style=discord.ButtonStyle.primary,custom_id='polygon:rules:report:v1')
+    async def report(self,i,button):
+        if not self.valid(i):return await respond(i,'Neověřený panel.')
+        await begin_ticket(i,'safety')
+
+async def publish_rules(g):
+    async with bot.lock:
+        status=await ENTRY_PANELS.publish(g,'rules')
+        bot.panel_results['rules']=status
+        return status
+
+def public_entry(key):
+    # Each public message is individually composed for its channel purpose under CYLAB.
+    link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    desk_ref=f'<#{STATE.get("panel")}>' if STATE.get('panel') else 'Community Desk'
+    entries={
+        'welcome':('Vítej v CYLAB',
+            'Česko-slovenská technologická komunita, bezplatné vzdělávání a otevřená laboratoř.\n\n'
+            f'`01`　Projdi si {link("rules")} — stručná pravidla a právo na odvolání.\n'
+            '`02`　Nastav si zájmy a oznámení tlačítkem **Vybrat role**.\n'
+            f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
+            '-# Nemusíš být expert. Základní komunitní vzdělávání je zdarma.',ACCENT),
+        'directory':('Rozcestník CYLAB',
+            f'### Vzdělávání a praxe\n{link("archive")} · {link("challenges")}\nOvěřené bezplatné kurzy, studijní cesty, praktický trénink a výzvy se zpětnou vazbou.\n\n'
+            f'### Aktuality a bezpečnost\n{link("brief")} · {link("security")} · {link("news")}\nTechnologický výběr a ověřená bezpečnostní upozornění ze Security Radaru.\n\n'
+            f'### Laboratoř a projekty\n{link("projects")} · {link("labaccess")} · {link("show")}\nSdílený vývoj, ukázky projektů a žádosti o izolované prostředí Open Lab.\n\n'
+            f'### Akce, příležitosti a podpora\n{link("events")} · {link("opportunities")} · {link("schools")} · {link("help")} · {desk_ref}\n\n'
+            '### Sleduj CYLAB\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
+        'ideas':('Komunitní návrhy',
+            'Máš konkrétní nápad, jak CYLAB zlepšit? Popiš problém, koho se týká a navrhované řešení.\n\n'
+            'Než přidáš nový návrh, projdi si stávající — můžeš je podpořit hlasem nebo doplnit.\n\n'
+            '-# Bezpečnostní a citlivá hlášení patří do soukromého ticketu v Community Desk.',0x313131),
+        'events':('Kalendář akcí',
+            'Bezplatné workshopy, přednášky a komunitní setkání. V přehledu níže najdeš program, kapacitu a soukromou registraci.\n\n'
+            '-# Chceš uspořádat workshop nebo přednášku? Ozvi se přes Community Desk → Spolupráce.',ACCENT),
+        'challenges':('Výzvy a praktický trénink',
+            'Vyber si studijní trasu, procvič klíčové dovednosti s okamžitou kontrolou a odevzdej vlastní řešení ke zpětné vazbě vzdělávacího týmu.\n\n'
+            '-# Testuj pouze vlastní nebo výslovně povolené izolované cíle. Řešení se odevzdávají neveřejně.',ACCENT),
+        'knowledge':('Znalostní báze',
+            'Praktické české průvodce k Linuxu, sítím, bezpečnosti, Gitu a kariéře v IT, doplněné o ověřené studijní materiály.\n\n'
+            '-# Kurzy a certifikační cesty otevřeš přímo tlačítkem Kurzy a studijní cesty v CYLAB Learning.',0x313131),
+        'opportunities':('Příležitosti',
+            'Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy pro Česko, Slovensko a Evropu.\n\n'
+            '-# Registrace a podmínky se vždy řídí původním pořadatelem. Podezřelou nabídku můžeš v detailu nahlásit.',ACCENT),
+        'labaccess':('Open Lab · CYLAB',
+            'Izolovaná výuková prostředí a funkční scénáře pro praktický nácvik a schválené technické projekty.\n\n'
+            'V žádosti uveď účel, potřebné zdroje a odhadovanou dobu využití. Tým posoudí bezpečnost i volnou kapacitu.\n\n'
+            '-# Samotná žádost ani účast v Discord výzvách neuděluje přístup do CYLAB. Neposílej přihlašovací údaje.',ACCENT),
+    }
+    title,body,color=entries[key]
+    return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
+
+class DirectoryPanel(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        actions=(
+            ('Kurzy a certifikace','learning',lambda i:LEARNING_UI['open'](i)),
+            ('Výzvy a trénink','training',lambda i:CHALLENGE_GROUP.get_command('pokrok').callback(i)),
+            ('Příležitosti','opportunities',lambda i:OPEN_OPPORTUNITIES(i,'public',1)),
+            ('Security Radar','radar',lambda i:OBSERVATORY.open_reader(i,'security')),
+            ('Můj CYLAB','navigator',lambda i:NAVIGATOR(i)),
+        )
+        for label,key,fn in actions:
+            btn=discord.ui.Button(label=label,style=discord.ButtonStyle.primary if key in ('learning','training') else discord.ButtonStyle.secondary,custom_id='polygon:directory:'+key+':v1')
+            async def clicked(i,action=fn):
+                if not check_guild(i) or i.user.bot or i.user.pending or i.user.is_timed_out() or i.channel_id!=CHANNELS.get('directory') or not i.message or i.message.id!=STATE.get('entry_directory') or i.message.author.id!=bot.user.id:
+                    return await respond(i,'Rozcestník není dostupný.')
+                await action(i)
+            btn.callback=clicked
+            self.add_item(btn)
+
+def pre_cylab_entry(key):
+    # Each public message is editorial copy with actual destinations, not
+    # a uniform collection of dashboard fields.
+    link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    entries={
+        'welcome':('Vítej v Polygonu',
+            'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
+            f'`01`　Přečti si {link("rules")}.\n\n'
+            '`02`　Vyber si témata a oznámení pomocí tlačítka **Vybrat role**.\n\n'
+            f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
+            '*Nemusíš být expert. Začni tím, co tě zajímá.*',ACCENT),
+        'directory':('Kam dál?',
+            f'**Chci se učit**\n{link("archive")} · {link("challenges")}\nKurzy, certifikační příprava, vlastní praktické úlohy.\n\n'
+            f'**Chci vědět, co se děje**\n{link("brief")} · {link("security")} · {link("news")}\n\n'
+            f'**Chci něco tvořit**\n{link("projects")} · {link("labaccess")} · {link("show")}\n\n'
+            f'**Hledám příležitosti**\n{link("opportunities")} · {link("events")} · {link("schools")}\n\n'
+            f'**Potřebuji pomoc**\n{link("help")} · <#{STATE.get("panel")}>',ACCENT),
+        'ideas':('Co můžeme zlepšit?',
+            'Popiš konkrétní problém, koho ovlivňuje a jak by se dal řešit.\n\n'
+            '**Než přidáš návrh**, prohlédni si existující. Můžeš jej podpořit nebo doplnit. Citlivá hlášení patří do soukromého ticketu.',0x313131),
+        'events':('Akce a workshopy',
+            'Najdi termín, podmínky účasti a přihlášení v přehledu akcí.\n\n'
+            'Chceš uspořádat vlastní workshop? Připrav návrh a předej jej týmu ke schválení.',ACCENT),
+        'challenges':('Výzvy & praktický trénink',
+            '**Vyber zadání. Vyřeš ho. Získej zpětnou vazbu.**\n\n'
+            'Ve studijních trasách najdeš základy i případové studie. Praktický trénink můžeš opakovat s okamžitou kontrolou výsledků.\n\n'
+            '*Pracuj pouze ve vlastním nebo výslovně povoleném izolovaném prostředí. Řešení odevzdávej neveřejně.*',ACCENT),
+        'knowledge':('Znalostní báze',
+            'Návody a ověřené zdroje k Linuxu, sítím, bezpečnosti, vývoji a kariéře v IT.\n\n'
+            'Hledej podle tématu nebo přidej vlastní materiál ke schválení. Kurzy a certifikační přípravu najdeš v Polygon Learning.',0x313131),
+        'opportunities':('Příležitosti',
+            'Soutěže, vzdělávací programy, stáže a open-source projekty.\n\n'
+            '**Před přihlášením** si zkontroluj termín, cenu a podmínky pořadatele. Přihlášení probíhá u původního organizátora.',ACCENT),
+        'labaccess':('Open Lab',
+            'Potřebuješ izolované prostředí pro výuku nebo schválený technický projekt?\n\n'
+            'V žádosti popiš účel, požadované zdroje a předpokládanou dobu využití. Tým posoudí kapacitu a bezpečnost.\n\n'
+            '*Žádost sama o sobě neuděluje přístup. Neposílej přihlašovací údaje.*',ACCENT),
+    }
+    title,body,color=entries[key]
+    return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
+
+
+def cylab_v1_entry(key):
+    # Exact prior CYLAB integration copy (9f2cdd2) preserved for safe in-place upgrade to banners.
+    link=lambda k:f'<#{CHANNELS[k]}>' if k in CHANNELS else 'v rozcestníku'
+    entries={
+        'welcome':('Vítej v CYLAB',
+            'Otevřená česko-slovenská technologická komunita. Základní komunitní vzdělávání je zdarma.\n\n'
+            f'`01`　Přečti si {link("rules")}.\n\n'
+            '`02`　Vyber si témata a oznámení pomocí tlačítka **Vybrat role**.\n\n'
+            f'`03`　V {link("directory")} najdeš kurzy, praktické výzvy, články i příležitosti.\n\n'
+            '*Nemusíš být expert. Začni tím, co tě zajímá.*',ACCENT),
+        'directory':('Kam dál?',
+            f'**Chci se učit**\n{link("archive")} · {link("challenges")}\nKurzy, certifikační příprava, vlastní praktické úlohy.\n\n'
+            f'**Chci vědět, co se děje**\n{link("brief")} · {link("security")} · {link("news")}\n\n'
+            f'**Chci něco tvořit**\n{link("projects")} · {link("labaccess")} · {link("show")}\n\n'
+            f'**Hledám příležitosti**\n{link("opportunities")} · {link("events")} · {link("schools")}\n\n'
+            f'**Potřebuji pomoc**\n{link("help")} · <#{STATE.get("panel")}>\n\n'
+            '**Sleduj CYLAB**\n[Instagram · @sposdk_cylab](https://www.instagram.com/sposdk_cylab/) · [Web SPOŠ](https://sposdk.cz/) · [CzechCybertron](https://www.czechcybertron.cz/)',ACCENT),
+        'ideas':('Co můžeme zlepšit?',
+            'Popiš konkrétní problém, koho ovlivňuje a jak by se dal řešit.\n\n'
+            '**Než přidáš návrh**, prohlédni si existující. Můžeš jej podpořit nebo doplnit. Citlivá hlášení patří do soukromého ticketu.',0x313131),
+        'events':('Akce a workshopy',
+            'Najdi termín, podmínky účasti a přihlášení v přehledu akcí.\n\n'
+            'Chceš uspořádat vlastní workshop? Připrav návrh a předej jej týmu ke schválení.',ACCENT),
+        'challenges':('Výzvy & praktický trénink',
+            '**Vyber zadání. Vyřeš ho. Získej zpětnou vazbu.**\n\n'
+            'Ve studijních trasách najdeš základy i případové studie. Praktický trénink můžeš opakovat s okamžitou kontrolou výsledků.\n\n'
+            '*Pracuj pouze ve vlastním nebo výslovně povoleném izolovaném prostředí. Řešení odevzdávej neveřejně.*',ACCENT),
+        'knowledge':('Znalostní báze',
+            'Návody a ověřené zdroje k Linuxu, sítím, bezpečnosti, vývoji a kariéře v IT.\n\n'
+            'Hledej podle tématu nebo přidej vlastní materiál ke schválení. Kurzy a certifikační přípravu najdeš v CYLAB Learning.',0x313131),
+        'opportunities':('Příležitosti',
+            'Soutěže, vzdělávací programy, stáže a open-source projekty.\n\n'
+            '**Před přihlášením** si zkontroluj termín, cenu a podmínky pořadatele. Přihlášení probíhá u původního organizátora.',ACCENT),
+        'labaccess':('Open Lab',
+            'Potřebuješ izolované prostředí pro výuku nebo schválený technický projekt?\n\n'
+            'V žádosti popiš účel, požadované zdroje a předpokládanou dobu využití. Tým posoudí kapacitu a bezpečnost.\n\n'
+            '*Žádost sama o sobě neuděluje přístup. Neposílej přihlašovací údaje.*',ACCENT),
+    }
+    title,body,color=entries[key]
+    return validate_embed(embed(title,body,color,'ENTRY / '+key.upper()))
+
+
+def old_entry_embeds(key):
+    # Exact shipped copy across releases (pre-brand, pre-CYLAB, 9f2cdd2) for safe in-place refresh.
+    if key=='desk':
+        original=legacy_desk_embed()
+        old=original.copy();old.color=discord.Color(0xE6C57C)
+        v2_copy=(
+            'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu pod zprávou.\n\n'
+            '**Pomoc a dotazy**\n'
+            'Role, přístup do kanálů, orientace na serveru.\n\n'
+            '**Bezpečnost a moderace**\n'
+            'Obtěžování, podvod, porušení pravidel nebo citlivé hlášení.\n\n'
+            '**Spolupráce**\n'
+            'Školy, přednášející, společné projekty a workshopy.\n\n'
+            '**Laboratoř a přístup**\n'
+            'Žádost o izolované prostředí nebo pomoc s laboratorním přístupem.\n\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            '*Po odeslání formuláře vznikne soukromý kanál. Uvidíš jej ty, pověření moderátoři, bot a správci; odborný tým pouze po tvém souhlasu. Uzavřený kanál zůstává pro čtení, bot nevytváří přepis. Neposílej hesla ani tokeny. Nejde o pohotovostní službu.*\n\n'
+            f'Běžné technické otázky: <#{CHANNELS["help"]}>.'
+        )
+        v2=embed('Community Desk | Jak ti můžeme pomoci?',v2_copy,ACCENT,'COMMUNITY SERVICES / 01')
+        return [original,old,v2]
+    if key=='rules':
+        base_rules=(
+            '*Pro všechny členy serveru, včetně členů týmu.*\n\n'
+            '`01`　**Respektuj ostatní.** Nesouhlas je v pořádku, obtěžování, diskriminace, výhrůžky a ponižování ne.\n\n'
+            '`02`　**Dodržuj účel kanálů.** Bez spamu, zneužívání zmínek, podvodů, nevyžádané reklamy a explicitního sexuálního obsahu.\n\n'
+            '`03`　**Chraň soukromí.** Bez oprávnění nesdílej osobní údaje, soukromé konverzace, přístupové údaje ani neveřejné informace.\n\n'
+            '`04`　**Nepřekračuj oprávnění.** Bezpečnostní testy patří pouze do vlastních nebo výslovně povolených izolovaných prostředí, v dohodnutém rozsahu.\n\n'
+            '`05`　**Pracuj se zdroji.** Respektuj licence a odlišuj ověřené informace od domněnek.\n\n'
+            '`06`　**Nezneužívej jméno {brand}.** Základní komunitní vzdělávání je bezplatné. Nevydávej neověřené nabídky za oficiální spolupráci.\n\n'
+            '`07`　Dodržuj **platné právní předpisy** a pravidla platformy: [Discord ToS](https://discord.com/terms) · [Community Guidelines](https://discord.com/guidelines).\n\n'
+            '`08`　**Citlivá hlášení řeš neveřejně.** K oznámení problému slouží Community Desk, nikoliv veřejný spor v chatu.\n\n'
+            '`09`　Moderátorská opatření musí být **přiměřená okolnostem**. Rozhodnutí lze nechat přezkoumat.\n\n'
+            '━━━━━━━━━━━━━━━━━━━━\n'
+            '*Při porušení pravidel se postupuje podle závažnosti případu; nikoli podle pevného počtu prohřešků.*'
+        )
+        r_cylab=embed('Pravidla serveru',base_rules.format(brand='CYLAB'),ACCENT,'ENTRY / RULES')
+        r_cylab.set_author(name='CYLAB  /  Community Safety')
+        r_poly=embed('Pravidla serveru',base_rules.format(brand='Polygonu'),ACCENT,'ENTRY / RULES')
+        r_poly.set_author(name='POLYGON  /  Community Safety')
+        return [r_cylab,r_poly]
+    previous={
+        'welcome':('Vítej v Polygonu','Otevřená česko-slovenská technologická komunita, bezplatné vzdělávání, výzvy a otevřená laboratoř. Vyber si další krok níže.',ACCENT),
+        'ideas':('Komunitní návrhy','Prohlédni si návrhy, hlasuj a navrhni zlepšení Polygonu.',0x313131),
+        'events':('Kalendář akcí','Bezplatné workshopy, setkání, registrace a události na Discordu.',ACCENT),
+        'challenges':('Výzvy a studijní trasy','Praktické úlohy v izolovaném prostředí a přehled tvého postupu.',ACCENT),
+        'knowledge':('Znalostní báze Polygonu','České průvodce kyberbezpečností, sítěmi, Linuxem, Gitem a kariérou v IT i ověřené studijní zdroje.',0x313131),
+        'opportunities':('Příležitosti pro studenty a komunitu','Ověřené soutěže, CTF, studentské programy, slevy a open-source iniciativy.',ACCENT),
+        'labaccess':('Open Lab · CYLAB & Polygon','Izolovaná výuková prostředí a funkční modely pro praktický nácvik. Nikdy netestuj cizí ani živé produkční systémy.',ACCENT),
+    }
+    old={
+        'welcome':'Začni pravidly a průvodcem, nastav si své zájmy a najdi cestu k odborné komunitě. Použij tlačítka níže.',
+        'ideas':'Prohlédni si návrhy, hlasuj a zjisti, jak přispět ke zlepšení Polygonu.',
+        'events':'Najdi bezplatné akce, registrace a události přímo na Discordu.',
+        'challenges':'Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',
+    }
+    if key=='directory':return [cylab_v1_entry(key),pre_cylab_entry(key)]
+    if key not in previous:return []
+    title,body,color=previous[key];section='ENTRY / '+key.upper()
+    result=[embed(title,body,color,section),pre_cylab_entry(key),cylab_v1_entry(key)]
+    if key in old:result.append(embed(title,old[key],0xE6C57C,section))
+    return result
+
 ENTRY_PANELS=EntryPanels(bot,STATE,CHANNELS,
-    {'desk':TicketPanel,'welcome':WelcomeView,'ideas':IdeasPanel,'events':EventsPanel,'challenges':ChallengePanel},
-    {'desk':desk_embed,
-     'welcome':lambda:embed('Vítej v Polygonu','Začni pravidly a průvodcem, nastav si své zájmy a najdi cestu k odborné komunitě. Použij tlačítka níže.',ACCENT,'ENTRY / WELCOME'),
-     'ideas':lambda:embed('Komunitní návrhy','Prohlédni si návrhy, hlasuj a zjisti, jak přispět ke zlepšení Polygonu.',ACCENT,'ENTRY / IDEAS'),
-     'events':lambda:embed('Kalendář akcí','Najdi bezplatné akce, registrace a události přímo na Discordu.',ACCENT,'ENTRY / EVENTS'),
-     'challenges':lambda:embed('Výzvy a studijní trasy','Vyber praktickou výzvu, sleduj vlastní postup a rozvíjej své znalosti.',ACCENT,'ENTRY / CHALLENGES')},
-    {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED})
+    {'desk':TicketPanel,'welcome':WelcomeView,'ideas':IdeasPanel,'events':EventsPanel,'challenges':ChallengePanel,
+     'knowledge':KnowledgePanel,'opportunities':OpportunitiesPanel,'labaccess':OpenLabPanel,'rules':RulesPanel,'directory':DirectoryPanel},
+    {'desk':desk_embed,'rules':rules_embed,**{k:(lambda key=k:public_entry(key)) for k in ('welcome','ideas','events','challenges','knowledge','opportunities','labaccess','directory')}},
+    {'ideas':IDEAS_SEED,'challenges':CHALLENGE_SEED,'knowledge':KNOWLEDGE_SEED,
+     'opportunities':'Přehled ověřených příležitostí CYLAB.'},
+    brands={k:'banner:'+k for k in ('welcome','rules','directory','ideas','events','challenges','knowledge','opportunities','labaccess')},
+    legacy_embeds=old_entry_embeds)
 CONTROL_CENTRE=register_control_centre(bot,GUILD_OBJ,ROLES,STATE.path.parent,{
     'intelligence':INTELLIGENCE,'desk':CASES,'voice':VOICE_ROOMS,'voice_service':VOICE,'state':STATE,'articles':ARTICLES,
     'audit_store':AUDIT_STORE,'audit':AUDIT,'notices':NOTICES,'digests':DIGESTS,'health':HEALTH,'workers':WORKERS,
     'guard_store':GUARD_STORE,'retention':RETENTION,'gateway':GATEWAY,'challenges':CHALLENGES,
-    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,
+    'learning':LEARNING,'knowledge':KNOWLEDGE,'opportunities':OPPORTUNITIES,'observatory':OBSERVATORY,'channels':CHANNELS,
+    'initialize_panels':initialize_entry_panels,'entry_panels':ENTRY_PANELS,'publishers':PUBLISHERS,'rules_preview':rules_embed,'rules_publish':publish_rules,
     'flags':lambda:{
         'Uvítání nových členů':WELCOME,
         'Sledování příchodů členů':AUDIT_MEMBERS,
         'Analýza obsahu zpráv':GUARD_LINKS,
-        'Observatory – sběr zdrojů':OBSERVATORY.enabled,
+        'Observatory a Security Radar':OBSERVATORY.enabled,
         'Soukromá upozornění na akce':NOTIFICATIONS.enabled,
-        'Externí Gateway adaptéry (vypnuto pro samostatný provoz)':any(e.url for e in GATEWAY.endpoints.values()),
     },
 },embed,respond,check_guild,sync_all_panels)
 
@@ -1098,7 +1450,7 @@ async def error(i,err):
     elif isinstance(err,app_commands.TransformerError):
         msg='Zadaná hodnota parametru není platná. Zkontroluj vstup a zkus to znovu.'
     else:
-        msg='Operace selhala. Zkus to znovu nebo otevři /polygon pro přehled dostupných služeb.'
+        msg='Operace selhala. Zkus to znovu nebo otevři /cylab pro přehled dostupných služeb.'
     try:await respond(i,msg)
     except discord.HTTPException:pass
 

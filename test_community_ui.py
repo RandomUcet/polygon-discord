@@ -110,7 +110,7 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         view=await self.confirm_view(i)
         self.member.add_roles.assert_not_awaited()
         await view.children[0].callback(i)
-        self.member.add_roles.assert_awaited_once_with(self.target,reason='POLYGON: dobrovolná profilová role',atomic=True)
+        self.member.add_roles.assert_awaited_once_with(self.target,reason='CYLAB: dobrovolná profilová role',atomic=True)
         self.assertEqual({r.id for r in self.member.roles},{123,101,102})
         self.assertIn('Role byla přidána',i.followup.send.call_args.args[0])
         self.assertEqual(self.guild.fetch_member.await_count,3)
@@ -120,7 +120,7 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         i=self.interaction()
         view=await self.confirm_view(i)
         await view.children[0].callback(i)
-        self.member.remove_roles.assert_awaited_once_with(self.target,reason='POLYGON: odebrání dobrovolné profilové role',atomic=True)
+        self.member.remove_roles.assert_awaited_once_with(self.target,reason='CYLAB: odebrání dobrovolné profilové role',atomic=True)
         self.assertEqual({r.id for r in self.member.roles},{123,102})
 
     async def test_permission_drift_after_selection(self):
@@ -201,16 +201,16 @@ class CommunityUITests(unittest.IsolatedAsyncioTestCase):
         await v.children[0].callback(i)
         v=i.response.edit_message.call_args.kwargs['view']
         await v.children[1].callback(i)
-        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si CYLAB')
         v=await self.confirm_view(i);await v.children[1].callback(i)
-        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si CYLAB')
         self.member.add_roles.assert_not_awaited()
     async def test_role_success_returns_to_selection(self):
         i=self.interaction();v=await self.confirm_view(i)
         await v.children[0].callback(i)
         follow=i.followup.send.call_args.kwargs['view']
         await follow.children[0].callback(i)
-        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si Polygon')
+        self.assertEqual(i.response.edit_message.call_args.kwargs['embed'].title,'Přizpůsob si CYLAB')
     async def test_other_member_back_denied(self):
         i=self.interaction();await self.command('role',i)
         v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['engineering'];await v.children[0].callback(i)

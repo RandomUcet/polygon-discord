@@ -2,18 +2,19 @@
 from experience import EDITORIAL
 
 def receipt_footer(article):
-    return f'POLYGON / {EDITORIAL[article["service"]][0]} / článek #{article["id"]} / revize {article["revision"]}'
+    return f'CYLAB / {EDITORIAL[article["service"]][0]} / článek #{article["id"]} / revize {article["revision"]}'
 
-def matches(message,article,expected,bot_id,guild_id,channel_id,message_id):
+def matches(message,article,expected,bot_id,guild_id,channel_id,message_id,webhook_id=None):
     if (message.id!=message_id or message.channel.id!=channel_id or not message.guild or message.guild.id!=guild_id
-        or message.author.id!=bot_id or message.webhook_id is not None or message.content or message.attachments
+        or message.author.id!=(webhook_id if webhook_id is not None else bot_id) or message.webhook_id!=webhook_id or message.content or message.attachments
         or message.components or len(message.embeds)!=1 or message.created_at.timestamp()<article['created']):
         return False
     actual=message.embeds[0]
     # Historical deliveries used a unique article ID without a revision marker.
     valid={receipt_footer(article)}
-    if article['revision']==1:valid.add(f'POLYGON / {EDITORIAL[article["service"]][0]} / článek #{article["id"]}')
+    if article['revision']==1:valid.add(f'CYLAB / {EDITORIAL[article["service"]][0]} / článek #{article["id"]}')
+    valid|={v.replace('CYLAB','POLYGON') for v in valid}
     if actual.footer.text not in valid:return False
     def fields(e):return [(f.name,f.value,f.inline) for f in e.fields]
-    return (actual.title,actual.description,actual.color,actual.author.name,fields(actual))==(
-        expected.title,expected.description,expected.color,expected.author.name,fields(expected))
+    return (actual.title,actual.description,actual.color,(actual.author.name or '').replace('POLYGON','CYLAB').replace('Polygon','CYLAB'),fields(actual))==(
+        expected.title,expected.description,expected.color,(expected.author.name or '').replace('POLYGON','CYLAB').replace('Polygon','CYLAB'),fields(expected))

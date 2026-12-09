@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""POLYGON / one-command server installer. Official bot API, no user token."""
+"""CYLAB / one-command server installer. Official bot API, no user token."""
 import argparse, base64, datetime, getpass, json, os, re, sys, time
 from pathlib import Path
 from types import SimpleNamespace
@@ -71,7 +71,7 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False,nat
     save(storage/'backups'/f'{gid}-server-{datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")}.json',{'guild':guild,'roles':existing_roles,'channels':existing})
     save(statepath,s)
     # Enable protective server settings first; @everyone permissions reconciled by role builder.
-    initial={'name':'POLYGON','verification_level':2,'explicit_content_filter':2,'default_message_notifications':1,'system_channel_id':None}
+    initial={'name':'CYLAB','verification_level':2,'explicit_content_filter':2,'default_message_notifications':1,'system_channel_id':None}
     if not guild.get('icon'): initial['icon']=image_data(ROOT/'assets'/'server.png')
     call('PATCH',base,initial)
     run(SimpleNamespace(guild=gid,configure_everyone=True,apply=True,adopt_existing=False,yes=True),None,rows,everyone,call=lambda m,p,b=None:call(m,p,b),storage=storage)
@@ -127,7 +127,7 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False,nat
     call('PATCH',base+'/channels',positions)
     print('CHANNEL STAGE COMPLETE',flush=True)
     # AutoMod: no sweeping content bans; official presets are used for hateful slurs and sexual content, not ordinary profanity.
-    rulespec=[('POLYGON / Mention protection',5,{'mention_total_limit':6,'mention_raid_protection_enabled':True}),('POLYGON / Spam protection',3,{}),('POLYGON / Safety filter',4,{'presets':[2,3],'allow_list':[]})]
+    rulespec=[('CYLAB / Mention protection',5,{'mention_total_limit':6,'mention_raid_protection_enabled':True}),('CYLAB / Spam protection',3,{}),('CYLAB / Safety filter',4,{'presets':[2,3],'allow_list':[]})]
     if not native_automod:rulespec=[]
     existing_auto=call('GET',base+'/auto-moderation/rules') if native_automod else []
     for name,t,meta in rulespec:
@@ -167,7 +167,7 @@ def build(call,gid,apply,yes=False,storage=ROOT,allow_existing_members=False,nat
     def render(txt): return re.sub(r'\{([a-z-]+)\}',lambda m:ids[m.group(1)],txt)
     for k,(title,txt) in SEEDS.items():
         # bot-authored, so a deleted webhook cannot prevent safe content reconciliation.
-        channel='/channels/'+ids[k]; footer='POLYGON / FOUNDATION / '+k.upper()
+        channel='/channels/'+ids[k]; footer='CYLAB / FOUNDATION / '+k.upper()
         embed={'title':title,'description':render(txt),'color':0xD4B16A if k in ('welcome','rules','directory') else 0x526D79,'footer':{'text':footer}}
         body={'embeds':[embed],'allowed_mentions':{'parse':[]}}
         mid=s['messages'].get(k)

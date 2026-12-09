@@ -22,8 +22,10 @@ def api(token, method, path, body=None):
     raise RuntimeError('Rate limit: stopped after 10 retries.')
 
 def key(r): return (int(r['position']),-int(r['id']))
+def display_name(name):return 'CYLAB Fellow' if name=='Polygon Fellow' else name
+
 def desired(r):
-    return {'name':r['name'],'colors':{'primary_color':int(r['color'][1:],16) if r['color'] else 0,'secondary_color':None,'tertiary_color':None},'hoist':r['hoist'],'mentionable':r['mentionable'],'permissions':str(mask(r['permissions']))}
+    return {'name':display_name(r['name']),'colors':{'primary_color':int(r['color'][1:],16) if r['color'] else 0,'secondary_color':None,'tertiary_color':None},'hoist':r['hoist'],'mentionable':r['mentionable'],'permissions':str(mask(r['permissions']))}
 def actual(r):
     colors=r.get('colors') or {'primary_color':r.get('color',0)}
     return {'name':r['name'],'colors':{'primary_color':colors.get('primary_color',0),'secondary_color':colors.get('secondary_color'),'tertiary_color':colors.get('tertiary_color')},'hoist':r['hoist'],'mentionable':r['mentionable'],'permissions':str(r['permissions'])}
@@ -44,11 +46,11 @@ def resolve(roles,rows,known,guild):
     for r in roles: names.setdefault(r['name'],[]).append(r)
     out={}
     for row in rows:
-        n=row['name']; matches=names.get(n,[])
+        n=row['name']; matches=names.get(n,[])+(names.get(display_name(n),[]) if display_name(n)!=n else [])
         if len(matches)>1: raise RuntimeError('Duplicate role name: '+n)
         if n in known:
             r=byid.get(known[n]);
-            if not r or r['name']!=n: raise RuntimeError('Recorded role missing or renamed: '+n+'; review local state before proceeding')
+            if not r or r['name'] not in (n,display_name(n)): raise RuntimeError('Recorded role missing or renamed: '+n+'; review local state before proceeding')
         else: r=matches[0] if matches else None
         if r and (r.get('managed') or r['id']==guild): raise RuntimeError('Managed or @everyone role collision: '+n)
         out[n]=r

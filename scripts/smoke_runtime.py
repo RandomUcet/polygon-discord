@@ -6,7 +6,7 @@ from core import ROLE_KEYS, CHANNEL_KEYS
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp); state=root/'state'; state.mkdir(); guild=100000000000000000
     roles={k:str(guild+1+i) for i,k in enumerate(sorted(ROLE_KEYS))}
-    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS))}
+    channels={k:str(guild+100+i) for i,k in enumerate(sorted(CHANNEL_KEYS | {'welcome','intro','show','projects','archive','challenges','opportunities','schools','suggestions'}))}
     (state/f'{guild}.json').write_text(json.dumps(roles))
     (state/f'{guild}-server.json').write_text(json.dumps({'channels':channels}))
     os.environ.update(POLYGON_INSTALLER=tmp,POLYGON_GUILD=str(guild),POLYGON_DATA=str(root/'data'),POLYGON_WELCOME='0')
@@ -15,12 +15,19 @@ with tempfile.TemporaryDirectory() as tmp:
     async def verify():
         import bot
         commands={c.name for c in bot.bot.tree.get_commands(guild=bot.GUILD_OBJ)}
-        expected={'polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','redakcni-upravit','redakcni-overit','znalosti','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard'}
+        expected={'cylab','polygon','napoveda','stav','ticket','ticket-info','ticket-close','ticket-prevzit','ticket-stav','ticket-fronta','redakce','publikovat','redakcni-fronta','moje-clanky','redakcni-detail','redakcni-rozhodnuti','redakcni-stahnout','redakcni-upravit','redakcni-overit','znalosti','uceni','zacni','role','profil','moderace','desk','napady','voice','akce','observatory','vyzvy','system','oceneni','prehledy','guard'}
         assert expected <= commands, expected-commands
         assert {p.name for p in bot.bot.tree.get_command('ticket-fronta',guild=bot.GUILD_OBJ).parameters}=={'strana','stav','moje'}
-        for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel()):
+        for view in (bot.TicketPanel(),bot.ClosePanel(),bot.WelcomeView(),bot.IdeasPanel(),bot.EventsPanel(),bot.ChallengePanel(),bot.ChallengePanel.ForumView(),bot.KnowledgePanel(),bot.OpportunitiesPanel(),bot.OpenLabPanel(),bot.RulesPanel(),bot.DirectoryPanel()):
             assert view.is_persistent(), type(view).__name__
-        e=bot.desk_embed(); assert len(e.fields)<=25 and len(e)<=6000
+        rules=bot.rules_embed()
+        assert len(rules)<=6000 and not rules.fields and all(f'`{n:02}`' in rules.description for n in range(1,10))
+        assert rules.author.name=='CYLAB  /  Community Safety'
+        e=bot.desk_embed(); assert not e.fields and len(e)<=6000
+        assert len(bot.DirectoryPanel().children)==5
+        assert 'https://www.instagram.com/sposdk_cylab/' in bot.public_entry('directory').description
+        for key in ('welcome','directory','ideas','events','challenges','knowledge','opportunities','labaccess'):
+            assert len(bot.public_entry(key))<=6000
         for field in e.fields: assert len(field.name)<=256 and len(field.value)<=1024
         group=bot.bot.tree.get_command('znalosti',guild=bot.GUILD_OBJ)
         assert {c.name for c in group.commands}=={'pridat','upravit','hledat','detail','moje','fronta','posoudit','odstranit'}
@@ -41,11 +48,13 @@ with tempfile.TemporaryDirectory() as tmp:
         events=bot.bot.tree.get_command('akce',guild=bot.GUILD_OBJ)
         assert {c.name for c in events.commands}=={'pripravit','schvalit','prehled','discord','moje','fronta','poradam','detail','ucastnici','ukoncit','upozorneni','prilezitosti','prilezitost-pridat','prilezitost-detail','prilezitost-schvalit','prilezitost-stahnout'}
         obs=bot.bot.tree.get_command('observatory',guild=bot.GUILD_OBJ)
-        assert {c.name for c in obs.commands}=={'fronta','detail','odlozit','stav','tyden','digest'}
+        assert {c.name for c in obs.commands}=={'fronta','detail','odlozit','stav','tyden','digest','novinky'}
+        uceni=bot.bot.tree.get_command('uceni',guild=bot.GUILD_OBJ)
+        assert {c.name for c in uceni.commands}=={'katalog','cesty','doporuceni','moje'}
         challenges=bot.bot.tree.get_command('vyzvy',guild=bot.GUILD_OBJ)
-        assert {c.name for c in challenges.commands}=={'pripravit','upravit','schvalit','prehled','trasy','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost','lab'}
+        assert {c.name for c in challenges.commands}=={'pripravit','upravit','schvalit','prehled','trasy','detail','fronta','moje','reseni','ohodnotit','stahnout','uzavrit','zebricek','viditelnost','lab','startovni-balicek','procvicit','trenink','pokrok','forum','forum-pripojit'}
         system=bot.bot.tree.get_command('system',guild=bot.GUILD_OBJ)
-        assert {c.name for c in system.commands}=={'centrum','panely-obnovit','kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
+        assert {c.name for c in system.commands}=={'centrum','panely-obnovit','inicializovat-panely','panel-pripojit','vydavatel-pripojit','kontrola','opravneni','infrastruktura','automatizace','sluzby','audit','audit-aktivovat','audit-pauza','audit-overit','retence','retence-ochrana'}
         recog=bot.bot.tree.get_command('oceneni',guild=bot.GUILD_OBJ)
         assert {c.name for c in recog.commands}=={'nominovat','prehled','moje','nominace','odebrat','souhlas','fronta','schvalit','skryt'}
         reports=bot.bot.tree.get_command('prehledy',guild=bot.GUILD_OBJ)

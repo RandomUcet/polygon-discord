@@ -169,7 +169,7 @@ class ContainmentService:
         @group.command(name='omezeni',description='Vlastník: přehled aktivních nebo neověřených omezení')
         async def listing(i:discord.Interaction):
             if not await auth(i):return
-            e=embed('Guard | Omezující opatření','Ruční obnovení po odeznění incidentu. Žádné automatické zásahy do oprávnění.',0xE18484,'OPERATIONS / GUARD')
+            e=embed('Guard | Omezující opatření','Ruční obnovení po odeznění incidentu. Žádné automatické zásahy do oprávnění.',0xAB400D,'OPERATIONS / GUARD')
             for r in self.store.pending():e.add_field(name=f"#{r['id']} · {CONTAINMENT_STATES.get(r['state'],r['state'])}",value=f"<#{r['channel']}> · {r['before_delay']} → {r['after_delay']} s · incident #{r['incident']}",inline=False)
             if not e.fields:e.add_field(name='Opatření',value='Žádná aktivní.')
             await i.followup.send(embed=e,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())

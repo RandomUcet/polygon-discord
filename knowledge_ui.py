@@ -3,7 +3,7 @@ import asyncio,re
 import discord
 from discord import app_commands
 from knowledge import TOPICS, LANGUAGES, KINDS, STATES,public_link
-from design import TEAL,validate_embed
+from design import TEAL,GRAPHITE,validate_embed,v2_container,v2_text,v2_sep
 
 def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     group=app_commands.Group(name='znalosti',description='Otevřený český a slovenský katalog znalostí')
@@ -24,7 +24,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         u=urlsplit(url)
         if u.hostname not in ('discord.com','www.discord.com','discordapp.com','www.discordapp.com','canary.discord.com','ptb.discord.com'):return url
         match=re.fullmatch(r'/channels/([0-9]{17,22})/([0-9]{17,22})/?',u.path)
-        if not match or int(match[1])!=i.guild.id:raise ValueError('Odkaz musí vést na veřejný příspěvek ve znalostním fóru Polygonu, nikoli do jiné místnosti.')
+        if not match or int(match[1])!=i.guild.id:raise ValueError('Odkaz musí vést na veřejný příspěvek ve znalostním fóru CYLAB, nikoli do jiné místnosti.')
         post=await asyncio.wait_for(bot.fetch_channel(int(match[2])),timeout=10)
         forum=await asyncio.wait_for(bot.fetch_channel(channels['archive']),timeout=10)
         if not isinstance(post,discord.Thread) or post.type!=discord.ChannelType.public_thread or post.id!=int(match[2]) or post.guild.id!=i.guild.id or post.parent_id!=channels['archive'] or not isinstance(forum,discord.ForumChannel) or forum.id!=channels['archive'] or forum.guild.id!=i.guild.id:
@@ -36,14 +36,17 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def safe(text,limit):
         return discord.utils.escape_mentions(discord.utils.escape_markdown(text,ignore_links=False)).replace('<','‹').replace('>','›')[:limit]
     def resource(r,private=False):
-        e=embed('Znalosti / '+safe(r['title'],200),safe(r['summary'],1400),0x83B9AA,'KNOWLEDGE')
-        e.add_field(name='Oblast a jazyk',value=TOPICS[r['topic']]+' · '+LANGUAGES[r['language']])
-        e.add_field(name='Typ',value=KINDS[r['kind']])
-        e.add_field(name='Autorství',value=safe(r['attribution'],160) or 'Bez veřejného uvedení přezdívky',inline=False)
-        e.add_field(name='Práva a licence',value=safe(r['rights'],200),inline=False)
-        e.add_field(name='Otevřít materiál',value=r['url'],inline=False)
-        e.add_field(name='Katalog',value=f"#{r['id']} · revize {r['revision']} · "+STATES[r['status']],inline=False)
-        if r['status']=='published':e.add_field(name='Kontrola práv',value='Recenzent potvrdil kontrolu licence; nejde o právní ověření.' if r['rights_reviewed'] else 'Starší záznam bez samostatného potvrzení kontroly práv.',inline=False)
+        meta=(
+            f"-# {TOPICS[r['topic']]} · {LANGUAGES[r['language']]} · {KINDS[r['kind']]} · #{r['id']} (rev. {r['revision']}, {STATES[r['status']]})\n\n"
+            f"{safe(r['summary'],1400)}\n\n"
+            f"**Autorství:** {safe(r['attribution'],160) or 'Bez veřejného uvedení přezdívky'}\n"
+            f"**Licence:** {safe(r['rights'],200)}\n"
+            f"**Zdroj:** {r['url']}"
+        )
+        if r['status']=='published':
+            meta+='\n\n-# '+('Recenzent potvrdil kontrolu licence; nejde o právní ověření.' if r['rights_reviewed'] else 'Starší záznam bez samostatného potvrzení kontroly práv.')
+        e=embed(safe(r['title'],200),meta,0x313131,'KNOWLEDGE')
+        e.set_author(name='CYLAB  /  Znalostní báze')
         if private and r['note']:e.add_field(name='Poznámka k posouzení',value=safe(r['note'],1000),inline=False)
         return e
     class Intake(discord.ui.Modal,title='Přidat materiál do katalogu'):
@@ -84,7 +87,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @app_commands.choices(oblast=[app_commands.Choice(name=v,value=k) for k,v in TOPICS.items()],jazyk=[app_commands.Choice(name=v,value=k) for k,v in LANGUAGES.items()],typ=[app_commands.Choice(name=v,value=k) for k,v in KINDS.items()])
     async def submit(i:discord.Interaction,oblast:app_commands.Choice[str],jazyk:app_commands.Choice[str],typ:app_commands.Choice[str]):
         if not can_read(i):return await respond(i,'Znalostní katalog není dostupný.')
-        e=embed('Znalosti patří všem','Navrhni materiál, který pomůže ostatním. Katalog není automatický přepis diskusí.',0x83B9AA,'KNOWLEDGE')
+        e=embed('Znalosti patří všem','Navrhni materiál, který pomůže ostatním. Katalog není automatický přepis diskusí.',0x313131,'KNOWLEDGE')
         e.add_field(name='Co zveřejníme',value='Po nezávislém posouzení název, tvoje vlastní shrnutí, veřejný odkaz, vybraný kredit a údaj o licenci. Discord ID autora zůstane neveřejné.',inline=False)
         e.add_field(name='Co neposílat',value='Soukromé zprávy, neveřejné odkazy, osobní údaje, tajné klíče nebo kopie cizích textů bez svolení. U doporučeného zdroje sdílej odkaz a vlastní popis, ne kopii článku.',inline=False)
         e.add_field(name='Tvoje volba',value='Souhlasíš se zveřejněním těchto údajů uvnitř komunity. Záznam můžeš později odstranit; již pořízené kopie a zálohy tím automaticky nezmizí.',inline=False)
@@ -96,9 +99,51 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
         except ValueError:return await respond(i,'Položka není dostupná.')
         if r['author']!=str(i.user.id) or r['status']!='returned':return await respond(i,'Upravit lze pouze vlastní vrácený návrh.')
         await i.response.send_message('Upravíš stejný návrh a znovu jej odešleš k nezávislé kontrole. Potvrď souhlas se zveřejněním upraveného názvu, shrnutí, odkazu, kreditu a licence. Předchozí posouzení už nebude platit.',embed=resource(r,True),view=Consent(i.user.id,r['topic'],r['language'],r['kind'],r),ephemeral=True,allowed_mentions=none)
+    def article_pages(text,chunk=1900):
+        paras=str(text or '').strip().split('\n\n')
+        pages=[];buf=''
+        for p in paras:
+            if buf and len(buf)+2+len(p)>chunk:
+                pages.append(buf);buf=p
+            else:
+                buf=(buf+'\n\n'+p) if buf else p
+        if buf:pages.append(buf)
+        return pages or ['']
     def detail_view(j,r):
         v=discord.ui.View(timeout=300)
         uid=j.user.id;own=r['author']==str(uid)
+        if r.get('body'):
+            pages=article_pages(r['body'],chunk=2200)
+            read_b=discord.ui.Button(label='Číst celý článek',style=discord.ButtonStyle.primary)
+            def reader_layout(idx):
+                rv=discord.ui.LayoutView(timeout=300)
+                btns=[]
+                if idx>0:
+                    pb=discord.ui.Button(label='Předchozí část',style=discord.ButtonStyle.secondary)
+                    pb.callback=lambda k:show_page(k,idx-1,True);btns.append(pb)
+                if idx+1<len(pages):
+                    nb=discord.ui.Button(label='Další část',style=discord.ButtonStyle.primary)
+                    nb.callback=lambda k:show_page(k,idx+1,True);btns.append(nb)
+                btns.append(discord.ui.Button(label='Otevřít zdroj',style=discord.ButtonStyle.link,url=r['url']))
+                rv.add_item(v2_container(
+                    v2_text(f"-# ZNALOSTNÍ BÁZE · {TOPICS[r['topic']].upper()} · ČÁST {idx+1}/{len(pages)}\n## {safe(r['title'],180)}"),
+                    v2_sep(),
+                    v2_text(pages[idx]),
+                    v2_sep(),
+                    v2_text(f"-# Autorství: {safe(r['attribution'],120) or 'Komunita CYLAB'} · Licence: {safe(r['rights'],120)}"),
+                    discord.ui.ActionRow(*btns),
+                    accent=GRAPHITE,
+                ))
+                return rv
+            async def show_page(ev,idx=0,editing=False):
+                if ev.user.id!=uid or not can_read(ev):return await respond(ev,'Článek není dostupný.')
+                rv=reader_layout(idx)
+                if ev.response.is_done():await ev.followup.send(view=rv,ephemeral=True,allowed_mentions=none)
+                elif editing:await ev.response.edit_message(view=rv,allowed_mentions=none)
+                else:await ev.response.send_message(view=rv,ephemeral=True,allowed_mentions=none)
+            read_b.callback=lambda ev:show_page(ev,0,False);v.add_item(read_b)
+        if r.get('url'):
+            v.add_item(discord.ui.Button(label='Otevřít odkaz',style=discord.ButtonStyle.link,url=r['url']))
         if r['status']=='pending' and can_review(j) and not own:
             app_b=discord.ui.Button(label='Schválit do katalogu',style=discord.ButtonStyle.success)
             async def app_cb(ev):

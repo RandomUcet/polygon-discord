@@ -73,7 +73,7 @@ class GuardService:
                 attr={'status':'unavailable'}
         self.join(m,invite_attr=attr)
     def register(self,embed,respond,check_guild):
-        group=app_commands.Group(name='guard',description='Polygon Guard: pravidla a bezpečnostní incidenty')
+        group=app_commands.Group(name='guard',description='CYLAB Guard: pravidla a bezpečnostní incidenty')
         none=discord.AllowedMentions.none()
         def allowed(i,owner=False):
             if not check_guild(i) or i.user.bot or i.user.pending or i.user.is_timed_out():return False
@@ -101,7 +101,7 @@ class GuardService:
         @group.command(name='pravidla',description='Přehled pravidel a jejich skutečné aktivace')
         async def rules(i:discord.Interaction):
             if not await verify(i):return
-            e=embed('Polygon | Guard','Pravidla generují signály. Vlastník může u zpráv výslovně povolit automatické evidované varování.',RED,'OPERATIONS / GUARD')
+            e=embed('CYLAB | Guard','Pravidla generují signály. Vlastník může u zpráv výslovně povolit automatické evidované varování.',RED,'OPERATIONS / GUARD')
             for k,r in self.store.rules().items():
                 available=self.audit.active() and (k!='raid' or self.member_events) and (k not in ('links','invites','spam') or self.content_events)
                 react=REACTION_LABELS.get(r.get('reaction','signal'),r.get('reaction','signal'))
@@ -146,7 +146,7 @@ class GuardService:
         async def domains(i:discord.Interaction,strana:app_commands.Range[int,1,25]=1):
             if not await verify(i):return
             rows=self.store.domains()
-            e=embed('Polygon | Rizikové domény','Lokální seznam nastavený vlastníkem. Nejde o globální reputační databázi ani důkaz podvodu.',RED,'OPERATIONS / GUARD')
+            e=embed('CYLAB | Rizikové domény','Lokální seznam nastavený vlastníkem. Nejde o globální reputační databázi ani důkaz podvodu.',RED,'OPERATIONS / GUARD')
             for n,h in enumerate(rows[(strana-1)*20:strana*20],start=(strana-1)*20+1):
                 e.add_field(name=f'#{n}',value=h.replace('.','[.]'),inline=False)
             if not e.fields:e.add_field(name='Seznam',value='Na této straně nejsou záznamy.')
@@ -173,14 +173,14 @@ class GuardService:
         async def exceptions(i:discord.Interaction):
             if not await verify(i):return
             rows=sorted(self.store.exemptions())
-            e=embed('Polygon | Výjimky','Výjimky se vztahují pouze na Guard, nikoliv na oprávnění či ruční moderaci.',GOLD,'OPERATIONS / GUARD')
+            e=embed('CYLAB | Výjimky','Výjimky se vztahují pouze na Guard, nikoliv na oprávnění či ruční moderaci.',GOLD,'OPERATIONS / GUARD')
             for kind,label,fmt in (('role','Výjimky rolí','<@&{}>'),('channel','Výjimky kanálů','<#{}>')):
                 ids=[v for k,v in rows if k==kind]
                 for pos in range(0,len(ids),20):e.add_field(name=label,value='\n'.join(f'{fmt.format(v)} (`{v}`)' for v in ids[pos:pos+20]),inline=False)
             if not rows:e.add_field(name='Výjimky',value='Žádné.')
             await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
         def incident_card(r):
-            e=embed(f"Polygon | Incident #{r['id']}",RULES[r['rule']][0],RED,'OPERATIONS / GUARD')
+            e=embed(f"CYLAB | Incident #{r['id']}",RULES[r['rule']][0],RED,'OPERATIONS / GUARD')
             e.add_field(name='Měření',value=f"{r['observed']} / {r['threshold']} · {r['window']} s")
             e.add_field(name='Stav',value=INCIDENT_STATES[r['state']])
             e.add_field(name='Zachyceno',value=f"<t:{r['created']}:F>")
@@ -260,7 +260,7 @@ class GuardService:
                 rows=self.store.list(page,state,rule,before,viewer=i.user.id)
                 totals=self.store.summary()
             except (ValueError,sqlite3.Error):return await respond(i,'Evidenci nebo filtr nelze ověřit.')
-            e=embed('Polygon | Incident Centre',f"{INCIDENT_STATES.get(state,'Všechny stavy')} · {RULES[rule][0] if rule else 'Všechna pravidla'} · strana {page}. Signál není důkazem porušení pravidel. Vlastní incidenty nejsou v pracovní frontě.",RED,'OPERATIONS / GUARD')
+            e=embed('CYLAB | Incident Centre',f"{INCIDENT_STATES.get(state,'Všechny stavy')} · {RULES[rule][0] if rule else 'Všechna pravidla'} · strana {page}. Signál není důkazem porušení pravidel. Vlastní incidenty nejsou v pracovní frontě.",RED,'OPERATIONS / GUARD')
             e.add_field(name='Celková fronta serveru',value=f"{totals['counts']['open']} / {totals['open_limit']} · nezapsáno při plné frontě: {totals['dropped']}",inline=False)
             for r in rows:
                 e.add_field(name=f"#{r['id']} · {RULES[r['rule']][0]}",value=f"{INCIDENT_STATES[r['state']]} · {r['observed']} / {r['threshold']} · <t:{r['created']}:R>",inline=False)

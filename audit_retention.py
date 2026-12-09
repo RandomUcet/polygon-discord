@@ -118,7 +118,7 @@ class RetentionService:
                         self.store.configure(enabled,routine,security)
                         p=self.store.policy()
                 except ValueError as exc:return await respond(i,str(exc))
-            e=embed('Polygon | Retence auditu','Náhled podle navržených lhůt. Bez potvrzení se nastavení nemění. Maže pouze evidované auditní kopie a nedoručené expirované záznamy; původní případy, zálohy a jiné zprávy zůstávají.',0xE6C57C,'OPERATIONS / RETENTION')
+            e=embed('Polygon | Retence auditu','Náhled podle navržených lhůt. Bez potvrzení se nastavení nemění. Maže pouze evidované auditní kopie a nedoručené expirované záznamy; původní případy, zálohy a jiné zprávy zůstávají.',0xE15C19,'OPERATIONS / RETENTION')
             e.add_field(name='Aktuální politika',value=f"{'Zapnuto' if p['enabled'] else 'Vypnuto'} · {p['routine']} / {p['security']} dní",inline=False)
             e.add_field(name='Navržené lhůty',value=f'{routine} / {security} dní',inline=False)
             for k,label in [('remote','Doručené s evidovaným ID'),('local','Expirované bez doručení'),('untracked','Starší kopie bez ID – ručně'),('uncertain','Neověřené doručení – ručně'),('held','Výslovně chráněné'),('deferred','Odložené ke kontrole')]:

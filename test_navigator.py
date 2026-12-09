@@ -79,7 +79,7 @@ class NavigatorUITests(unittest.IsolatedAsyncioTestCase):
         i=self.interaction(self.user(roles=[3]));await self.open(i)
         v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['team']
         i.user.roles=[];j=self.interaction(i.user);await v.children[0].callback(j)
-        self.assertIn('Můj Polygon',j.response.edit_message.call_args.kwargs['embed'].title)
+        self.assertIn('Můj CYLAB',j.response.edit_message.call_args.kwargs['embed'].title)
     async def test_other_user_rejected(self):
         i=self.interaction();await self.open(i)
         v=i.response.send_message.call_args.kwargs['view'];v.children[0]._values=['learn']
@@ -131,7 +131,7 @@ class NavigatorUITests(unittest.IsolatedAsyncioTestCase):
         v=j.response.edit_message.call_args.kwargs['view']
         self.g.owner_id=88
         k=self.interaction(i.user);await v.children[1].callback(k)
-        self.assertIn('Můj Polygon',k.response.edit_message.call_args.kwargs['embed'].title)
+        self.assertIn('Můj CYLAB',k.response.edit_message.call_args.kwargs['embed'].title)
     async def test_other_user_refresh_denied(self):
         i=self.interaction();await self.open(i)
         v=i.response.send_message.call_args.kwargs['view']

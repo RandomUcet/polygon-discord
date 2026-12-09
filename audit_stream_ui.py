@@ -10,7 +10,7 @@ PUBLIC=('general','discussion','intro','show','off','development','projects')
 NONE=discord.AllowedMentions.none()
 EVENT_LABELS={'guard_links':'Odkaz na spravovanou rizikovou doménu','guard_invites':'Discord pozvánka ve veřejném kanálu','guard_spam':'Opakované zprávy (spam)','guard_false_positive':'Incident označen jako falešně pozitivní','guard_minimized':'Místní identifikátory incidentu minimalizovány','guard_domain_changed':'Změna seznamu domén','audit_uncertain_resolved':'Neověřený auditní záznam ručně uzavřen','false_positive_retracted':'Varování zrušeno jako falešně pozitivní','remedy_warning_invalidated':'Náprava: varování zneplatněno','remedy_timeout_inactive':'Náprava: timeout neaktivní','containment_requested':'Omezení tempa vyžádáno','containment_active':'Omezení tempa aktivní','containment_restoring':'Probíhá obnova tempa','containment_restored':'Původní tempo obnoveno','containment_external_change':'Omezení ukončeno (externí změna)','invite_created':'Pozvánka vytvořena','invite_deleted':'Pozvánka odstraněna','resource_published':'Znalostní zdroj schválen','resource_removed':'Znalostní zdroj odebrán','highlight_published':'Příspěvek zařazen do Starboardu','highlight_withdrawn':'Příspěvek odebrán ze Starboardu','role_permissions_changed':'Změna práv role','channel_permissions_changed':'Změna kanálových výjimek','state_ok':'Kontrola dostupnosti OK','state_down':'Závislost nedostupná','state_degraded':'Omezený provoz','state_unavailable':'Odpověď nelze ověřit','state_stale':'Neaktuální stav','state_configuration':'Neplatná konfigurace','state_verified':'Vydání ověřeno','state_completed':'Cyklus dokončen','state_failed':'Chyba cyklu','state_stopped':'Smyčka neběží','state_interrupted':'Cyklus přerušen','state_attention':'Doručování vyžaduje kontrolu','state_clear':'Bez evidovaných problémů doručení','guard_auto_warning':'Automatické evidované varování','guard_reaction_changed':'Změna automatické reakce','guard_flood':'Podezření na zahlcení','guard_mentions':'Hromadné zmínky','guard_raid':'Nárazový příchod členů','guard_dismissed':'Signál nepotvrzen','guard_confirmed':'Incident potvrzen bez sankce','guard_linked':'Incident propojen s provedeným zásahem','guard_rule_changed':'Změna pravidla Guard','guard_exemption_changed':'Změna výjimky Guard','warning_recorded':'Evidované varování','timeout_requested':'Timeout připraven k provedení','timeout_confirmed':'Timeout potvrzen','timeout_uncertain':'Timeout vyžaduje ověření','restart_uncertain':'Zásah přerušen restartem','manual_verified':'Zásah ručně potvrzen','manual_not_applied':'Zásah ručně označen jako neprovedený','appeal_submitted':'Podané odvolání','appeal_accepted':'Odvolání uznáno','appeal_upheld':'Rozhodnutí potvrzeno','registered':'Případ zaevidován','closed':'Případ uzavřen','reopened':'Případ znovu otevřen','message_edit':'Událost změny zprávy','message_delete':'Odstranění zprávy','bulk_delete':'Hromadné odstranění zpráv','voice_join':'Vstup do hlasové místnosti','voice_leave':'Odchod z hlasové místnosti','voice_move':'Přesun mezi místnostmi','member_join':'Příchod člena','member_leave':'Odchod člena','role_added':'Přidána role','role_removed':'Odebrána role','flood_signal':'Podezření na zahlcení zprávami'}
 AUDIT_STATE_LABELS={'pending':'Čeká na odeslání','sending':'Odesílá se','sent':'Doručeno','uncertain':'Neověřené doručení','expired':'Expirováno / zahozeno','dropped':'Zahodilo se při plné frontě'}
-COLORS={'invites':0xC2AFE8,'resources':0x83B9AA,'ranking':0xE6C57C,'infrastructure':0x92B6DA,'automation':0x92B6DA,'permissions':0xE18484,'health':0x83B9AA,'incidents':0xE18484,'updates':0x92B6DA,'warnings':0xE18484,'reports':0xE18484,'messages':0x92B6DA,'voice':0x83B9AA,'entrance':0x83B9AA,'modlogs':0xE18484,'roles':0xC2AFE8,'tickets':0xE6C57C}
+COLORS={'invites':0xE15C19,'resources':0x313131,'ranking':0xE15C19,'infrastructure':0x313131,'automation':0x313131,'permissions':0xAB400D,'health':0x313131,'incidents':0xAB400D,'updates':0x313131,'warnings':0xAB400D,'reports':0xAB400D,'messages':0x313131,'voice':0x313131,'entrance':0x313131,'modlogs':0xAB400D,'roles':0xE15C19,'tickets':0xE15C19}
 
 from permission_audit import AUDIT_READ,AUDIT_WRITE
 
@@ -60,7 +60,7 @@ class AuditService:
                 cat=await self.bot.fetch_channel(cid);self.verify(g,cat,discord.CategoryChannel)
             else:
                 if any(c.name==CATEGORY for c in fresh):raise ValueError('Kolize názvu auditní kategorie; ruční kontrola.')
-                cat=await g.create_category(CATEGORY,overwrites=wanted,reason='POLYGON audit setup')
+                cat=await g.create_category(CATEGORY,overwrites=wanted,reason='CYLAB audit setup')
                 self.state.put('audit_category',cat.id)
                 self.verify(g,await self.bot.fetch_channel(cat.id),discord.CategoryChannel)
             avatar=None
@@ -73,13 +73,13 @@ class AuditService:
                     ch=await self.bot.fetch_channel(self.state.get(key));self.verify(g,ch,discord.TextChannel,cat.id)
                 else:
                     if any(c.name==name and c.category_id==cat.id for c in fresh):raise ValueError('Kolize názvu auditního kanálu; ruční kontrola.')
-                    ch=await g.create_text_channel(name,category=cat,overwrites=wanted,reason='POLYGON audit setup')
+                    ch=await g.create_text_channel(name,category=cat,overwrites=wanted,reason='CYLAB audit setup')
                     self.state.put(key,ch.id)
                     ch=await self.bot.fetch_channel(ch.id);self.verify(g,ch,discord.TextChannel,cat.id)
                 hk='audit_hook_'+stream
                 if not self.state.get(hk):
                     if await ch.webhooks():raise ValueError('Existující webhook vyžaduje ruční kontrolu.')
-                    w=await ch.create_webhook(name='POLYGON · '+STREAMS[stream][1],avatar=avatar,reason='POLYGON audit setup')
+                    w=await ch.create_webhook(name='CYLAB · '+STREAMS[stream][1],avatar=avatar,reason='CYLAB audit setup')
                     self.state.put(hk,w.id)
                 await self.objects(g,stream)
             self.store.start()
@@ -123,7 +123,7 @@ class AuditService:
                     blocked.add(key);continue
                 if not self.active() or not self.bot.is_ready() or g.unavailable:break
                 if not self.store.claim(r):continue
-                e=embed('Polygon | '+STREAMS[key][1],EVENT_LABELS.get(r['event'],'Auditní událost'),COLORS[key],'AUDIT / '+key.upper())
+                e=embed('CYLAB | '+STREAMS[key][1],EVENT_LABELS.get(r['event'],'Auditní událost'),COLORS[key],'AUDIT / '+key.upper())
                 e.add_field(name='Typ události',value=r['event'])
                 e.add_field(name='Záznam',value=f"#{r['id']} · <t:{r['created']}:F>",inline=False)
                 for k,label in [('subject','Člen / zdrojový kanál'),('object_id','Objekt / případ / počet'),('actor','Známý původce')]:
@@ -143,7 +143,7 @@ class AuditService:
         @group.command(name='audit',description='Vlastník: stav auditní fronty a spravovaných webhooků')
         async def status(i:discord.Interaction):
             if not check_guild(i) or i.user.id!=i.guild.owner_id or i.user.bot or i.user.pending or i.user.is_timed_out():return await respond(i,'Pouze vlastník serveru.')
-            e=embed('Polygon | Audit Centre','Soukromá evidence metadat. Aktivace: **/system audit-aktivovat**. Stav evidence není důkazem živého doručování.',0xE6C57C,'OPERATIONS / AUDIT')
+            e=embed('CYLAB | Audit Centre','Soukromá evidence metadat. Aktivace: **/system audit-aktivovat**. Stav evidence není důkazem živého doručování.',0xE15C19,'OPERATIONS / AUDIT')
             e.add_field(name='Aktivace',value='Zapsána' if self.active() else 'Neaktivováno')
             e.add_field(name='Legacy Flood Guard',value='Signály povoleny' if self.guard_enabled else 'Vypnuto konfigurací')
             for k,v in sorted(self.store.counts().items()):e.add_field(name=AUDIT_STATE_LABELS.get(k,k),value=str(v))

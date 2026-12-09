@@ -1,5 +1,5 @@
 """Build a deterministic, commit-bound development ZIP. No deployment or release publication."""
-import argparse,hashlib,io,json,re,stat,subprocess,sys,zipfile
+import argparse,hashlib,io,json,re,stat,struct,subprocess,sys,zipfile,zlib
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -7,8 +7,13 @@ PREFIX='Polygon-3.0-development/'
 PREVIEW_PREFIX='Polygon-3.0-preview/'
 SHA=re.compile(r'[0-9a-f]{40}')
 # Exact distribution scope; no installer that can reconstruct the live server.
-RUNTIME="""bot.py design.py core.py experience.py editorial.py editorial_delivery.py publication_access.py knowledge.py knowledge_ui.py community_roles.py community_ui.py moderation.py moderation_ui.py desk.py desk_ui.py culture.py culture_ui.py voice.py voice_ui.py events.py events_ui.py opportunities.py opportunities_ui.py observatory.py observatory_ui.py challenges.py challenge_ui.py runtime_lock.py recovery.py navigator.py navigator_ui.py permission_audit.py permission_audit_ui.py recognition.py recognition_ui.py intelligence.py intelligence_ui.py gateway.py gateway_ui.py event_notifications.py event_notifications_ui.py worker_health.py worker_health_ui.py audit_stream.py audit_stream_ui.py guard.py guard_containment.py guard_links.py guard_ui.py guard_reactions.py audit_sources.py audit_retention.py digests.py digest_ui.py run.py start.py prepare_upgrade.py preflight.py""".split()
-FILES=tuple(sorted(set(RUNTIME+['README.md','requirements.txt','Dockerfile','compose.yaml','.env.example','.dockerignore','scripts/smoke_runtime.py','scripts/package_candidate.py'])))
+RUNTIME="""bot.py design.py brand_migration.py entry_panels.py core.py experience.py editorial.py editorial_delivery.py publication_access.py publication_hooks.py knowledge.py knowledge_catalog.py knowledge_ui.py learning.py learning_catalog.py learning_ui.py community_roles.py community_ui.py moderation.py moderation_ui.py desk.py desk_ui.py culture.py culture_ui.py voice.py voice_ui.py events.py events_ui.py opportunities.py opportunities_catalog.py opportunities_ui.py observatory.py observatory_ui.py challenges.py challenge_ui.py challenge_catalog.py challenge_forum.py challenge_forum_ui.py learning_drills.py learning_drills_ui.py learning_journey.py learning_journey_ui.py learning_practice.py learning_review.py learning_review_ui.py runtime_lock.py recovery.py navigator.py navigator_ui.py permission_audit.py permission_audit_ui.py recognition.py recognition_ui.py intelligence.py intelligence_ui.py gateway.py gateway_ui.py event_notifications.py event_notifications_ui.py worker_health.py worker_health_ui.py audit_stream.py audit_stream_ui.py guard.py guard_containment.py guard_links.py guard_ui.py guard_reactions.py audit_sources.py audit_retention.py digests.py digest_ui.py run.py start.py production.py prepare_upgrade.py preflight.py""".split()
+BRAND_ASSETS=tuple('assets/brand/'+p for p in (
+    'CYLAB_barvy_a_pismo.json','CYLAB_avatar_1080.png','CYLAB_symbol-Y_barevne.png','CYLAB_napis_inverzni.png','CYLAB_plna-sestava_inverzni.png','separator.png',
+    'services/safety.png','services/desk.png','services/directorate.png','services/learning.png','services/observatory.png','services/security.png','services/labaccess.png','services/journal.png','services/events.png','services/opportunities.png',
+    'banners/welcome.png','banners/rules.png','banners/directory.png','banners/desk.png','banners/learning.png','banners/challenges.png','banners/knowledge.png','banners/events.png','banners/opportunities.png','banners/labaccess.png','banners/ideas.png','banners/observatory.png',
+))
+FILES=tuple(sorted(set(RUNTIME+list(BRAND_ASSETS)+['README.md','requirements.txt','Dockerfile','compose.yaml','.env.example','.dockerignore','scripts/smoke_runtime.py','scripts/package_candidate.py'])))
 # Only the fresh-server installer, its inputs and provisional artwork.
 # Never include upgrade, publish, operator state, backup or ad hoc scripts.
 INSTALLER_FILES=tuple('installer/'+p for p in (
@@ -25,6 +30,36 @@ MAX_TOTAL=20*1024*1024
 def git(root,*args):
     return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL)
 def hash_bytes(b):return hashlib.sha256(b).hexdigest()
+def validate_png(path,data):
+    """Reject missing, truncated or CRC-corrupted PNG assets."""
+    if len(data)<33 or not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError(f'Corrupted PNG header: {path}')
+    pos=8;saw_ihdr=False;saw_iend=False
+    while pos+12<=len(data):
+        length,=struct.unpack('>I',data[pos:pos+4])
+        ctype=data[pos+4:pos+8]
+        end=pos+8+length
+        if end+4>len(data):raise ValueError(f'Truncated PNG chunk: {path}')
+        payload=data[pos+8:end]
+        crc,=struct.unpack('>I',data[end:end+4])
+        if (zlib.crc32(ctype+payload)&0xFFFFFFFF)!=crc:
+            raise ValueError(f'Corrupted PNG CRC: {path}')
+        if not saw_ihdr:
+            if ctype!=b'IHDR' or length!=13:raise ValueError(f'Invalid PNG IHDR: {path}')
+            w,h=struct.unpack('>II',payload[:8])
+            if w<=0 or h<=0:raise ValueError(f'Invalid PNG dimensions: {path}')
+            saw_ihdr=True
+        if ctype==b'IEND':
+            if length!=0 or end+4!=len(data):raise ValueError(f'Invalid PNG IEND: {path}')
+            saw_iend=True;break
+        pos=end+4
+    if not (saw_ihdr and saw_iend):raise ValueError(f'Incomplete PNG: {path}')
+def validate_assets(files):
+    for p,data in files.items():
+        if p.endswith('.png'):validate_png(p,data)
+        elif p=='assets/brand/CYLAB_barvy_a_pismo.json':
+            parsed=json.loads(data.decode('utf-8'))
+            if not isinstance(parsed,dict) or not parsed:raise ValueError(f'Invalid brand JSON: {p}')
 def entries(root,commit,preview=False):
     required=PREVIEW_FILES if preview else FILES
     if not SHA.fullmatch(commit):raise ValueError('Specify an exact full commit SHA.')
@@ -43,6 +78,7 @@ def entries(root,commit,preview=False):
     if not set(required)<=result.keys():raise ValueError('Missing required distribution files.')
     if 'docs/RELEASE.md' not in result or 'docs/UPGRADE.md' not in result:raise ValueError('Missing acceptance documentation.')
     if sum(map(len,result.values()))>MAX_TOTAL:raise ValueError('Distribution exceeds limit.')
+    validate_assets(result)
     # Refuse a Dockerfile that references a missing runtime module.
     for line in result['Dockerfile'].decode().splitlines():
         if line.startswith('COPY ') and line.endswith(' ./'):
@@ -92,6 +128,7 @@ def verify(path,commit=None):
         sha=m.get('commit','')
         if not SHA.fullmatch(sha) or (commit is not None and sha!=commit):raise ValueError('Unexpected commit.')
         if not set(required)<=files.keys() or not {'docs/RELEASE.md','docs/UPGRADE.md'}<=files.keys():raise ValueError('Incomplete archive.')
+        validate_assets(files)
         if m!=manifest(sha,files,preview):raise ValueError('Manifest or content mismatch.')
         return m
 def main():

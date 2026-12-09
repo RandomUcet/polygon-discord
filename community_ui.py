@@ -8,9 +8,9 @@ from community_roles import GROUPS, label, mapped_roles, RoleFacts, validate_cha
 from design import command_links,validate_embed
 
 LOG=logging.getLogger('polygon.community')
-COLOR=0x83B9AA
+COLOR=0x313131
 WELCOME_IDS=frozenset({'polygon:community:start:v1','polygon:community:roles:v1','polygon:community:navigator:v1'})
-WELCOME_FOOTERS=frozenset({'POLYGON / FOUNDATION / WELCOME','POLYGON / START'})
+WELCOME_FOOTERS=frozenset({'POLYGON / FOUNDATION / WELCOME','POLYGON / START','CYLAB / FOUNDATION / WELCOME','CYLAB / START'})
 
 def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=None,intelligence=None):
     none=discord.AllowedMentions.none()
@@ -30,17 +30,16 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
                 c=i.guild.get_channel(channels[key])
                 if isinstance(c,(discord.TextChannel,discord.ForumChannel)) and c.id==channels[key] and c.guild.id==guild.id and c.permissions_for(i.user).view_channel:
                     visible.append(c.mention)
-            return ' · '.join(visible) or 'Další dostupné části najdeš přes /polygon.'
-        e=embed('Začni v Polygonu','Jsme otevřená česko-slovenská technologická komunita. Znalosti, praktické zkušenosti a spolupráce bez poplatků. Nemusíš být expert.',COLOR,'COMMUNITY / START')
-        for title,body in [
-            ('01 / Zorientuj se',links('rules','directory')+'\nPravidla chrání členy a naše laboratorní prostředí.'),
-            ('02 / Vyber si témata','V nabídce **Kanály a role** nebo přes **/role** si nastav, co tě zajímá. Volba je dobrovolná; neuděluje odbornou kvalifikaci ani přístup do interních systémů.'),
-            ('03 / Potkej ostatní',links('general','intro','show')+'\nPředstavení je dobrovolné. Stačí přezdívka a zájmy; nesdílej osobní údaje.'),
-            ('04 / Získej znalosti',links('help','archive')+'\n**/znalosti hledat** najde schválené zdroje, **/znalosti pridat** nabídne vlastní materiál.'),
-            ('05 / Tvoř a experimentuj',links('projects','challenges','labaccess')+'\nTestuj pouze vlastní nebo výslovně povolené izolované cíle. Přístup do laboratoře podléhá schválení.'),
-            ('06 / Potřebuješ pomoc?','**/ticket** otevře soukromou žádost. **/napoveda** vysvětluje další služby. Bezpečnostní problémy neřeš veřejně.'),
-        ]:e.add_field(name=title,value=command_links(body,getattr(bot,'command_ids',{})),inline=False)
-        return validate_embed(e)
+            return ' · '.join(visible) or '**/cylab**'
+        copy=(
+            f'`01`　**Zorientuj se.** Pravidla a rozcestník: {links("rules","directory")}.\n\n'
+            '`02`　Vyber dobrovolné zájmové role přes **/role**. Nepřidělují odbornou kvalifikaci ani interní přístup.\n\n'
+            f'`03`　Zapoj se v {links("general","intro","show")}. Představení je dobrovolné.\n\n'
+            f'`04`　Kurzy a praktické úlohy najdeš v {links("archive","challenges")}; s konkrétním problémem pomůže {links("help")}.\n\n'
+            f'`05`　Vlastní projekty a laboratorní žádosti: {links("projects","labaccess")}. Testuj jen povolené izolované cíle.\n\n'
+            '*Citlivý problém řeš soukromě přes **/ticket**. Nesdílej osobní údaje ani hesla.*'
+        )
+        return validate_embed(embed('První kroky',command_links(copy,getattr(bot,'command_ids',{})),COLOR,'COMMUNITY / START'))
 
     def profile(member):
         owned=current_ids(member)
@@ -60,7 +59,7 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
         return validate_embed(e)
 
     def roles_card():
-        e=embed('Přizpůsob si Polygon','Vyber oblast, potom konkrétní roli. Před změnou uvidíš její význam a samostatné potvrzení. Role nezvyšují oprávnění a nejsou podmínkou členství.',COLOR,'COMMUNITY / ROLES')
+        e=embed('Přizpůsob si CYLAB','Vyber oblast, potom konkrétní roli. Před změnou uvidíš její význam a samostatné potvrzení. Role nezvyšují oprávnění a nejsou podmínkou členství.',COLOR,'COMMUNITY / ROLES')
         for title,body in [
             ('Kdo jsem','Dobrovolné označení studia, profese nebo zájmu. Nejde o ověření identity.'),
             ('Odborné oblasti','Najdi lidi s podobnými zájmy. Role nevyjadřují úroveň znalostí.'),
@@ -111,8 +110,8 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
             validate_change(key,roles,facts(target,g),facts(bot_top,g),p.manage_roles or p.administrator,overwrites)
             owned=target.id in current_ids(member)
             if owned==desired:return 'Role už je nastavena podle tvé volby.'
-            if desired:await member.add_roles(target,reason='POLYGON: dobrovolná profilová role',atomic=True)
-            else:await member.remove_roles(target,reason='POLYGON: odebrání dobrovolné profilové role',atomic=True)
+            if desired:await member.add_roles(target,reason='CYLAB: dobrovolná profilová role',atomic=True)
+            else:await member.remove_roles(target,reason='CYLAB: odebrání dobrovolné profilové role',atomic=True)
             verified=await g.fetch_member(member.id)
             if (target.id in current_ids(verified))!=desired:
                 raise ValueError('Discord změnu nepotvrdil. Ověř svůj profil před dalším pokusem.')
@@ -192,19 +191,19 @@ def register(bot,guild,roles,channels,embed,respond,check_guild,open_navigator=N
         def __init__(self):super().__init__(timeout=None)
         @discord.ui.button(label='Jak začít',style=discord.ButtonStyle.primary,custom_id='polygon:community:start:v1')
         async def start(self,i,button):
-            if not check_guild(i) or i.user.bot:return await respond(i,'Pouze na Polygonu.')
+            if not check_guild(i) or i.user.bot:return await respond(i,'Pouze na CYLAB.')
             await i.response.send_message(embed=guide(i),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
         @discord.ui.button(label='Vybrat role',style=discord.ButtonStyle.secondary,custom_id='polygon:community:roles:v1')
         async def role(self,i,button):await open_roles(i)
-        @discord.ui.button(label='Otevřít Polygon',style=discord.ButtonStyle.secondary,custom_id='polygon:community:navigator:v1')
+        @discord.ui.button(label='Otevřít CYLAB',style=discord.ButtonStyle.secondary,custom_id='polygon:community:navigator:v1')
         async def navigator(self,i,button):
             if not check_guild(i) or i.user.bot or i.user.pending:return await respond(i,'Rozcestník je dostupný po dokončení vstupu.')
-            if open_navigator is None:return await respond(i,'Otevři /polygon.')
+            if open_navigator is None:return await respond(i,'Otevři /cylab.')
             await open_navigator(i)
 
-    @bot.tree.command(name='zacni',description='Osobní průvodce prvními kroky na Polygonu',guild=guild)
+    @bot.tree.command(name='zacni',description='Osobní průvodce prvními kroky na CYLAB',guild=guild)
     async def start_command(i:discord.Interaction):
-        if not check_guild(i):return await respond(i,'Pouze na Polygonu.')
+        if not check_guild(i):return await respond(i,'Pouze na CYLAB.')
         await i.response.send_message(embed=guide(i),view=WelcomeView(),ephemeral=True,allowed_mentions=none)
 
     @bot.tree.command(name='role',description='Vybrat nebo odebrat dobrovolnou profilovou roli',guild=guild)
