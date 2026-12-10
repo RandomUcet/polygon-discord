@@ -102,3 +102,8 @@ class RolePermissionTests(unittest.TestCase):
                     if p.view_channel:
                         self.assertTrue(p.send_messages,(key,role,verified))
                         if key=='staffvoice':self.assertTrue(p.connect and p.speak)
+
+    def test_owner_safe_community_flags_survive_reconciliation(self):
+        roles={1:S(id=1,name='@everyone',position=0,managed=False,permissions=discord.Permissions.none()),2:S(id=2,name='Community',position=2,managed=False,permissions=discord.Permissions(create_instant_invite=True,change_nickname=True)),99:S(id=99,name='bot',position=99,managed=True,permissions=discord.Permissions(administrator=True))}
+        changes,_=role_plan(1,{'Community':2},roles,{99})
+        self.assertFalse(any(k=='Community' for k,*_ in changes))
