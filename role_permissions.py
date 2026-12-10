@@ -12,6 +12,7 @@ from staff_appointments import MODERATOR_BITS,MANAGER_BITS
 from topology_migration import _norm_overwrites,_build_discord_overwrites,effective_bits
 from types import SimpleNamespace
 from launch_gate import launch,static_public_rows
+from verification_grant import COMMUNITY_GLOBAL_BITS
 from topology_migration import KEEP
 from permission_audit import Role,Overwrite,effective
 
@@ -54,6 +55,7 @@ def role_plan(gid,mapped,roles,bot_ids):
         rid=mapped.get(key);r=roles.get(rid)
         if r is None or rid==gid or list(mapped.values()).count(rid)!=1 or r.managed or r.position<=0 or not matches_role_name(key,r.name):
             blocked.append(key+' — chybí nebo nesouhlasí identita');continue
+        if key=='Community':desired|=r.permissions.value&COMMUNITY_GLOBAL_BITS
         if r.permissions.value==desired:continue
         if not (p.administrator or p.manage_roles) or rank(r)>=rank(top) or (not p.administrator and desired&~rights):
             blocked.append(key+' — hierarchie nebo práva bota');continue
@@ -104,7 +106,7 @@ def private_plan(gid,mapped,channels,live,roles,state,bot_id):
                 after.append(dict(type='member',id=x['id'],allow=0,deny=x['deny']))
             if x['allow']&VIEW and not ((x['type']=='role' and x['id'] in ids) or (x['type']=='member' and x['id']==bot_id)):
                 notes.append(key+' — odebrán nekanonický přístup ('+x['type']+')')
-        after.append(dict(type='role',id=gid,allow=0,deny=mask))
+        after.append(dict(type='role',id=gid,allow=0,deny=mask|discord.Permissions(create_instant_invite=True).value))
         for rid in ids:after.append(dict(type='role',id=rid,allow=mask,deny=0))
         after.append(dict(type='member',id=bot_id,allow=mask,deny=0))
         after.sort(key=lambda x:(x['type'],x['id']))
@@ -125,7 +127,7 @@ def matrix_report(gid,mapped,channels,live,roles,state,bot_id,*,gate_enabled,lab
     canonical={ch.id for key in PRIVATE_ACCESS if (ch:=live.get(channels.get(key))) is not None}
     facts={rid:Role(rid,r.position,r.permissions.value,r.managed) for rid,r in roles.items()}
     policy=global_target(mapped)
-    intended={rid:Role(rid,r.position,EVERYONE_BITS if rid==gid else policy.get(aliases.get(rid),r.permissions.value),r.managed) for rid,r in roles.items()}
+    intended={rid:Role(rid,r.position,EVERYONE_BITS if rid==gid else (r.permissions.value&COMMUNITY_GLOBAL_BITS if aliases.get(rid)=='Community' else policy.get(aliases.get(rid),r.permissions.value)),r.managed) for rid,r in roles.items()}
     def safe(v):
         v=str(v)
         return "'"+v if v[:1] in ('=','+','-','@','\t','\r') else v

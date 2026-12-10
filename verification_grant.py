@@ -16,6 +16,10 @@ MEMBER_BITS=discord.Permissions(view_channel=True,read_message_history=True,
     connect=True,speak=True,stream=True,use_voice_activation=True,
     use_external_emojis=True,use_external_stickers=True).value
 VIEW=discord.Permissions(view_channel=True).value
+# Owner-configurable, non-administrative global rights. Do not allow global VIEW
+# or moderation/management bits: those could expose unrelated channels.
+COMMUNITY_GLOBAL_BITS=discord.Permissions(create_instant_invite=True,change_nickname=True).value
+COMMUNITY_CHANNEL_BITS=MEMBER_BITS|discord.Permissions(create_instant_invite=True).value
 
 @dataclass(frozen=True)
 class GrantPolicy:
@@ -26,6 +30,7 @@ class GrantPolicy:
     # (channel ID, allow bits, deny bits), including category and synced children.
     community_acl:tuple
     dynamic_voice_category:int|None=None
+    optional_channels:frozenset=frozenset()
 
     def checked_acl(self):
         acl={}
@@ -35,9 +40,10 @@ class GrantPolicy:
             # Verified members lose access only to explicitly designated entry-only channels.
             if cid in self.entry_channels:
                 if allow!=0 or deny!=VIEW:raise ValueError('Vstupní ACL smí pouze skrýt ověřovací kanál.')
-            elif deny or allow<0 or allow&~MEMBER_BITS or not allow&VIEW:
+            elif deny<0 or allow<0 or (allow|deny)&~COMMUNITY_CHANNEL_BITS or allow&deny or not allow&VIEW:
                 raise ValueError('Role Community nesmí obsahovat privilegované ACL.')
             acl[cid]=(allow,deny)
+        if not self.optional_channels<=acl.keys()-self.entry_channels:raise ValueError('Neplatné volitelné kanály.')
         if not self.entry_channels or not (acl.keys()-self.entry_channels):
             raise ValueError('Chybí schválené oddělení vstupu a komunity.')
         return acl
@@ -49,27 +55,68 @@ def raw_ids(member,roles,gid):
     if not ids<=roles.keys():raise ValueError('Člen má neznámou roli.')
     return ids
 
+def acl_rows(ch):
+    raw=getattr(ch,'_overwrites',None)
+    if raw is None:raise ValueError('ACL kanálu nelze načíst.')
+    rows=tuple(sorted(('role' if x.is_role() else 'member',x.id,x.allow,x.deny) for x in raw))
+    if len({(k,r) for k,r,_,_ in rows})!=len(rows) or any(a&d for _,_,a,d in rows):
+        raise ValueError('Nejednoznačná ACL kanálu.')
+    return rows
+
+def community_row(ch,policy):
+    return next(((a,d) for kind,id,a,d in acl_rows(ch) if kind=='role' and id==policy.role_id),None)
+
+def safe_public_channel(ch,policy):
+    row=community_row(ch,policy)
+    if row is None:return False
+    allow,deny=row
+    return (allow>=0 and deny>=0 and bool(allow&VIEW) and not allow&deny and not (allow|deny)&~COMMUNITY_CHANNEL_BITS
+            and any(k=='role' and rid==policy.guild_id and d&VIEW and not a&VIEW for k,rid,a,d in acl_rows(ch)))
+
+def public_clone(ch,channels,policy):
+    # A same-type, same-category, exact ACL copy of an already approved public
+    # channel is a routine Discord operation, not a new privilege boundary.
+    category=getattr(ch,'category_id',None)
+    if category is None or not isinstance(ch,(discord.TextChannel,discord.ForumChannel)) or not safe_public_channel(ch,policy):return False
+    approved=policy.checked_acl()
+    return any(src.id!=ch.id and src.id in approved and src.id not in policy.entry_channels
+               and ((isinstance(ch,discord.TextChannel) and isinstance(src,discord.TextChannel)) or (isinstance(ch,discord.ForumChannel) and isinstance(src,discord.ForumChannel))) and getattr(src,'category_id',None)==category
+               and safe_public_channel(src,policy) and acl_rows(src)==acl_rows(ch) for src in channels)
+
 def check_channel_acl(channels,policy):
     expected=policy.checked_acl()
-    observed={};seen=set()
+    channels=list(channels)
+    seen=set();observed={}
     for ch in channels:
         if ch.guild.id!=policy.guild_id or ch.id in seen:
             raise ValueError('Identita kanálů nesouhlasí.')
         seen.add(ch.id)
-        # Fresh REST payload: unresolved role overwrites must not be hidden by cache.
-        raw=getattr(ch,'_overwrites',None)
-        if raw is None:raise ValueError('ACL kanálu nelze načíst.')
-        for ow in raw:
-            if ow.id==policy.role_id and ow.is_role():
-                if ch.id in observed:raise ValueError('Duplicitní ACL role Community.')
-                if (ch.id not in expected and policy.dynamic_voice_category is not None
-                        and getattr(ch,'category_id',None)==policy.dynamic_voice_category
-                        and isinstance(ch,discord.VoiceChannel) and (ow.allow,ow.deny)==(VIEW,0)
-                        and any(x.is_role() and x.id==policy.guild_id and x.deny&VIEW and not x.allow&VIEW for x in raw)):
-                    continue
-                observed[ch.id]=(ow.allow,ow.deny)
-    if observed!=expected or not policy.entry_channels<=seen:
-        raise ValueError('Oprávnění Community se změnila. Kontaktuj správce.')
+        row=community_row(ch,policy)
+        if ch.id in policy.entry_channels:
+            if row!=expected.get(ch.id):raise ValueError('Změnilo se skrytí vstupního kanálu.')
+        elif ch.id in expected:
+            if ch.id in policy.optional_channels:
+                if row is None:continue
+                # The public/private boundary is independent of the Community
+                # overwrite. Validate it even if that overwrite is unchanged.
+                if not safe_public_channel(ch,policy):
+                    raise ValueError('Schválený vlastní kanál '+str(ch.id)+' nemá bezpečné komunitní ACL. Vlastník: /overeni kontrola.')
+            # Previously approved channel IDs may change ordinary usage rights.
+            # Keep visibility bounded and never accept elevated Community bits.
+            if row!=expected[ch.id] and not safe_public_channel(ch,policy):
+                raise ValueError('Nepovolená změna Community v kanálu '+str(ch.id)+'.')
+        elif row is not None:
+            if (policy.dynamic_voice_category is not None
+                and getattr(ch,'category_id',None)==policy.dynamic_voice_category
+                and isinstance(ch,discord.VoiceChannel) and row==(VIEW,0)
+                and any(k=='role' and rid==policy.guild_id and d&VIEW and not a&VIEW for k,rid,a,d in acl_rows(ch))):
+                continue
+            if not public_clone(ch,channels,policy):
+                raise ValueError('Nový kanál '+str(ch.id)+' není schválen. Vlastník: /overeni kanal.')
+        if row is not None:observed[ch.id]=row
+    if not policy.entry_channels<=seen or not (set(expected)-policy.optional_channels)<=seen:
+        raise ValueError('Chybí schválený kanál. Vlastník: /overeni kontrola.')
+    return observed
 
 async def read_onboarding(guild):
     """Retry only a transient read; never repeat a role write."""
@@ -99,7 +146,7 @@ class CommunityGrant:
             roles={r.id:r for r in rows}
             if len(roles)!=len(rows) or p.guild_id not in roles:raise ValueError('Neplatný snímek rolí.')
             role=roles.get(p.role_id)
-            if role is None or role.managed or role.permissions.value!=0 or role.position<=0:
+            if role is None or role.managed or role.permissions.value&~COMMUNITY_GLOBAL_BITS or role.position<=0:
                 raise ValueError('Ověřovací role není bezpečná.')
             me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=15)
             member=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=15)

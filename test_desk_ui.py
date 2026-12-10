@@ -59,6 +59,61 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         await self.cmd(action,i,'Případ vyřešen')
         v=i.followup.send.call_args.kwargs['view']
         await v.children[0].callback(i)
+    def scope_fixture(self):
+        owner=self.member(99,[])
+        self.members[99]=owner
+        self.mapped['Directorate']=116
+        self.g.fetch_roles.return_value=[self.g.default_role,*self.roles,discord.Object(id=115),discord.Object(id=116)]
+        return owner
+    async def test_scope_preview_owner_read_only(self):
+        owner=self.scope_fixture()
+        before=self.store.meta(300),self.store.history(300),self.store.db.total_changes
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        kw=i.followup.send.call_args.kwargs
+        self.assertTrue(kw['ephemeral'])
+        body=str(kw['embed'].to_dict())
+        self.assertIn('Directorate',body)
+        self.assertIn('výslovný souhlas',body)
+        self.assertEqual((self.store.meta(300),self.store.history(300),self.store.db.total_changes),before)
+        self.c.edit.assert_not_awaited();self.refresh.assert_not_awaited()
+    async def test_scope_preview_rejects_nonowner_acl_drift_and_missing_role(self):
+        owner=self.scope_fixture()
+        j=self.interaction(self.manager);await self.cmd('rozsah-nahled',j,'300')
+        self.assertNotIn('embed',j.followup.send.call_args.kwargs)
+        self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+        self.c.overwrites=ticket_acl(self.g,self.requester,self.roles,False)
+        self.g.fetch_roles.return_value=[self.g.default_role,*self.roles,discord.Object(id=115)]
+        k=self.interaction(owner);await self.cmd('rozsah-nahled',k,'300')
+        self.assertNotIn('embed',k.followup.send.call_args.kwargs)
+        self.c.edit.assert_not_awaited()
+    async def test_scope_preview_blocks_consent_role_promotion(self):
+        owner=self.scope_fixture()
+        self.route_fixture('collab')
+        self.g.fetch_roles.return_value=[*self.g.fetch_roles.return_value,discord.Object(id=116)]
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        body=str(i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertIn('Migrace blokována',body)
+        self.assertIn('odvolatelného souhlasu',body)
+        self.assertEqual(self.store.route(300,'collab',self.mapped),{115})
+        self.assertEqual(self.store.meta(300)['staff_scope'],1)
+        self.c.edit.assert_not_awaited()
+    async def test_scope_preview_safety_is_protected(self):
+        owner=self.scope_fixture()
+        self.store.db.execute("UPDATE desk_cases SET kind='safety'");self.store.db.commit()
+        self.c.topic=f'POLYGON-TICKET:v1:{self.uid}:safety'
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        self.assertIn('migrace blokována',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
+        self.assertEqual(self.store.meta(300)['staff_scope'],1)
+        self.c.edit.assert_not_awaited()
+    async def test_reopen_routine_with_separate_open_safety_case(self):
+        await self.confirm(self.interaction())
+        other=MagicMock(spec=discord.TextChannel)
+        other.id=301;other.category_id=400;other.topic=f'POLYGON-TICKET:v1:{self.uid}:safety'
+        self.g.fetch_channels.return_value=[self.c,other]
+        await self.confirm(self.interaction(),'otevrit')
+        self.assertEqual(self.store.phase(300),'open')
     async def test_personal_cases_native_view_and_private_scope(self):
         self.c.mention='<#300>'
         i=self.interaction();await self.cmd('moje',i)
@@ -92,6 +147,77 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.by_owner(self.uid,1,offset=1),[])
         self.assertEqual(self.store.by_owner(self.uid,1,filter='closed'),[])
         with self.assertRaises(ValueError):self.store.by_owner(self.uid,1,filter='unknown')
+    async def test_confirmed_channel_delete_and_private_evidence(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        self.c.webhooks=AsyncMock(return_value=[])
+        async def remove(**kwargs):self.g.fetch_channels.return_value=[]
+        self.c.delete=AsyncMock(side_effect=remove)
+        await self.cmd('smazat',self.interaction(self.moderator),'Hotovo',True)
+        self.c.delete.assert_not_awaited()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',False)
+        self.c.delete.assert_not_awaited()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_awaited_once()
+        self.assertIsNotNone(self.store.meta(300)['channel_deleted'])
+        self.assertEqual(self.store.meta(300)['phase'],'closed')
+        self.assertEqual(self.store.get(300)['intro'],'42')
+        self.assertEqual(self.store.history(300)[0]['action'],'channel_deleted')
+    async def test_delete_rechecks_protection_after_webhook_read(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        async def webhooks():
+            self.store.note_hold(300,99,True)
+            return []
+        self.c.webhooks=AsyncMock(side_effect=webhooks)
+        self.c.delete=AsyncMock()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_not_awaited()
+        self.assertIsNone(self.store.meta(300)['delete_actor'])
+        self.assertTrue(self.store.note_state(300)['hold'])
+    async def test_delete_rechecks_timeout_after_webhook_read(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        async def webhooks():
+            self.manager.is_timed_out.return_value=True
+            return []
+        self.c.webhooks=AsyncMock(side_effect=webhooks)
+        self.c.delete=AsyncMock()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_not_awaited()
+        self.assertIsNone(self.store.meta(300)['delete_actor'])
+    async def test_uncertain_delete_requires_readback_and_no_retry(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        self.c.webhooks=AsyncMock(return_value=[])
+        self.c.delete=AsyncMock(side_effect=asyncio.TimeoutError)
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.assertEqual(self.store.meta(300)['delete_actor'],'11')
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_awaited_once()
+        await self.cmd('smazani-overit',self.interaction(self.moderator),'300')
+        self.assertEqual(self.store.meta(300)['delete_actor'],'11')
+        self.g.fetch_channels.return_value=[]
+        await self.cmd('smazani-overit',self.interaction(self.manager),'300')
+        self.assertIsNotNone(self.store.meta(300)['channel_deleted'])
+        self.c.delete.assert_awaited_once()
+    async def test_close_committed_even_if_panel_refresh_fails(self):
+        self.refresh.side_effect=asyncio.TimeoutError
+        i=self.interaction()
+        await self.confirm(i)
+        self.assertEqual(self.store.phase(300),'closed')
+        self.c.edit.assert_awaited_once()
+        self.assertIn('Stav je uložený',i.followup.send.call_args.args[0])
+    async def test_reopen_blocked_by_uncertain_same_lane_creation(self):
+        await self.confirm(self.interaction())
+        self.store.intake_begin(self.uid,'support')
+        await self.confirm(self.interaction(),'otevrit')
+        self.assertEqual(self.store.phase(300),'closed')
+        self.c.edit.assert_awaited_once()
     async def test_close_then_reopen_same_channel(self):
         i=self.interaction();await self.confirm(i)
         self.assertEqual(self.store.phase(300),'closed')
@@ -102,6 +228,31 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.phase(300),'open')
         self.assertEqual(self.store.get(300)['status'],'open')
         self.assertEqual(self.c.edit.await_count,2)
+    async def test_owner_without_desk_role_cannot_close_or_reconcile(self):
+        owner=self.member(99,[])
+        self.members[99]=owner
+        i=self.interaction(owner)
+        await self.cmd('uzavrit',i,'Hotovo')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.store.begin(300,self.uid,'close','Hotovo')
+        await self.cmd('overit',self.interaction(owner))
+        self.assertEqual(self.store.phase(300),'closing')
+        self.c.edit.assert_not_awaited()
+    async def test_lower_rank_cannot_close_assigned_case(self):
+        self.store.transfer(300,10,11,'Předáno')
+        i=self.interaction(self.moderator)
+        await self.cmd('uzavrit',i,'Hotovo')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.c.edit.assert_not_awaited()
+        self.assertEqual(self.store.phase(300),'open')
+    async def test_confirmation_rechecks_changed_assignee(self):
+        i=self.interaction(self.moderator)
+        await self.cmd('uzavrit',i,'Hotovo')
+        view=i.followup.send.call_args.kwargs['view']
+        self.store.transfer(300,10,11,'Předáno')
+        await view.children[0].callback(i)
+        self.c.edit.assert_not_awaited()
+        self.assertEqual(self.store.phase(300),'open')
     async def test_requires_confirmation(self):
         i=self.interaction();await self.cmd('uzavrit',i,'Hotovo')
         self.c.edit.assert_not_awaited();self.assertEqual(self.store.phase(300),'open')
@@ -207,7 +358,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.c.edit.reset_mock()
     async def test_archive_return_preserves_identity_and_history(self):
         await self.archive_fixture()
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.assertEqual(self.c.category_id,401)
         self.assertEqual(self.store.archive_state(300),{'location':'archive','pending':None})
         self.assertEqual(self.store.get(300)['intro'],'42')
@@ -215,45 +366,55 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.c.edit.call_args.kwargs['sync_permissions'])
         i=self.interaction();await self.cmd('historie',i)
         self.assertIn('embed',i.followup.send.call_args.kwargs)
-        await self.cmd('vratit',self.interaction(self.owner),True)
+        await self.cmd('vratit',self.interaction(self.manager),True)
         self.assertEqual(self.c.category_id,400)
         await self.confirm(self.interaction(),'otevrit')
         self.assertEqual(self.store.phase(300),'open')
-    async def test_archive_requires_owner_and_confirmation(self):
+    async def test_archive_requires_scoped_supervisor_and_confirmation(self):
         await self.archive_fixture()
         await self.cmd('archivovat',self.interaction(self.moderator),True)
-        await self.cmd('archivovat',self.interaction(self.owner),False)
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),False)
         self.c.edit.assert_not_awaited()
     async def test_archive_acl_drift_blocks_move(self):
         await self.archive_fixture()
         self.archive.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_not_awaited()
+    async def test_archive_rechecks_case_acl_after_webhook_read(self):
+        await self.archive_fixture()
+        async def webhooks():
+            self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+            return []
+        self.c.webhooks.side_effect=webhooks
+        await self.cmd('archivovat',self.interaction(self.manager),True)
+        self.c.edit.assert_not_awaited()
+        self.assertEqual(self.store.archive_state(300),{'location':'active','pending':None})
     async def test_archive_ambiguous_move_requires_manual_reconciliation(self):
         await self.archive_fixture()
         async def edit(**kwargs):
             self.c.category_id=401
             raise RuntimeError('lost response')
         self.c.edit.side_effect=edit
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.assertEqual(self.store.archive_state(300)['pending'],'archive')
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_awaited_once()
-        await self.cmd('presun-overit',self.interaction(self.owner))
+        await self.cmd('presun-overit',self.interaction(self.manager))
         self.assertEqual(self.store.archive_state(300),{'location':'archive','pending':None})
         self.c.edit.assert_awaited_once()
     async def test_archive_with_webhook_denied(self):
         await self.archive_fixture();self.c.webhooks.return_value=[object()]
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_not_awaited()
     async def test_archive_full_denied(self):
         await self.archive_fixture()
         self.g.fetch_channels.return_value=[SimpleNamespace(category_id=401) for _ in range(40)]
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_not_awaited()
     async def test_archived_reopen_requires_return(self):
         await self.archive_fixture()
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.reset_mock()
         i=self.interaction();await self.cmd('otevrit',i,'Pokračujeme')
         self.assertNotIn('view',i.followup.send.call_args.kwargs)
@@ -294,11 +455,13 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('embed',j.followup.send.call_args.kwargs)
     async def test_routed_close_preserves_specialist_acl(self):
         self.route_fixture()
+        self.store.transfer(300,10,13,'Předáno technikovi')
         await self.confirm(self.interaction(self.technician))
         self.assertEqual(self.store.phase(300),'closed')
         self.assertEqual({x.id for x in self.c.overwrites},{123,900,self.uid,111,112,113})
     async def test_route_role_revocation_denies_confirmation(self):
         self.route_fixture()
+        self.store.transfer(300,10,13,'Předáno technikovi')
         i=self.interaction(self.technician);await self.cmd('uzavrit',i,'Hotovo')
         v=i.followup.send.call_args.kwargs['view']
         self.technician._roles=[]
@@ -419,7 +582,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         from audit_stream import AuditStream
         self.audit=AuditStream(self.moderation,self.store)
         await self.archive_fixture()
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         now=int(time.time())
         with self.store.db:self.store.db.execute('UPDATE desk_cases SET created=?,closed=?',(now-92*86400,now-91*86400))
         self.c.edit.reset_mock()
@@ -510,3 +673,40 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r['id'] for p in range(1,5) for r in queue_page(rows,p)[0]],list(range(40)))
         self.assertEqual(queue_page(rows,4)[1],40)
         with self.assertRaises(ValueError):queue_page(rows,5)
+
+class ScopedDeskPolicyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_higher_rank_only_within_ticket_scope(self):
+        from desk import desk_base_ids
+        from desk_ui import case_override
+        mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116,'Infrastructure':113}
+        support=desk_base_ids('support',mapped,2)
+        safety=desk_base_ids('safety',mapped,2)
+        self.assertEqual(desk_base_ids('support',mapped,1),{111,112})
+        self.assertIn(115,support);self.assertIn(116,support);self.assertNotIn(116,safety)
+        def member(uid,roles):
+            return SimpleNamespace(id=uid,_roles=roles,bot=False,pending=False,is_timed_out=lambda:False)
+        mod=member(10,[111]);manager=member(11,[115]);director=member(12,[116]);owner=member(99,[])
+        members={x.id:x for x in (mod,manager,director,owner)}
+        g=SimpleNamespace(owner_id=99,fetch_member=AsyncMock(side_effect=lambda uid:members[uid]))
+        fresh={rid:object() for rid in mapped.values()}
+        self.assertTrue(await case_override(g,manager,{'assignee':'10'},fresh,mapped,support))
+        self.assertFalse(await case_override(g,mod,{'assignee':'11'},fresh,mapped,support))
+        self.assertTrue(await case_override(g,director,{'assignee':'11'},fresh,mapped,support))
+        with self.assertRaises(ValueError):await case_override(g,director,{'assignee':'10'},fresh,mapped,safety)
+        with self.assertRaises(ValueError):await case_override(g,owner,{'assignee':'10'},fresh,mapped,support)
+
+    async def test_scope_record_and_takeover_keep_history(self):
+        from desk import case_base_ids
+        with tempfile.TemporaryDirectory() as d:
+            store=Desk(Path(d)/'cases.sqlite3')
+            try:
+                mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116}
+                store.save(1,'open');store.track(1,20,'support',staff_scope=2)
+                store.change(1,'claim',10)
+                with self.assertRaises(ValueError):store.change(1,'claim',11)
+                store.change(1,'claim',11,True)
+                self.assertEqual(store.get(1)['assignee'],'11')
+                self.assertEqual(case_base_ids(store,1,'support',mapped),{111,112,115,116})
+                store.save(2,'open');store.track(2,20,'support')
+                self.assertEqual(case_base_ids(store,2,'support',mapped),{111,112})
+            finally:store.db.close()

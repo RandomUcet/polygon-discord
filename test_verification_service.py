@@ -257,3 +257,53 @@ class ObservedGrantPolicyTests(unittest.TestCase):
         rm,cm,state,roles,channels,ow=self.fixture()
         channels[cm['general']]._overwrites[0]=ow(1,GRANT_VIEW_BIT,0)
         with self.assertRaises(ValueError):observed_grant_policy(1,99,rm,cm,state,roles,channels)
+
+class CustomChannelApprovalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_owner_approval_is_nonmutating_and_survives_removal(self):
+        from unittest.mock import AsyncMock,MagicMock
+        from verification_grant import check_channel_acl,VIEW
+        with tempfile.TemporaryDirectory() as tmp:
+            store=VerificationStore(Path(tmp)/'moderation.sqlite3')
+            try:
+                g=SimpleNamespace(id=1,owner_id=99)
+                owner=SimpleNamespace(id=99,bot=False,pending=False,is_timed_out=lambda:False)
+                outsider=SimpleNamespace(id=98,bot=False,pending=False,is_timed_out=lambda:False)
+                def ch(id,category,send=False):
+                    c=MagicMock(spec=discord.TextChannel)
+                    c.id=id;c.guild=g;c.category_id=category;c.mention=f'<#{id}>'
+                    c._overwrites=[SimpleNamespace(id=1,allow=0,deny=VIEW,is_role=lambda:True),
+                        SimpleNamespace(id=10,allow=VIEW|discord.Permissions(send_messages=send).value,deny=0,is_role=lambda:True)]
+                    return c
+                entry=ch(2,70)
+                entry._overwrites=[SimpleNamespace(id=10,allow=0,deny=VIEW,is_role=lambda:True)]
+                general=ch(3,71);extra=ch(4,71,True);private=ch(5,72,True)
+                channels=[entry,general,extra]
+                p=GrantPolicy(1,99,10,frozenset({2}),((2,0,VIEW),(3,VIEW,0)))
+                store.save_policy(p,99);store.set_mode(99,enabled=True,enforce_commands=True)
+                g.fetch_member=AsyncMock(return_value=owner)
+                g.fetch_roles=AsyncMock(return_value=[SimpleNamespace(id=1,managed=False,permissions=discord.Permissions.none()),SimpleNamespace(id=10,managed=False,permissions=discord.Permissions.none())])
+                g.fetch_channels=AsyncMock(return_value=channels)
+                bot=SimpleNamespace(user=SimpleNamespace(id=30),fetch_guild=AsyncMock(return_value=g),tree=SimpleNamespace(add_command=lambda *a,**kw:None))
+                svc=VerificationService(bot,1,{'Community':10},{'welcome':2,'general':3},SimpleNamespace(data={'objects':{}}),store)
+                respond=AsyncMock()
+                cmd=svc.register(discord.Object(id=1),respond,lambda i:i.guild.id==1).get_command('kanal')
+                def interaction(user):
+                    return SimpleNamespace(guild=g,user=user,response=SimpleNamespace(defer=AsyncMock()),followup=SimpleNamespace(send=AsyncMock()))
+                await cmd.callback(interaction(outsider),extra,True)
+                self.assertEqual(store.load_policy(),p)
+                bot.fetch_guild.assert_not_awaited()
+                preview=interaction(owner);await cmd.callback(preview,extra,False)
+                self.assertEqual(store.load_policy(),p)
+                self.assertIn('lze schválit',preview.followup.send.call_args.args[0])
+                apply=interaction(owner);await cmd.callback(apply,extra,True)
+                policy=store.load_policy()
+                self.assertEqual(policy.optional_channels,frozenset({4}))
+                self.assertTrue(store.state()['enforce_commands'])
+                self.assertIn('Kanál schválen',apply.followup.send.call_args.args[0])
+                extra.edit.assert_not_called()
+                check_channel_acl([entry,general],policy)
+                channels[:]=[entry,general,private]
+                denied=interaction(owner);await cmd.callback(denied,private,True)
+                self.assertIn('nelze schválit',denied.followup.send.call_args.args[0])
+                self.assertEqual(store.load_policy(),policy)
+            finally:store.close()

@@ -31,6 +31,22 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             return snapshot
         except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
 
+    def current_public(oid):
+        try:
+            r=store.get(oid)
+        except ValueError:
+            return None
+        return r if r['status']=='published' and (r.get('ongoing') or r['deadline']>time.time()) else None
+
+    async def report_submission(s,uid,oid,reason):
+        if s.user.id!=uid:return await respond(s,'Formulář není dostupný.')
+        await ack(s)
+        if not await authorized(s) or current_public(oid) is None:
+            return await respond(s,'Příležitost již není dostupná.')
+        try:store.report(oid,s.user.id,reason)
+        except ValueError as exc:return await respond(s,str(exc))
+        await respond(s,'Děkujeme za upozornění. Tým nabídku prověří.')
+
     def card(r,staff=False):
         return render_opportunity_embed(
             r,
@@ -62,20 +78,17 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             async def rep_cb(ev):
                 if ev.user.id!=uid:return await respond(ev,'Tato akce není dostupná.')
                 m=discord.ui.Modal(title=f'Nahlásit příležitost #{r["id"]}',timeout=300)
-                why=discord.ui.TextInput(label='Důvod hlášení (neplatný odkaz, poplatek, podvod)',style=discord.TextStyle.paragraph,min_length=5,max_length=400)
+                why=discord.ui.TextInput(label='Důvod hlášení',style=discord.TextStyle.paragraph,min_length=5,max_length=400)
                 m.add_item(why)
                 async def on_sub(s):
-                    if s.user.id!=uid:return await respond(s,'Formulář není dostupný.')
-                    try:store.report(r['id'],s.user.id,str(why))
-                    except ValueError as exc:return await respond(s,str(exc))
-                    await respond(s,'Děkujeme za upozornění. Tým nabídku prověří.')
+                    await report_submission(s,uid,r['id'],str(why))
                 m.on_submit=on_sub;await ev.response.send_modal(m)
             rep.callback=rep_cb;btns.append(rep)
         if back_cb:
             bk=discord.ui.Button(label='Zpět na přehled',style=discord.ButtonStyle.secondary)
             async def bk_cb(ev):
                 if ev.user.id!=uid:return await respond(ev,'Přehled není dostupný.')
-                view.stop();await back_cb(ev)
+                await back_cb(ev,view)
             bk.callback=bk_cb;btns.append(bk)
         parts=[v2_section(head,open_btn),v2_sep(),v2_text(meta)]
         if btns:
@@ -86,39 +99,53 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     def render_public_list(uid,rows,page):
         view=discord.ui.LayoutView(timeout=300)
         items=[
-            v2_text(f"-# CYLAB PŘÍLEŽITOSTI · STRANA {page}\n## Soutěže, CTF, studentské programy a open-source\n-# Registrace a podmínky se řídí původním pořadatelem."),
+            v2_text(f"-# CYLAB  /  PŘÍLEŽITOSTI\n## Soutěže a studentské programy\n-# Strana {page} · Registrace u pořadatele."),
             v2_sep(),
         ]
-        slice_rows=rows[:6]
-        if slice_rows:
-            for r in slice_rows:
-                when='Průběžný program' if r.get('ongoing') else f"Do <t:{r['deadline']}:D>"
-                line=f"**{safe_text(r['title'],110)}**\n-# {OPP_KINDS.get(r['kind'],r['kind'])} · {safe_text(r['organizer'],55)} · {when}"
-                det=discord.ui.Button(label='Detail',style=discord.ButtonStyle.secondary)
-                async def opened(ev,rec=r):
-                    if ev.user.id!=uid:return await respond(ev,'Přehled není dostupný.')
-                    view.stop()
-                    async def go_back(bev):
-                        await bev.response.edit_message(view=render_public_list(uid,rows,page),allowed_mentions=none)
-                    await ev.response.edit_message(view=public_detail_layout(uid,rec,go_back),allowed_mentions=none)
-                det.callback=opened
-                items.append(v2_section(line,det))
-        else:
-            items.append(v2_text('Na této straně není žádná aktuální nabídka.'))
-        if len(rows)>6:
-            items.append(v2_sep())
-            sel=discord.ui.Select(placeholder='Další příležitosti na této straně…',options=[
-                discord.SelectOption(label=f"#{r['id']} · {r['title']}"[:100],description=OPP_KINDS.get(r['kind'],r['kind']),value=str(r['id'])) for r in rows[6:]
-            ])
-            async def more_cb(ev):
+
+        async def change_page(ev,target,previous_view):
+            if ev.user.id!=uid:return await respond(ev,'Přehled není dostupný.')
+            await ev.response.defer()
+            if not await authorized(ev):return await respond(ev,'Přehled není dostupný.')
+            fresh=store.list('public',uid,target)
+            await ev.edit_original_response(view=render_public_list(uid,fresh,target),allowed_mentions=none)
+            previous_view.stop()
+
+        for r in rows:
+            when='Průběžný program' if r.get('ongoing') else f"Do <t:{r['deadline']}:D>"
+            line=f"**{safe_text(r['title'],110)}**\n-# {OPP_KINDS.get(r['kind'],r['kind'])} · {safe_text(r['organizer'],55)} · {when}"
+            det=discord.ui.Button(label='Detail',style=discord.ButtonStyle.secondary)
+            async def opened(ev,oid=r['id']):
                 if ev.user.id!=uid:return await respond(ev,'Přehled není dostupný.')
-                rec=store.get(int(sel.values[0]))
+                await ev.response.defer()
+                if not await authorized(ev):return await respond(ev,'Přehled není dostupný.')
+                rec=current_public(oid)
+                if rec is None:
+                    fresh=store.list('public',uid,page)
+                    await ev.edit_original_response(view=render_public_list(uid,fresh,page),allowed_mentions=none)
+                    view.stop()
+                    return await respond(ev,'Příležitost již není dostupná. Přehled byl obnoven.')
+                async def go_back(bev,detail_view):
+                    await change_page(bev,page,detail_view)
+                await ev.edit_original_response(view=public_detail_layout(uid,rec,go_back),allowed_mentions=none)
                 view.stop()
-                async def go_back(bev):
-                    await bev.response.edit_message(view=render_public_list(uid,rows,page),allowed_mentions=none)
-                await ev.response.edit_message(view=public_detail_layout(uid,rec,go_back),allowed_mentions=none)
-            sel.callback=more_cb
-            items.append(discord.ui.ActionRow(sel))
+            det.callback=opened
+            items.append(v2_section(line,det))
+        if not rows:
+            items.append(v2_text('Žádné aktuální nabídky na této straně.'))
+
+        nav=[]
+        for label,target,disabled in (
+            ('Předchozí',page-1,page==1),
+            ('Další',page+1,page>=100 or not bool(store.list('public',uid,page+1))),
+        ):
+            b=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,disabled=disabled)
+            async def page_cb(ev,target_page=target):
+                if not 1<=target_page<=100:return await respond(ev,'Neplatná strana.')
+                await change_page(ev,target_page,view)
+            b.callback=page_cb
+            nav.append(b)
+        items.extend((v2_sep(),discord.ui.ActionRow(*nav)))
         view.add_item(v2_container(*items,accent=SIGNAL_ORANGE))
         return view
 
@@ -130,13 +157,10 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             async def rep_cb(ev):
                 if ev.user.id!=uid:return await respond(ev,'Tato akce není dostupná.')
                 m=discord.ui.Modal(title=f'Nahlásit příležitost #{r["id"]}',timeout=300)
-                why=discord.ui.TextInput(label='Důvod hlášení (neplatný odkaz, poplatek, podvod)',style=discord.TextStyle.paragraph,min_length=5,max_length=400)
+                why=discord.ui.TextInput(label='Důvod hlášení',style=discord.TextStyle.paragraph,min_length=5,max_length=400)
                 m.add_item(why)
                 async def on_sub(s):
-                    if s.user.id!=uid:return await respond(s,'Formulář není dostupný.')
-                    try:store.report(r['id'],s.user.id,str(why))
-                    except ValueError as exc:return await respond(s,str(exc))
-                    await respond(s,'Děkujeme za upozornění. Tým nabídku prověří.')
+                    await report_submission(s,uid,r['id'],str(why))
                 m.on_submit=on_sub;await ev.response.send_modal(m)
             rep.callback=rep_cb;v.add_item(rep)
         return v
