@@ -88,6 +88,17 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         k=self.interaction(owner);await self.cmd('rozsah-nahled',k,'300')
         self.assertNotIn('embed',k.followup.send.call_args.kwargs)
         self.c.edit.assert_not_awaited()
+    async def test_scope_preview_blocks_consent_role_promotion(self):
+        owner=self.scope_fixture()
+        self.route_fixture('collab')
+        self.g.fetch_roles.return_value=[*self.g.fetch_roles.return_value,discord.Object(id=116)]
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        body=str(i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertIn('Migrace blokována',body)
+        self.assertIn('odvolatelného souhlasu',body)
+        self.assertEqual(self.store.route(300,'collab',self.mapped),{115})
+        self.assertEqual(self.store.meta(300)['staff_scope'],1)
+        self.c.edit.assert_not_awaited()
     async def test_scope_preview_safety_is_protected(self):
         owner=self.scope_fixture()
         self.store.db.execute("UPDATE desk_cases SET kind='safety'");self.store.db.commit()

@@ -142,13 +142,20 @@ class Desk(Cases):
         if not m or m['staff_scope']!=1:raise ValueError('Náhled je pouze pro evidovaný ticket s původním rozsahem.')
         if m['phase'] not in ('open','closed') or m['delete_actor'] or m['channel_deleted'] or self.archive_state(cid)['pending'] or self.route_pending(cid):
             raise ValueError('Případ není ve stabilním stavu.')
-        current=desk_base_ids(m['kind'],mapped,1)|self.route(cid,m['kind'],mapped)
-        target=desk_base_ids(m['kind'],mapped,2)|self.route(cid,m['kind'],mapped)
+        specialists=self.route(cid,m['kind'],mapped)
+        current_base=desk_base_ids(m['kind'],mapped,1)
+        target_base=desk_base_ids(m['kind'],mapped,2)
+        current=current_base|specialists
+        target=target_base|specialists
         if any(type(rid) is not int or rid<=0 or list(mapped.values()).count(rid)!=1 for rid in current|target):
             raise ValueError('Nejednoznačná mapa rolí.')
-        blocked=m['kind']=='safety' or bool(self.note_state(cid)['hold'])
-        return {'current':current,'target':target,'added':target-current,'blocked':blocked,
-                'specialists':self.route(cid,m['kind'],mapped)}
+        # Moving a consent-only role into base scope would defeat withdrawal:
+        # identical effective access today is not identical future authority.
+        consent_conflict=specialists & (target_base-current_base)
+        protected=m['kind']=='safety' or bool(self.note_state(cid)['hold'])
+        return {'current':current,'target':target,'added':target-current,
+                'blocked':protected or bool(consent_conflict),'protected':protected,
+                'consent_conflict':consent_conflict,'specialists':specialists}
     def record_route(self,cid,owner,kind,mapped):
         import json
         r=self.require(cid)

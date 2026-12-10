@@ -351,7 +351,12 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 e.add_field(name='Současné role',value=names(plan['current']),inline=False)
                 e.add_field(name='Navržené role navíc',value=names(plan['added']),inline=False)
                 e.add_field(name='Dříve povolení specialisté',value=names(plan['specialists']),inline=False)
-                e.add_field(name='Podmínka',value='Chráněný nebo bezpečnostní případ — migrace blokována.' if plan['blocked'] else 'Před rozšířením je nutný nový výslovný souhlas žadatele pro konkrétní role. Dřívější souhlas není souhlas s dalšími rolemi.',inline=False)
+                condition='Před rozšířením je nutný nový výslovný souhlas žadatele pro konkrétní role. Dřívější souhlas není souhlas s dalšími rolemi.'
+                if plan['protected']:condition='Chráněný nebo bezpečnostní případ — migrace blokována.'
+                if plan['consent_conflict']:
+                    condition=('Migrace blokována: '+names(plan['consent_conflict'])+
+                               ' by přešly z odvolatelného souhlasu do základních rolí. Odvolání souhlasu by už neodebralo jejich přístup.')
+                e.add_field(name='Podmínka',value=condition,inline=False)
                 e.add_field(name='Omezení',value='Role mohou zpřístupnit celou historickou konverzaci. Náhled neověřuje členství všech rolí ani nezávislé oprávnění Administrator; neexistuje zde příkaz k provedení migrace.',inline=False)
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,KeyError,AttributeError) as exc:
                 return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Náhled nelze ověřit.')
