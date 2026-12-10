@@ -172,3 +172,13 @@ class ExactPublicPolicyTests(unittest.TestCase):
             p=discord.Permissions(effective_bits(1,{11},roles,rows))
             self.assertEqual(p.view_channel and p.send_messages,k=='news',k)
             self.assertFalse(discord.Permissions(effective_bits(1,{12},roles,rows)).send_messages,k)
+
+class OwnerMemberSettingsTests(unittest.TestCase):
+    def test_invites_only_on_writable_community_surfaces(self):
+        from launch_gate import static_public_rows
+        from verification_grant import INVITE
+        rm={'Community':10}
+        for key in ('general','news','welcome','rules','lobby'):
+            rows=static_public_rows(1,rm,key,55,[],community_bits=INVITE)
+            bits=next((x['allow'] for x in rows if x['id']==10),0)
+            self.assertEqual(bool(bits&INVITE),key=='general')

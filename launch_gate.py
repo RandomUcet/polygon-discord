@@ -4,7 +4,7 @@ import discord
 from core import MODERATION_STAFF,PUBLISH
 from role_names import matches_role_name
 from topology_migration import KEEP,_norm_overwrites,_build_discord_overwrites,effective_bits,_fetch_onboarding_safe,_plan_onboarding,_edit_onboarding,PROTECTED_ROLES
-from verification_grant import GrantPolicy,VIEW,MEMBER_BITS,check_channel_acl,raw_ids
+from verification_grant import GrantPolicy,VIEW,MEMBER_BITS,INVITE,check_channel_acl,raw_ids,community_global_safe,safe_community_clone
 
 NONE=discord.AllowedMentions.none()
 READ=discord.Permissions(read_message_history=True,use_application_commands=True).value
@@ -20,7 +20,7 @@ PUBLISH_WRITE=discord.Permissions(send_messages=True,embed_links=True,attach_fil
 PUBLIC_USAGE=MEMBER_BITS|discord.Permissions(create_private_threads=True,create_instant_invite=True).value
 VOICE_BOT=discord.Permissions(view_channel=True,connect=True,move_members=True,manage_channels=True).value
 
-def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
+def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False,community_bits=0):
     """Exact static role ACLs. Preserve explicit individual DENIES, never hidden grants."""
     cid=rm['Community']
     staff={rm[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in rm}
@@ -38,7 +38,10 @@ def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
     baseline=VIEW|READ if entry or always else 0
     rows=[row('role',gid,allow=baseline,deny=PUBLIC_USAGE&~baseline)]
     if entry:rows.append(row('role',cid,deny=VIEW))
-    elif not always and not paused:rows.append(row('role',cid,allow=use))
+    elif not always and not paused:
+        manual_invite=any(x['type']=='role' and x['id']==cid and x['allow']&INVITE for x in before)
+        grant=use|(INVITE if not readonly and key!='lobby' and (community_bits&INVITE or manual_invite) else 0)
+        rows.append(row('role',cid,allow=grant))
     # Staff exemption matches member_verified. It is not owner authorization.
     role_allows={}
     if paused:
@@ -61,7 +64,7 @@ def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
 def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False):
     cid=rm.get('Community')
     role=roles.get(cid)
-    if not role or role.managed or role.permissions.value or role.position<=0 or gid not in roles or roles[gid].permissions.administrator:
+    if not role or role.managed or not community_global_safe(role.permissions.value) or role.position<=0 or gid not in roles or roles[gid].permissions.administrator:
         raise ValueError('Role Community nebo @everyone není bezpečná.')
     if len(set(rm.values()))!=len(rm) or gid in rm.values():raise ValueError('Nejednoznačná mapa rolí.')
     policy_keys={'Community',*MODERATION_STAFF,'Founder','Directorate',*(k for v in PUBLISH.values() for k in v[2])}
@@ -92,7 +95,7 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         row['deny']=(row['deny']&~clear)|deny
     for key,id in targets.items():
         ch=channels[id];before=_norm_overwrites(ch)
-        after=static_public_rows(gid,rm,key,bot_id,before,lab_enabled=lab_enabled)
+        after=static_public_rows(gid,rm,key,bot_id,before,lab_enabled=lab_enabled,community_bits=role.permissions.value)
         entry=key=='welcome';always=key in ('rules','panel');paused=key=='labaccess' and not lab_enabled
         expected[id]=(entry or always,always or (not entry and not paused))
         if before!=after:changes.append((id,before,after))
@@ -109,14 +112,15 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         after=sorted([x for x in after if x['allow'] or x['deny']],key=lambda x:(x['type'],x['id']))
         if before!=after:changes.append((id,before,after))
     # Do not silently grant access outside the explicit public set.
+    policy=GrantPolicy(gid,owner,cid,frozenset({targets['welcome']}),tuple(sorted(acl)),vc)
     for id,ch in channels.items():
         if id in known:continue
         rows=_norm_overwrites(ch)
         if any(x['type']=='role' and x['id']==cid for x in rows):
+            if safe_community_clone(ch,channels.values(),policy):continue
             raise ValueError('Community má oprávnění mimo veřejné kanály: '+ch.name)
         if not isinstance(ch,discord.CategoryChannel) and any(discord.Permissions(effective_bits(gid,ids,roles,rows)).view_channel for ids in (set(),{cid})):
             raise ValueError('Další veřejný kanál mimo známou mapu: '+ch.name)
-    policy=GrantPolicy(gid,owner,cid,frozenset({targets['welcome']}),tuple(sorted(acl)),vc)
     policy.checked_acl()
     for id,before,after in changes:
         if id in expected:

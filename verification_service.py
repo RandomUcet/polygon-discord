@@ -28,7 +28,7 @@ from design import DARK_ORANGE, GRAPHITE, SIGNAL_ORANGE, safe_text, validate_emb
 from topology_migration import (KEEP, _norm_overwrites, effective_bits,
                                 _fetch_onboarding_safe, _plan_onboarding)
 from verification import ChallengeBook
-from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl, VIEW, raw_ids
+from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl, VIEW, raw_ids, community_global_safe
 from verification_ui import VerificationUI
 from launch_gate import launch, ensure_panel
 
@@ -179,7 +179,7 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
     findings=[]
     community_id=role_map.get('Community')
     role=roles.get(community_id)
-    if guild_id not in roles or role is None or role.managed or role.permissions.value or role.position<=0:
+    if guild_id not in roles or role is None or role.managed or not community_global_safe(role.permissions.value) or role.position<=0:
         return ['Role Community nebo @everyone není bezpečně ověřena.']
     if policy is None or policy.guild_id!=guild_id or policy.role_id!=community_id:
         findings.append('Chybí schválená politika Community.')
@@ -239,7 +239,8 @@ def observed_grant_policy(guild_id,owner_id,role_map,channel_map,state_map,roles
         for o in _norm_overwrites(ch):
             if o['type']!='role' or o['id']!=cid:continue
             if channel_id not in permitted:
-                raise ValueError('Community má ACL mimo schválené veřejné kanály.')
+                # Exact same-category clones are checked by check_channel_acl below.
+                continue
             observed.append((channel_id,o['allow'],o['deny']))
     policy=GrantPolicy(guild_id,owner_id,cid,frozenset({welcome}),tuple(sorted(observed)))
     acl=policy.checked_acl()

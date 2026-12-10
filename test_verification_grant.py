@@ -86,3 +86,34 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.TimeoutError):await self.s(self.i)
         self.assertEqual(self.g.onboarding.await_count,2)
         self.member.add_roles.assert_not_awaited()
+
+    async def test_safe_member_global_bits_do_not_block(self):
+        self.roles[1].permissions=discord.Permissions(create_instant_invite=True,change_nickname=True)
+        self.assertEqual(await self.s(self.i),'granted')
+
+    async def test_safe_global_bits_do_not_excuse_manage_roles(self):
+        self.roles[1].permissions=discord.Permissions(create_instant_invite=True,manage_roles=True)
+        with self.assertRaises(ValueError):await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()
+
+    def test_exact_public_clone_same_category_only(self):
+        from unittest.mock import MagicMock
+        send=discord.Permissions(send_messages=True).value
+        def ch(id,parent):
+            c=MagicMock(spec=discord.TextChannel);c.id=id;c.guild=self.g;c.category_id=parent
+            c._overwrites=[S(id=1,allow=0,deny=VIEW,is_role=lambda:True),self.ow(VIEW|send)]
+            return c
+        source=ch(3,88);clone=ch(4,88)
+        p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW|send,0),))
+        check_channel_acl([self.ch(2),source,clone],p)
+        clone.category_id=89
+        with self.assertRaises(ValueError):check_channel_acl([self.ch(2),source,clone],p)
+        clone.category_id=88;clone._overwrites[0].deny=0
+        with self.assertRaises(ValueError):check_channel_acl([self.ch(2),source,clone],p)
+
+    def test_only_invite_bit_may_drift_on_approved_writable_channel(self):
+        send=discord.Permissions(send_messages=True).value
+        invite=discord.Permissions(create_instant_invite=True).value
+        p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW|send,0),))
+        check_channel_acl([self.ch(2),self.ch(3,self.ow(VIEW|send|invite))],p)
+        with self.assertRaises(ValueError):check_channel_acl([self.ch(2),self.ch(3,self.ow(VIEW|send|discord.Permissions(manage_channels=True).value))],p)
