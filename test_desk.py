@@ -9,6 +9,62 @@ class DeskTests(unittest.TestCase):
         self.d=Desk(self.path);self.d.track(1,20,'support')
     def tearDown(self):
         self.d.db.close();self.tmp.cleanup()
+    def test_new_registration_atomic_and_never_adopts_legacy(self):
+        import sqlite3
+        mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116,'Infrastructure':113}
+        with self.d.db:self.d.db.execute("CREATE TRIGGER fail_consent BEFORE INSERT ON desk_events WHEN NEW.action='specialist_consent' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.d.register_new(2,20,'lab',mapped,specialist=True)
+        self.assertIsNone(self.d.meta(2))
+        self.assertFalse(self.d.db.execute('SELECT 1 FROM cases WHERE id=2').fetchone())
+        with self.d.db:self.d.db.execute('DROP TRIGGER fail_consent')
+        self.d.register_new(2,20,'lab',mapped,specialist=True)
+        self.assertEqual(self.d.meta(2)['staff_scope'],2)
+        self.assertEqual(self.d.route(2,'lab',mapped),{113})
+        self.assertEqual([x['action'] for x in self.d.history(2)],['specialist_consent','registered'])
+        with self.assertRaises(ValueError):self.d.register_new(1,20,'support',mapped)
+        self.assertEqual(self.d.meta(1)['staff_scope'],1)
+        self.d.save(3,'open')
+        with self.assertRaises(ValueError):self.d.register_new(3,20,'support',mapped)
+        self.assertIsNone(self.d.meta(3))
+    def test_scope_preview_is_read_only_and_preserves_consent(self):
+        mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116,'Infrastructure':113}
+        before=self.d.meta(1),self.d.history(1),self.d.db.total_changes
+        plan=self.d.scope_preview(1,mapped)
+        self.assertEqual(plan['current'],{111,112})
+        self.assertEqual(plan['added'],{115,116})
+        self.assertFalse(plan['blocked'])
+        self.assertEqual((self.d.meta(1),self.d.history(1),self.d.db.total_changes),before)
+        self.d.note_hold(1,99,True)
+        self.assertTrue(self.d.scope_preview(1,mapped)['blocked'])
+        self.d.save(2,'open');self.d.track(2,20,'collab');self.d.record_route(2,20,'collab',mapped)
+        plan=self.d.scope_preview(2,mapped)
+        self.assertEqual(plan['specialists'],{115})
+        self.assertEqual(plan['added'],{116})
+        self.d.save(3,'open');self.d.track(3,20,'safety')
+        self.assertTrue(self.d.scope_preview(3,mapped)['blocked'])
+        self.d.begin(3,20,'close','Hotovo')
+        with self.assertRaises(ValueError):self.d.scope_preview(3,mapped)
+        with self.assertRaises(ValueError):self.d.scope_preview(1,{**mapped,'Unrelated':115})
+    def test_pending_filter_covers_archive_and_consent(self):
+        self.d.begin(1,20,'close','Hotovo');self.d.finish(1,True)
+        self.d.archive_begin(1,10,'archive')
+        mapped={'Infrastructure':113}
+        self.d.save(2,'open');self.d.track(2,20,'lab');self.d.record_route(2,20,'lab',mapped)
+        self.d.revoke_begin(2,20,'lab',mapped)
+        rows={r['id']:r for r in self.d.by_owner(20,filter='pending')}
+        self.assertEqual(set(rows),{'1','2'})
+        self.assertEqual(rows['1']['archive_pending'],'archive')
+        self.assertEqual(rows['2']['route_pending'],1)
+        self.d.archive_finish(1,'archive');self.d.revoke_finish(2,20)
+        self.assertEqual(self.d.by_owner(20,filter='pending'),[])
+    def test_case_lane_policy(self):
+        from desk import blocks_case_lane
+        self.assertFalse(blocks_case_lane('support','safety','open'))
+        self.assertFalse(blocks_case_lane('safety','lab','open'))
+        self.assertTrue(blocks_case_lane('support','lab','open'))
+        self.assertTrue(blocks_case_lane('safety','safety','open'))
+        self.assertTrue(blocks_case_lane('safety','support','closing'))
+        self.assertFalse(blocks_case_lane('safety','safety','closed'))
     def test_legacy_migration(self):
         self.assertEqual(self.d.get(1),{'status':'active','assignee':'10','intro':'42'})
         self.assertEqual(self.d.meta(1)['owner'],'20')

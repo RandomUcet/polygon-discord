@@ -56,7 +56,7 @@ from recognition_ui import register as register_recognition
 from culture_ui import register as register_culture, sync_ideas_panel
 from desk import Desk, PHASES, PRIORITIES, ROUTING, SPECIALISTS, route_ids,CATEGORY_LIMIT,category_usage
 from desk_ui import register as register_desk, ticket_acl, detect_acl, service_staff, verified_queue_actor, queue_rows, queue_page, case_override
-from desk import desk_base_ids,case_base_ids,desk_rank
+from desk import desk_base_ids,case_base_ids,desk_rank,blocks_case_lane
 from moderation import Moderation
 from moderation_ui import register as register_moderation
 from knowledge import Knowledge
@@ -360,8 +360,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
                 except ValueError:return await respond(i,'Otevřený případ nemá očekávaná oprávnění. Kontaktuj správce.')
                 existing_kind=parse_ticket(c.topic)[1]
                 # Urgent safety reports are never blocked by an unrelated open routine ticket.
-                if kind=='safety' and existing_kind!='safety':continue
-                if kind!='safety' and existing_kind=='safety':continue
+                if not blocks_case_lane(existing_kind,kind,'open'):continue
                 return await respond(i,f'Již máš otevřený ticket: {c.mention}')
         if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
         if kind=='lab' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven.')
@@ -369,8 +368,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         c=await bot.fetch_channel(c.id)
         if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
         if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise RuntimeError('Nový ticket není otevřený.')
-        CASES.save(c.id,'open');CASES.track(c.id,i.user.id,kind,staff_scope=2)
-        if specialist and kind in SPECIALISTS:CASES.record_route(c.id,i.user.id,kind,ROLES)
+        CASES.register_new(c.id,i.user.id,kind,ROLES,specialist=specialist)
         m=await c.send(embed=case_embed(c.id,kind,intake=intake_embed(subject,details).description),view=ClosePanel('open'),allowed_mentions=NO_MENTIONS)
         CASES.save(c.id,'open',intro=m.id)
         await audit(g,f'Otevřen ticket `{c.id}` | žadatel `{i.user.id}` | typ `{kind}`')

@@ -59,6 +59,50 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         await self.cmd(action,i,'Případ vyřešen')
         v=i.followup.send.call_args.kwargs['view']
         await v.children[0].callback(i)
+    def scope_fixture(self):
+        owner=self.member(99,[])
+        self.members[99]=owner
+        self.mapped['Directorate']=116
+        self.g.fetch_roles.return_value=[self.g.default_role,*self.roles,discord.Object(id=115),discord.Object(id=116)]
+        return owner
+    async def test_scope_preview_owner_read_only(self):
+        owner=self.scope_fixture()
+        before=self.store.meta(300),self.store.history(300),self.store.db.total_changes
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        kw=i.followup.send.call_args.kwargs
+        self.assertTrue(kw['ephemeral'])
+        body=str(kw['embed'].to_dict())
+        self.assertIn('Directorate',body)
+        self.assertIn('výslovný souhlas',body)
+        self.assertEqual((self.store.meta(300),self.store.history(300),self.store.db.total_changes),before)
+        self.c.edit.assert_not_awaited();self.refresh.assert_not_awaited()
+    async def test_scope_preview_rejects_nonowner_acl_drift_and_missing_role(self):
+        owner=self.scope_fixture()
+        j=self.interaction(self.manager);await self.cmd('rozsah-nahled',j,'300')
+        self.assertNotIn('embed',j.followup.send.call_args.kwargs)
+        self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+        self.c.overwrites=ticket_acl(self.g,self.requester,self.roles,False)
+        self.g.fetch_roles.return_value=[self.g.default_role,*self.roles,discord.Object(id=115)]
+        k=self.interaction(owner);await self.cmd('rozsah-nahled',k,'300')
+        self.assertNotIn('embed',k.followup.send.call_args.kwargs)
+        self.c.edit.assert_not_awaited()
+    async def test_scope_preview_safety_is_protected(self):
+        owner=self.scope_fixture()
+        self.store.db.execute("UPDATE desk_cases SET kind='safety'");self.store.db.commit()
+        self.c.topic=f'POLYGON-TICKET:v1:{self.uid}:safety'
+        i=self.interaction(owner);await self.cmd('rozsah-nahled',i,'300')
+        self.assertIn('migrace blokována',str(i.followup.send.call_args.kwargs['embed'].to_dict()))
+        self.assertEqual(self.store.meta(300)['staff_scope'],1)
+        self.c.edit.assert_not_awaited()
+    async def test_reopen_routine_with_separate_open_safety_case(self):
+        await self.confirm(self.interaction())
+        other=MagicMock(spec=discord.TextChannel)
+        other.id=301;other.category_id=400;other.topic=f'POLYGON-TICKET:v1:{self.uid}:safety'
+        self.g.fetch_channels.return_value=[self.c,other]
+        await self.confirm(self.interaction(),'otevrit')
+        self.assertEqual(self.store.phase(300),'open')
     async def test_personal_cases_native_view_and_private_scope(self):
         self.c.mention='<#300>'
         i=self.interaction();await self.cmd('moje',i)

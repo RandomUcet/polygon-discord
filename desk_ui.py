@@ -3,7 +3,7 @@ import asyncio,logging,sqlite3
 import discord
 from discord import app_commands
 from core import parse_ticket
-from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage,SPECIALISTS,route_ids,case_base_ids,desk_rank,DESK_RANKS
+from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage,SPECIALISTS,route_ids,case_base_ids,desk_rank,DESK_RANKS,blocks_case_lane
 from experience import STATUS
 from design import validate_embed,command_links,v2_text,v2_sep,v2_container,GRAPHITE,SIGNAL_ORANGE
 
@@ -190,12 +190,12 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             g,c,actor,requester,m,opened,closed,actual=await context(i)
             await authorize_phase(g,c,actor,requester,m)
             if action=='reopen':
-                # One active case per requester; include unfinished operations and legacy rooms.
+                # Match intake: separate safety and routine lanes, but unfinished phases block both.
                 for other in await asyncio.wait_for(g.fetch_channels(),timeout=10):
                     if not isinstance(other,discord.TextChannel) or other.category_id!=state.get('cases') or other.id==c.id:continue
                     data=parse_ticket(other.topic)
-                    if data and data[0]==requester.id and store.phase(other.id)!='closed':
-                        raise ValueError('Žadatel už má jiný otevřený případ.')
+                    if data and data[0]==requester.id and blocks_case_lane(data[1],m['kind'],store.phase(other.id)):
+                        raise ValueError('Žadatel už má otevřený případ ve stejné oblasti nebo čeká na ověření.')
             store.begin(c.id,actor.id,action,note)
             desired=action=='close'
             try:
@@ -321,6 +321,41 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             fresh=await asyncio.wait_for(bot.fetch_guild(i.guild.id),timeout=10)
             return m.id==i.guild.owner_id==fresh.owner_id and fresh.id==i.guild.id and eligible_staff(m)
         except (discord.HTTPException,ValueError,asyncio.TimeoutError):return False
+    @group.command(name='rozsah-nahled',description='Vlastník: nezávazný náhled změny rolí staršího ticketu')
+    async def preview_scope(i:discord.Interaction,ticket:str):
+        if not local(i) or not ticket.isdecimal() or not 1<=len(ticket)<=20:return await respond(i,'Náhled není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
+            try:
+                cid=int(ticket);m=store.meta(cid)
+                plan=store.scope_preview(cid,roles)
+                g=i.guild;fresh=await role_snapshot(g)
+                if g.id in plan['target']:raise ValueError('Neplatná role týmu.')
+                team=service_staff([],fresh.values(),plan['current'])
+                service_staff([],fresh.values(),plan['target'])
+                c=await asyncio.wait_for(bot.fetch_channel(cid),timeout=10)
+                placement=store.archive_state(cid)
+                parent=state.get('cases_archive' if placement['location']=='archive' else 'cases')
+                if not isinstance(c,discord.TextChannel) or c.id!=cid or c.guild.id!=g.id or not parent or c.category_id!=parent or parse_ticket(c.topic)!=(int(m['owner']),m['kind']):
+                    raise ValueError('Identita nebo umístění ticketu nesouhlasí.')
+                requester=discord.Object(id=int(m['owner']),type=discord.Member)
+                if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True))!=(m['phase']=='closed'):
+                    raise ValueError('ACL neodpovídají evidenci.')
+                if placement['location']=='archive' and m['phase']!='closed':raise ValueError('Archivovaný případ není uzavřený.')
+                # No mutation, no registration, no history/message reads and no inferred consent.
+                if not await owner(i):raise ValueError('Aktuální vlastnictví nelze ověřit.')
+                def names(ids):
+                    return ', '.join(f'{key} (`{rid}`)' for key,rid in sorted(roles.items()) if rid in ids) or 'Žádné'
+                e=embed('Rozsah přístupu | Náhled',f"Ticket `{cid}` · {ROUTING[m['kind']]} · {PHASES[m['phase']]}\nPouze náhled; žádná oprávnění ani evidence se nemění.",0x313131,'CASE / SCOPE PREVIEW')
+                e.add_field(name='Současné role',value=names(plan['current']),inline=False)
+                e.add_field(name='Navržené role navíc',value=names(plan['added']),inline=False)
+                e.add_field(name='Dříve povolení specialisté',value=names(plan['specialists']),inline=False)
+                e.add_field(name='Podmínka',value='Chráněný nebo bezpečnostní případ — migrace blokována.' if plan['blocked'] else 'Před rozšířením je nutný nový výslovný souhlas žadatele pro konkrétní role. Dřívější souhlas není souhlas s dalšími rolemi.',inline=False)
+                e.add_field(name='Omezení',value='Role mohou zpřístupnit celou historickou konverzaci. Náhled neověřuje členství všech rolí ani nezávislé oprávnění Administrator; neexistuje zde příkaz k provedení migrace.',inline=False)
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,KeyError,AttributeError) as exc:
+                return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Náhled nelze ověřit.')
+        await i.followup.send(embed=validate_embed(e),ephemeral=True,allowed_mentions=none)
     @group.command(name='odvolat-souhlas',description='Žadatel nebo vlastník: odebrat odbornému týmu přístup k ticketu')
     async def revoke(i:discord.Interaction,potvrdit:bool=False):
         if not local(i) or i.user.is_timed_out():return await respond(i,'Případ není dostupný.')
@@ -595,7 +630,12 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     and ch.category_id==parent and parse_ticket(ch.topic)==(uid,r['kind']) and ch.permissions_for(member).view_channel)
             status=STATUS.get(r['status'],r['status']) if r['phase']=='open' else PHASES.get(r['phase'],r['phase'])
             loc=' · archiv' if r['location']=='archive' else ''
-            destination='Kanál odstraněn · evidence zachována' if r.get('channel_deleted') else 'Mazání čeká na ověření' if r.get('delete_actor') else ch.mention if linked else 'Kanál nedostupný nebo neověřený'
+            destination=('Kanál odstraněn · evidence zachována' if r.get('channel_deleted') else
+                         'Mazání čeká na ověření' if r.get('delete_actor') else
+                         'Přesun čeká na ověření' if r['archive_pending'] else
+                         'Odvolání souhlasu čeká na ověření' if r['route_pending'] else
+                         'Změna čeká na ověření' if r['phase'] not in ('open','closed') else
+                         ch.mention if linked else 'Kanál nedostupný nebo neověřený')
             items.append(v2_text(f"**{ROUTING.get(r['kind'],r['kind'])}** · {status}{loc}\n"
                                  f"{destination} · {PRIORITIES.get(r['priority'],r['priority'])}\n"
                                  f"-# Aktualizováno <t:{r['updated']}:R>"))

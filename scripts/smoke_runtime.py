@@ -54,7 +54,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {p.name for p in mod.get_command('fronta').parameters}=={'typ','strana','pred'}
         assert {p.name for p in mod.get_command('moje').parameters}=={'strana','pred'}
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)
-        assert {c.name for c in desk.commands}=={'moje','uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled','archiv-aktivovat','archivovat','vratit','presun-overit','odvolat-souhlas','moderace','retence-ochrana','minimalizovat','smazat','smazani-overit'}
+        assert {c.name for c in desk.commands}=={'moje','uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled','archiv-aktivovat','archivovat','vratit','presun-overit','odvolat-souhlas','moderace','retence-ochrana','minimalizovat','smazat','smazani-overit','rozsah-nahled'}
+        assert {p.name for p in desk.get_command('rozsah-nahled').parameters}=={'ticket'}
         assert {p.name for p in desk.get_command('smazat').parameters}=={'duvod','potvrdit'}
         assert {p.name for p in desk.get_command('smazani-overit').parameters}=={'ticket'}
         assert len(bot.ClosePanel('open').children)==4 and len(bot.ClosePanel('closed').children)==2

@@ -33,6 +33,12 @@ def desk_base_ids(kind,mapped,scope=1):
     if len(ids)!=len(names):raise ValueError('Nejednoznačné role obsluhy.')
     return ids
 
+def blocks_case_lane(existing_kind,requested_kind,phase):
+    """One routine and one safety case per requester; unfinished phase blocks both."""
+    if existing_kind not in SERVICES or requested_kind not in SERVICES:raise ValueError('Neplatná služba.')
+    if phase=='closed':return False
+    return phase!='open' or ((existing_kind=='safety')==(requested_kind=='safety'))
+
 def case_base_ids(store,cid,kind,mapped):
     meta=store.meta(cid)
     return desk_base_ids(kind,mapped,meta.get('staff_scope',1) if meta else 1)
@@ -110,6 +116,39 @@ class Desk(Cases):
                 self.db.execute('INSERT INTO desk_cases(id,owner,kind,created,updated,staff_scope) VALUES(?,?,?,?,?,?)',(str(cid),str(owner),kind,now,now,staff_scope))
                 self.event(cid,owner,'registered')
         return self.meta(cid)
+    def register_new(self,cid,owner,kind,mapped,*,specialist=False):
+        """Persist a newly verified channel, scope and optional consent atomically.
+        Never adopt a pre-existing record or attach intake contents to the DB."""
+        import json
+        if kind not in SERVICES or type(specialist) is not bool or (specialist and kind!='lab'):
+            raise ValueError('Neplatná služba nebo souhlas.')
+        desk_base_ids(kind,mapped,2)
+        extra=route_ids(kind,mapped,specialist)
+        now=int(time.time())
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            if self.db.execute('SELECT 1 FROM cases WHERE id=?',(str(cid),)).fetchone():
+                raise ValueError('Ticket už má evidenci; vyžaduje ruční kontrolu.')
+            self.db.execute("INSERT INTO cases(id,status,assignee,intro) VALUES(?,'open',NULL,NULL)",(str(cid),))
+            self.db.execute('INSERT INTO desk_cases(id,owner,kind,created,updated,staff_scope) VALUES(?,?,?,?,?,2)',(str(cid),str(owner),kind,now,now))
+            self.event(cid,owner,'registered')
+            if extra:
+                self.db.execute('INSERT INTO desk_routing(id,consent,role_ids) VALUES(?,1,?)',(str(cid),json.dumps(sorted(extra))))
+                self.event(cid,owner,'specialist_consent')
+        return self.meta(cid)
+    def scope_preview(self,cid,mapped):
+        """Read-only role delta for a registered, stable scope-1 case."""
+        m=self.meta(cid)
+        if not m or m['staff_scope']!=1:raise ValueError('Náhled je pouze pro evidovaný ticket s původním rozsahem.')
+        if m['phase'] not in ('open','closed') or m['delete_actor'] or m['channel_deleted'] or self.archive_state(cid)['pending'] or self.route_pending(cid):
+            raise ValueError('Případ není ve stabilním stavu.')
+        current=desk_base_ids(m['kind'],mapped,1)|self.route(cid,m['kind'],mapped)
+        target=desk_base_ids(m['kind'],mapped,2)|self.route(cid,m['kind'],mapped)
+        if any(type(rid) is not int or rid<=0 or list(mapped.values()).count(rid)!=1 for rid in current|target):
+            raise ValueError('Nejednoznačná mapa rolí.')
+        blocked=m['kind']=='safety' or bool(self.note_state(cid)['hold'])
+        return {'current':current,'target':target,'added':target-current,'blocked':blocked,
+                'specialists':self.route(cid,m['kind'],mapped)}
     def record_route(self,cid,owner,kind,mapped):
         import json
         r=self.require(cid)
@@ -343,14 +382,16 @@ class Desk(Cases):
         if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:
             raise ValueError('Neplatný rozsah případů.')
         clause={'all':'','open':" AND d.phase='open'",'closed':" AND d.phase='closed'",
-                'pending':" AND (d.phase NOT IN ('open','closed') OR d.delete_actor IS NOT NULL)"}.get(filter)
+                'pending':" AND (d.phase NOT IN ('open','closed') OR d.delete_actor IS NOT NULL OR a.pending IS NOT NULL OR COALESCE(r.revoking,0)=1)"}.get(filter)
         if clause is None:raise ValueError('Neplatný filtr.')
         rows=self.db.execute("""
             SELECT d.id,d.kind,d.phase,d.priority,d.created,d.updated,d.closed,d.channel_deleted,d.delete_actor,
-                   c.status,c.assignee,COALESCE(a.location,'active') AS location
+                   c.status,c.assignee,COALESCE(a.location,'active') AS location,
+                   a.pending AS archive_pending,COALESCE(r.revoking,0) AS route_pending
             FROM desk_cases d
             JOIN cases c ON c.id=d.id
             LEFT JOIN desk_archive a ON a.id=d.id
+            LEFT JOIN desk_routing r ON r.id=d.id
             WHERE d.owner=?"""+clause+"""
             ORDER BY CASE d.phase WHEN 'open' THEN 0 ELSE 1 END, d.updated DESC,d.id DESC
             LIMIT ? OFFSET ?""",(str(uid),limit,offset)).fetchall()
