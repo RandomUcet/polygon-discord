@@ -64,7 +64,10 @@ with tempfile.TemporaryDirectory() as tmp:
         # durable and never replayed, ambiguous send retains the verified channel.
         from unittest.mock import MagicMock
         base=[bot.discord.Object(id=bot.ROLES[k]) for k in ('Moderator','Administrator')]
-        role_objects=[bot.discord.Object(id=rid) for rid in bot.ROLES.values()]
+        # Directorate is optional in the core install loader but required for
+        # new support/collaboration Desk scope. Keep the minimal boot check.
+        desk_roles={**bot.ROLES,'Directorate':guild+700}
+        role_objects=[bot.discord.Object(id=rid) for rid in desk_roles.values()]
         g=SimpleNamespace(id=guild,default_role=bot.discord.Object(id=guild),me=bot.discord.Object(id=guild+800))
         g.fetch_roles=AsyncMock(return_value=[g.default_role,*role_objects])
         cat=MagicMock(spec=bot.discord.CategoryChannel);cat.id=guild+801;cat.guild=g
@@ -85,21 +88,26 @@ with tempfile.TemporaryDirectory() as tmp:
              patch.object(bot.bot,'fetch_channel',AsyncMock(return_value=cat)), \
              patch.object(bot,'audit',AsyncMock()) as audit:
             await bot.open_ticket(i,'support','Předmět','Dostatečný popis')
-            assert bot.CASES.intake_pending(i.user.id,'support') is not None
-            await bot.open_ticket(i,'collab','Předmět','Dostatečný popis')
+            assert bot.CASES.intake_pending(i.user.id,'support') is None
+            g.create_text_channel.assert_not_awaited()
+            assert 'Tým pro tuto službu nelze ověřit' in i.followup.send.call_args.args[0]
+            with patch.object(bot,'ROLES',desk_roles):
+                await bot.open_ticket(i,'support','Předmět','Dostatečný popis')
+                assert bot.CASES.intake_pending(i.user.id,'support') is not None
+                await bot.open_ticket(i,'collab','Předmět','Dostatečný popis')
             g.create_text_channel.assert_awaited_once()
             assert audit.await_count==0
         j=interaction(guild+901)
         g.fetch_member.return_value=j.user
         c=MagicMock(spec=bot.discord.TextChannel);c.id=guild+802;c.guild=g;c.category_id=cat.id
         c.topic=bot.ticket_topic(j.user.id,'support');c.mention=f'<#{c.id}>'
-        team=[r for r in role_objects if r.id in bot.desk_base_ids('support',bot.ROLES,2)]
+        team=[r for r in role_objects if r.id in bot.desk_base_ids('support',desk_roles,2)]
         c.overwrites=bot.ticket_acl(g,j.user,team,False)
         c.send=AsyncMock(side_effect=asyncio.TimeoutError)
         g.create_text_channel=AsyncMock(return_value=c)
         async def fetch(cid):return cat if cid==cat.id else c
         with patch.object(bot.bot,'installed',True),patch.object(bot,'STATE',state), \
-             patch.object(bot,'staff_roles',return_value=base), \
+             patch.object(bot,'ROLES',desk_roles),patch.object(bot,'staff_roles',return_value=base), \
              patch.object(bot.bot,'fetch_channel',AsyncMock(side_effect=fetch)), \
              patch.object(bot,'audit',AsyncMock(side_effect=asyncio.TimeoutError)):
             await bot.open_ticket(j,'support','Předmět','Dostatečný popis')

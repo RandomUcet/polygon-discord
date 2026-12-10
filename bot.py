@@ -328,12 +328,15 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         try:requester=await g.fetch_member(i.user.id)
         except discord.HTTPException:return await respond(i,'Členství nelze ověřit.')
         if requester.id!=i.user.id or requester.bot or requester.pending:return await respond(i,'Nejdřív dokonči vstup na server.')
-        fresh={r.id:r for r in await g.fetch_roles()}
-        base=staff_roles(g)
-        if not {r.id for r in base}<=fresh.keys():return await respond(i,'Chybí bezpečnostní role.')
-        # New tickets use scoped delegated staff; legacy channels keep their ACL.
-        specialist=bool(specialist and kind=='lab')
-        team=service_staff([],fresh.values(),desk_base_ids(kind,ROLES,2)|route_ids(kind,ROLES,specialist))
+        try:
+            fresh={r.id:r for r in await asyncio.wait_for(g.fetch_roles(),timeout=10)}
+            base=staff_roles(g)
+            if not {r.id for r in base}<=fresh.keys():raise ValueError('Chybí bezpečnostní role.')
+            # New tickets use scoped delegated staff; legacy channels keep their ACL.
+            specialist=bool(specialist and kind=='lab')
+            team=service_staff([],fresh.values(),desk_base_ids(kind,ROLES,2)|route_ids(kind,ROLES,specialist))
+        except (ValueError,RuntimeError,KeyError,discord.HTTPException,asyncio.TimeoutError):
+            return await respond(i,'Tým pro tuto službu nelze ověřit. Kontaktuj moderaci; žádný ticket nebyl vytvořen.')
         cat=await bot.fetch_channel(STATE.get('cases'))
         if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Ticket systém není připraven.')
         verify_private(g,cat)
