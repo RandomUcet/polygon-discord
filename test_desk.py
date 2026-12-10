@@ -102,6 +102,28 @@ class DeskTests(unittest.TestCase):
         now=int(time.time())
         with self.d.db:self.d.db.execute('UPDATE desk_cases SET created=?,closed=? WHERE id=1',(now-91*86400,now-90*86400))
         return now
+    def test_delete_is_confirmed_and_preserves_history(self):
+        self.aged_archived()
+        before=self.d.get(1)
+        self.d.delete_begin(1,99,'Uvolnění kanálu',self.mod)
+        self.assertEqual(self.d.meta(1)['delete_actor'],'99')
+        with self.assertRaises(ValueError):self.d.delete_begin(1,99,'Opakovat',self.mod)
+        self.d.delete_finish(1,99,False)
+        self.assertIsNone(self.d.meta(1)['channel_deleted'])
+        self.d.delete_begin(1,99,'Uvolnění kanálu',self.mod)
+        self.d.delete_finish(1,99,True)
+        self.assertEqual(self.d.get(1),before)
+        self.assertIsNotNone(self.d.meta(1)['channel_deleted'])
+        self.assertEqual(self.d.history(1)[0]['action'],'channel_deleted')
+        with self.assertRaises(ValueError):self.d.delete_begin(1,99,'Opakovat',self.mod)
+    def test_delete_refuses_protected_or_safety(self):
+        self.aged_archived()
+        self.d.note_hold(1,99,True)
+        with self.assertRaises(ValueError):self.d.delete_begin(1,99,'Uvolnění kanálu',self.mod)
+        self.d.note_hold(1,99,False)
+        with self.d.db:self.d.db.execute("UPDATE desk_cases SET kind='safety'")
+        with self.assertRaises(ValueError):self.d.delete_begin(1,99,'Uvolnění kanálu',self.mod)
+        self.assertIsNone(self.d.meta(1)['delete_actor'])
     def test_exact_capacity_all_children(self):
         from types import SimpleNamespace
         from desk import category_usage,CATEGORY_LIMIT

@@ -137,16 +137,17 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         return check_guild(i) and bot.installed and not i.user.bot and not i.user.pending
     async def ack(i):
         if not i.response.is_done():await i.response.defer(ephemeral=True,thinking=True)
-    async def context(i,allow_move=False):
+    async def context(i,allow_move=False,case_id=None,allow_delete=False):
         if not local(i):raise ValueError('Případ není dostupný.')
         g=i.guild
         fresh_guild=await asyncio.wait_for(bot.fetch_guild(g.id),timeout=10)
         if fresh_guild.id!=guild.id or fresh_guild.owner_id!=g.owner_id:raise ValueError('Aktuální vlastnictví nelze ověřit.')
         fresh_roles=await role_snapshot(g)
         actor=await current_member(g,i.user.id,fresh_roles)
-        c=await asyncio.wait_for(bot.fetch_channel(i.channel_id),timeout=10)
+        cid=i.channel_id if case_id is None else case_id
+        c=await asyncio.wait_for(bot.fetch_channel(cid),timeout=10)
         parents={state.get('cases'),state.get('cases_archive')}-{None}
-        if not isinstance(c,discord.TextChannel) or c.id!=i.channel_id or c.guild.id!=g.id or c.category_id not in parents:
+        if not isinstance(c,discord.TextChannel) or c.id!=cid or c.guild.id!=g.id or c.category_id not in parents:
             raise ValueError('Použij uvnitř svého ticketu.')
         data=parse_ticket(c.topic)
         if not data:raise ValueError('Případ není dostupný.')
@@ -161,6 +162,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         closed=ticket_acl(g,requester,team,True)
         actual_closed=detect_acl(c.overwrites,opened,closed)
         m=store.track(c.id,*data)
+        if m['channel_deleted'] or (m['delete_actor'] and not allow_delete):raise ValueError('Kanál byl odstraněn nebo čeká na ověření mazání.')
         placement=store.archive_state(c.id)
         observed='archive' if c.category_id==state.get('cases_archive') else 'active'
         if placement['pending']:
@@ -378,13 +380,18 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             try:await archive_category(i.guild,True)
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):return await respond(i,'Archiv nelze bezpečně připravit; zkontroluj oprávnění a evidované ID.')
         await respond(i,'Archiv ověřen. Uzavřený případ přesuneš příkazem /desk archivovat uvnitř ticketu.')
+    def supervisor(actor,requester,m,*,minimum=20):
+        allowed=case_base_ids(store,m['id'],m['kind'],roles)|store.route(m['id'],m['kind'],roles)
+        return actor.id!=requester.id and eligible_staff(actor) and desk_rank(raw_roles(actor),roles,allowed)>=minimum
     async def move(i,destination,confirmed):
-        if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
-        if not confirmed:return await respond(i,'Přesun zachová ID, zprávy a uzavřená oprávnění případu. Potvrď potvrdit:true.')
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
         async with bot.lock:
             try:
                 g,c,actor,requester,m,opened,closed,actual=await context(i)
                 if m['phase']!='closed' or not actual:raise ValueError('Přesouvat lze pouze uzavřený případ.')
+                if not supervisor(actor,requester,m) and not await owner(i):raise ValueError('Přesun vyžaduje kompetenci vedoucího tohoto ticketu.')
+                if not confirmed:return await respond(i,'Přesun zachová zprávy i soukromí. Potvrď potvrdit:true.')
                 archived=await archive_category(g)
                 target=archived if destination=='archive' else await bot.fetch_channel(state.get('cases'))
                 if not isinstance(target,discord.CategoryChannel) or target.guild.id!=g.id or target.id==c.category_id:raise ValueError('Cílová kategorie není dostupná.')
@@ -403,9 +410,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     return await respond(i,'Přesun nebyl ověřen. Použij /desk presun-overit; bot jej nebude opakovat naslepo.')
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Přesun nelze ověřit.')
         await respond(i,'Případ přesunut beze změny ID a historie. Zůstává pouze pro čtení.')
-    @group.command(name='archivovat',description='Vlastník: přesunout uzavřený ticket do soukromého archivu')
+    @group.command(name='archivovat',description='Vedoucí případu: přesunout uzavřený ticket do soukromého archivu')
     async def archive(i:discord.Interaction,potvrdit:bool=False):await move(i,'archive',potvrdit)
-    @group.command(name='vratit',description='Vlastník: vrátit uzavřený ticket do aktivní kategorie')
+    @group.command(name='vratit',description='Vedoucí případu: vrátit uzavřený ticket do aktivní kategorie')
     async def restore(i:discord.Interaction,potvrdit:bool=False):await move(i,'active',potvrdit)
     @group.command(name='presun-overit',description='Vlastník: ověřit nedokončený přesun bez změny Discordu')
     async def verify_move(i:discord.Interaction):
@@ -418,6 +425,48 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 store.archive_finish(c.id,'archive' if c.category_id==state.get('cases_archive') else 'active',actor.id)
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):return await respond(i,'Přesun nelze ověřit; žádná oprávnění nebyla změněna.')
         await respond(i,'Evidence přesunu ověřena. Discord nebyl změněn.')
+    @group.command(name='smazat',description='Vedoucí: odstranit uzavřený běžný ticket, zachovat evidenci')
+    async def delete(i:discord.Interaction,duvod:str,potvrdit:bool=False):
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            try:
+                g,c,actor,requester,m,opened,closed,actual=await context(i)
+                if not supervisor(actor,requester,m) or not actual:raise ValueError('Mazání vyžaduje vedoucího uzavřeného ticketu.')
+                store.delete_candidate(c.id,moderation)
+                if await c.webhooks():raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
+                if not potvrdit:return await respond(i,'Kanál i zprávy budou nevratně odstraněny. Evidence zůstane, přepis se nevytváří. Potvrď potvrdit:true.')
+                store.delete_begin(c.id,actor.id,duvod,moderation)
+                try:
+                    await asyncio.wait_for(c.delete(reason='CYLAB confirmed closed ticket deletion'),timeout=15)
+                    channels=await asyncio.wait_for(g.fetch_channels(),timeout=15)
+                    if any(ch.id==c.id for ch in channels):raise ValueError('Kanál stále existuje.')
+                    store.delete_finish(c.id,actor.id,True)
+                except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):
+                    return await respond(i,f'Mazání čeká na ověření. Použij /desk smazani-overit ticket:{c.id}. Bot nebude mazání opakovat.')
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:
+                return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Mazání nelze ověřit.')
+        await respond(i,'Kanál odstraněn. Evidence ticketu zůstala zachována.')
+    @group.command(name='smazani-overit',description='Vedoucí: ověřit výsledek nedokončeného mazání ticketu')
+    async def verify_delete(i:discord.Interaction,ticket:str):
+        if not local(i) or not ticket.isdecimal() or len(ticket)>20:return await respond(i,'Případ není dostupný.')
+        await ack(i)
+        async with bot.lock:
+            try:
+                g=i.guild;fresh=await asyncio.wait_for(bot.fetch_guild(g.id),timeout=10)
+                if fresh.id!=guild.id or fresh.owner_id!=g.owner_id:raise ValueError('Případ není dostupný.')
+                actor=await current_member(g,i.user.id,await role_snapshot(g))
+                cid=int(ticket);m=store.meta(cid)
+                if not m or not m['delete_actor'] or m['channel_deleted']:raise ValueError('Případ nečeká na ověření.')
+                allowed=case_base_ids(store,cid,m['kind'],roles)|store.route(cid,m['kind'],roles)
+                if str(actor.id)==m['owner'] or not eligible_staff(actor) or desk_rank(raw_roles(actor),roles,allowed)<20:raise ValueError('Případ není dostupný.')
+                channels=await asyncio.wait_for(g.fetch_channels(),timeout=15)
+                absent=not any(ch.id==cid for ch in channels)
+                if not absent:await context(i,case_id=cid,allow_delete=True)
+                store.delete_finish(cid,actor.id,absent)
+            except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:
+                return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Mazání nelze ověřit.')
+        await respond(i,'Kanál odstraněn; evidence zachována.' if absent else 'Kanál stále existuje. Nové mazání vyžaduje další potvrzení.')
     @group.command(name='moderace',description='Moderace: interně propojit bezpečnostní hlášení a případ')
     async def moderation_link(i:discord.Interaction,pripad:int|None=None,odpojit:bool=False,potvrdit:bool=False):
         if moderation is None or not local(i) or i.user.is_timed_out() or (i.user.id!=i.guild.owner_id and not staff_ids&{r.id for r in i.user.roles}):
@@ -533,7 +582,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     and ch.category_id==parent and parse_ticket(ch.topic)==(uid,r['kind']) and ch.permissions_for(member).view_channel)
             status=STATUS.get(r['status'],r['status']) if r['phase']=='open' else PHASES.get(r['phase'],r['phase'])
             loc=' · archiv' if r['location']=='archive' else ''
-            destination=ch.mention if linked else 'Kanál nedostupný nebo neověřený'
+            destination='Kanál odstraněn · evidence zachována' if r.get('channel_deleted') else 'Mazání čeká na ověření' if r.get('delete_actor') else ch.mention if linked else 'Kanál nedostupný nebo neověřený'
             items.append(v2_text(f"**{ROUTING.get(r['kind'],r['kind'])}** · {status}{loc}\n"
                                  f"{destination} · {PRIORITIES.get(r['priority'],r['priority'])}\n"
                                  f"-# Aktualizováno <t:{r['updated']}:R>"))
@@ -589,7 +638,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     used=category_usage(current,cid)
                     e.add_field(name=label,value=f'{used}/{CATEGORY_LIMIT} kanálů · {max(0,CATEGORY_LIMIT-used)} volných míst',inline=False)
                 missing_cases=0;pending_cases=0
-                for row in store.db.execute('SELECT id,owner,kind,phase FROM desk_cases'):
+                for row in store.db.execute('SELECT id,owner,kind,phase,channel_deleted,delete_actor FROM desk_cases'):
+                    if row['channel_deleted']:continue
+                    if row['delete_actor']:pending_cases+=1;continue
                     placement=store.archive_state(row['id'])
                     if placement['pending'] or store.route_pending(row['id']) or row['phase'] not in ('open','closed'):pending_cases+=1;continue
                     ch=by_id.get(int(row['id']))

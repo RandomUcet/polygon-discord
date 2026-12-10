@@ -276,7 +276,7 @@ async def setup(g):
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
         def comparable(e):
             return {k:v for k,v in e.to_dict().items() if k not in ('type','flags')}
-        known=[desk_embed(),*old_entry_embeds('desk')]
+        known=[desk_embed(),previous_desk_embed(),*old_entry_embeds('desk')]
         if safe_ticket_panel(m,g.me.id) and any(comparable(m.embeds[0])==comparable(e) or comparable(m.embeds[0])==comparable(e.copy().set_footer(text=e.footer.text.replace('CYLAB','POLYGON',1))) for e in known):
             await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
             panel_result='updated'
@@ -371,7 +371,7 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise RuntimeError('Nový ticket není otevřený.')
         CASES.save(c.id,'open');CASES.track(c.id,i.user.id,kind,staff_scope=2)
         if specialist and kind in SPECIALISTS:CASES.record_route(c.id,i.user.id,kind,ROLES)
-        m=await c.send(embed=case_embed(c.id,kind,intake=intake_embed(subject,details).description),view=ClosePanel(),allowed_mentions=NO_MENTIONS)
+        m=await c.send(embed=case_embed(c.id,kind,intake=intake_embed(subject,details).description),view=ClosePanel('open'),allowed_mentions=NO_MENTIONS)
         CASES.save(c.id,'open',intro=m.id)
         await audit(g,f'Otevřen ticket `{c.id}` | žadatel `{i.user.id}` | typ `{kind}`')
         await respond(i,f'✅ Žádost byla přijata: {c.mention}. Přehled a další postup najdeš přímo v ticketu.')
@@ -428,7 +428,7 @@ async def refresh_case_panel(c,kind):
                 if marker:intake=body
             if intake is None and len(others)==1 and others[0].title=='Podklady k žádosti':
                 intake=others[0].description;others=[]
-            await m.edit(embeds=[case_embed(c.id,kind,intake=intake),*others],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
+            await m.edit(embeds=[case_embed(c.id,kind,intake=intake),*others],view=ClosePanel(CASES.phase(c.id)),allowed_mentions=NO_MENTIONS)
     except discord.HTTPException:LOG.warning('Ticket panel update failed: %s',c.id)
 
 def legacy_desk_embed():
@@ -440,7 +440,7 @@ def legacy_desk_embed():
     e.add_field(name='03 / Soukromí a bezpečnost',value='Případ vidí žadatel, pověření moderátoři, bot a správci s oprávněním Administrator. U spolupráce a laboratoře lze výslovně přizvat odborný tým už ve formuláři. Neposílej hesla, tokeny ani citlivé osobní údaje. Při bezprostředním ohrožení kontaktuj příslušnou pomoc. Po uzavření zůstane soukromý kanál pouze pro čtení; lze jej znovu otevřít. Bot nevytváří přepis. Evidence obsahuje stav, důvody a hodnocení.',inline=False)
     return e
 
-def desk_embed():
+def previous_desk_embed():
     copy=(
         'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu v nabídce pod zprávou.\n\n'
         '**Pomoc a dotazy**\n'
@@ -456,6 +456,14 @@ def desk_embed():
     )
     e=embed('Community Desk | Jak ti můžeme pomoci?',copy,ACCENT,'COMMUNITY SERVICES / 01')
     e.set_author(name='CYLAB  /  Community Desk')
+    return validate_embed(e)
+
+def desk_embed():
+    e=previous_desk_embed()
+    e.description=('Vyber důvod a vyplň krátký formulář. Vznikne soukromý ticket.\n\n'
+        '**Pomoc a dotazy / Spolupráce** — moderace, Community Manager, Directorate.\n'
+        '**Bezpečnost / Laboratoř** — moderace, Community Manager. Infrastructure pouze se souhlasem u labu.\n\n'
+        '-# Neposílej hesla ani tokeny. Uzavřený ticket lze archivovat nebo odstranit; odstranění kanálu smaže jeho zprávy, ne evidenci.')
     return validate_embed(e)
 
 def welcome_embed(member):
@@ -476,7 +484,8 @@ def case_embed(cid,kind,intake=None):
     meta=CASES.meta(cid);phase=CASES.phase(cid)
     try:routed=CASES.route(cid,kind,ROLES,allow_pending=True)
     except ValueError:routed=set()
-    team_label=(', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')) if routed else 'Moderace'
+    team_label='Moderace' if not meta or meta.get('staff_scope',1)==1 else 'Moderace, Community Manager'+(', Directorate' if kind in ('support','collab') else '')
+    if routed:team_label+=', '+', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')
     state_label=STATUS[case['status']] if phase=='open' else PHASES[phase]
     prio_label=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal']
     owner_label=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato'
@@ -502,11 +511,11 @@ class Intake(discord.ui.Modal):
     def __init__(self,kind):
         super().__init__(title=SERVICES[kind].title,timeout=600);self.kind=kind
         self.subject=discord.ui.TextInput(label='Stručný předmět',placeholder='Jednou větou: s čím potřebuješ pomoci?',min_length=3,max_length=100)
-        self.details=discord.ui.TextInput(label='Popis žádosti (bez tajných údajů)',placeholder=SERVICES[kind].prompt[:100],style=discord.TextStyle.paragraph,min_length=10,max_length=1500)
+        self.details=discord.ui.TextInput(label='Popis · moderace, CM, Directorate' if kind in ('support','collab') else 'Popis · moderace, Community Manager',placeholder=SERVICES[kind].prompt[:100],style=discord.TextStyle.paragraph,min_length=10,max_length=1500)
         self.add_item(self.subject);self.add_item(self.details)
         self.consent=None
         if kind=='lab':
-            self.consent=discord.ui.TextInput(label='Zapojit odborný tým? Napiš ANO',required=False,max_length=3,placeholder=', '.join(SPECIALISTS[kind])+' uvidí celý ticket. Prázdné = jen moderace.')
+            self.consent=discord.ui.TextInput(label='Zapojit odborný tým? Napiš ANO',required=False,max_length=3,placeholder=', '.join(SPECIALISTS[kind])+' uvidí celý ticket. Prázdné = bez Infrastructure.')
             self.add_item(self.consent)
     async def on_submit(self,i):
         await open_ticket(i,self.kind,str(self.subject).strip(),str(self.details).strip(),bool(self.consent and self.consent.value.strip().upper()=='ANO'))
@@ -559,7 +568,12 @@ class TicketPanel(discord.ui.View):
     async def on_error(self,i,error,item):LOG.error('Ticket panel: %s',type(error).__name__);await respond(i,'Operace selhala. Kontaktuj moderátora.')
 
 class ClosePanel(discord.ui.View):
-    def __init__(self):super().__init__(timeout=None)
+    def __init__(self,phase=None):
+        super().__init__(timeout=None)
+        if phase=='open':self.remove_item(self.reopen)
+        elif phase is not None:
+            for item in (self.close,self.claim,self.workflow):self.remove_item(item)
+            if phase!='closed':self.remove_item(self.reopen)
     @discord.ui.button(label='Uzavřít ticket',style=discord.ButtonStyle.secondary,custom_id='polygon:ticket:close:v1')
     async def close(self,i,button):
         if not closable(i):return await respond(i,'Tento ticket nemůžeš uzavřít.')
@@ -568,7 +582,7 @@ class ClosePanel(discord.ui.View):
     async def reopen(self,i,button):
         if not readable_ticket(i) or CASES.phase(i.channel_id)!='closed':return await respond(i,'Případ není uzavřený nebo není dostupný.')
         if i.channel.category_id!=STATE.get('cases') or CASES.archive_state(i.channel_id)['location']!='active':
-            return await respond(i,'Archivovaný případ musí vlastník nejprve vrátit do aktivní kategorie (/desk vratit).')
+            return await respond(i,'Archivovaný případ musí vedoucí nejprve vrátit do aktivní kategorie (/desk vratit).')
         await i.response.send_modal(DeskLifecycleModal('otevrit'))
     @discord.ui.button(label='Převzít',emoji='🙋',style=discord.ButtonStyle.primary,custom_id='polygon:case:claim:v2')
     async def claim(self,i,button):await case_action(i,'claim')

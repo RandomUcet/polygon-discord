@@ -87,6 +87,9 @@ class Desk(Cases):
             self.db.execute('ALTER TABLE desk_routing ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0')
         if 'staff_scope' not in {r['name'] for r in self.db.execute('PRAGMA table_info(desk_cases)')}:
             self.db.execute('ALTER TABLE desk_cases ADD COLUMN staff_scope INTEGER NOT NULL DEFAULT 1')
+        cols={r['name'] for r in self.db.execute('PRAGMA table_info(desk_cases)')}
+        if 'delete_actor' not in cols:self.db.execute('ALTER TABLE desk_cases ADD COLUMN delete_actor TEXT')
+        if 'channel_deleted' not in cols:self.db.execute('ALTER TABLE desk_cases ADD COLUMN channel_deleted INTEGER')
         self.db.commit()
     def event(self,cid,actor,action,note=None):
         self.db.execute('INSERT INTO desk_events(id,actor,action,note,created) VALUES(?,?,?,?,?)',(str(cid),str(actor),action,note,int(time.time())))
@@ -153,7 +156,7 @@ class Desk(Cases):
         return r['phase'] if r else 'open'
     def require(self,cid,phase='open'):
         r=self.meta(cid)
-        if not r or r['phase']!=phase or self.route_pending(cid):raise ValueError('Případ není v požadovaném stavu.')
+        if not r or r['phase']!=phase or r['delete_actor'] or r['channel_deleted'] or self.route_pending(cid):raise ValueError('Případ není v požadovaném stavu.')
         return r
     def change(self,cid,action,actor,override=False):
         with self.db:
@@ -266,12 +269,41 @@ class Desk(Cases):
             if bool(self.note_state(cid)['hold'])==enabled:return
             self.db.execute('INSERT INTO desk_note_retention(id,hold) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET hold=excluded.hold',(str(cid),int(enabled)))
             self.event(cid,actor,'notes_hold' if enabled else 'notes_hold_removed')
+    def delete_candidate(self,cid,moderation):
+        m=self.require(cid,'closed');placement=self.archive_state(cid)
+        if m['kind'] not in ('support','lab','collab') or placement['pending'] or m['pending_actor'] or m['pending_reason']:
+            raise ValueError('Mazat lze pouze stabilní běžný uzavřený ticket.')
+        if self.note_state(cid)['hold']:raise ValueError('Případ má ochranu záznamů.')
+        if moderation is None:raise ValueError('Moderátorskou a auditní evidenci nelze ověřit.')
+        tables={r[0] for r in moderation.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {'moderation_ticket_links','audit_outbox'}<=tables:raise ValueError('Moderátorskou a auditní evidenci nelze ověřit.')
+        if moderation.db.execute('SELECT 1 FROM moderation_ticket_links WHERE ticket=? LIMIT 1',(str(cid),)).fetchone():
+            raise ValueError('Případ má historii vazeb na moderaci.')
+        if moderation.db.execute("SELECT 1 FROM audit_outbox WHERE stream='tickets' AND object_id=? AND retention_hold=1 LIMIT 1",(str(cid),)).fetchone():
+            raise ValueError('Případ má chráněný auditní záznam.')
+        return m
+    def delete_begin(self,cid,actor,note,moderation):
+        note=reason(note)
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.delete_candidate(cid,moderation)
+            self.db.execute('UPDATE desk_cases SET delete_actor=?,updated=? WHERE id=?',(str(actor),int(time.time()),str(cid)))
+            self.event(cid,actor,'channel_delete_requested',note)
+    def delete_finish(self,cid,actor,absent):
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            m=self.meta(cid)
+            if not m or not m['delete_actor'] or m['channel_deleted'] or m['phase']!='closed':
+                raise ValueError('Mazání nečeká na ověření.')
+            now=int(time.time())
+            self.db.execute('UPDATE desk_cases SET delete_actor=NULL,channel_deleted=?,updated=? WHERE id=?',(now if absent else None,now,str(cid)))
+            self.event(cid,actor,'channel_deleted' if absent else 'channel_delete_not_applied')
     def note_candidate(self,cid,moderation,now=None):
         now=int(time.time()) if now is None else now
         m=self.meta(cid);placement=self.archive_state(cid)
         if not m or m['kind'] not in ('support','lab','collab') or m['phase']!='closed' or not m['closed'] or m['closed']>now-NOTE_MIN_AGE or m['closed']<m['created']:
             raise ValueError('Pouze běžný případ uzavřený nejméně 90 dní.')
-        if placement['location']!='archive' or placement['pending'] or self.route_pending(cid) or m['pending_actor'] or m['pending_reason']:
+        if placement['location']!='archive' or placement['pending'] or self.route_pending(cid) or m['pending_actor'] or m['pending_reason'] or m['delete_actor']:
             raise ValueError('Případ musí být stabilní a archivovaný.')
         if self.note_state(cid)['hold']:raise ValueError('Případ má ochranu záznamů.')
         if moderation is None:raise ValueError('Moderátorskou a auditní evidenci nelze ověřit.')
@@ -301,10 +333,10 @@ class Desk(Cases):
         if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:
             raise ValueError('Neplatný rozsah případů.')
         clause={'all':'','open':" AND d.phase='open'",'closed':" AND d.phase='closed'",
-                'pending':" AND d.phase NOT IN ('open','closed')"}.get(filter)
+                'pending':" AND (d.phase NOT IN ('open','closed') OR d.delete_actor IS NOT NULL)"}.get(filter)
         if clause is None:raise ValueError('Neplatný filtr.')
         rows=self.db.execute("""
-            SELECT d.id,d.kind,d.phase,d.priority,d.created,d.updated,d.closed,
+            SELECT d.id,d.kind,d.phase,d.priority,d.created,d.updated,d.closed,d.channel_deleted,d.delete_actor,
                    c.status,c.assignee,COALESCE(a.location,'active') AS location
             FROM desk_cases d
             JOIN cases c ON c.id=d.id
@@ -324,6 +356,8 @@ class Desk(Cases):
             pending.append({'id':r['id'],'reason':'Přesun do archivu' if r['pending']=='archive' else 'Návrat z archivu'})
         for r in self.db.execute("SELECT id FROM desk_routing WHERE revoking=1 ORDER BY id LIMIT 10"):
             pending.append({'id':r['id'],'reason':'Odvolání souhlasu týmu'})
+        for r in self.db.execute('SELECT id FROM desk_cases WHERE delete_actor IS NOT NULL ORDER BY id LIMIT 10'):
+            pending.append({'id':r['id'],'reason':'Mazání kanálu'})
         return {'unassigned':unassigned,'by_staff':by_staff,'pending_ops':pending}
     def metrics(self):
         rows=self.db.execute('SELECT phase,COUNT(*) n FROM desk_cases GROUP BY phase').fetchall()

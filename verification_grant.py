@@ -55,7 +55,7 @@ def safe_community_clone(ch,channels,policy):
     for template in channels:
         expected=approved.get(template.id)
         if template.id==ch.id or template.id in policy.entry_channels or expected is None or not expected[0]&SEND:continue
-        if type(template) is not type(ch) or getattr(template,'category_id',None)!=parent:continue
+        if template.__class__ is not ch.__class__ or getattr(template,'category_id',None)!=parent:continue
         source=raw_acl_signature(template)
         if not same_member_acl(source.get((True,policy.role_id),(0,0)),expected):continue
         if source.keys()==actual.keys() and all(same_member_acl(actual[k],source[k]) if k==(True,policy.role_id) else actual[k]==source[k] for k in source):return True
@@ -149,7 +149,7 @@ class CommunityGrant:
             roles={r.id:r for r in rows}
             if len(roles)!=len(rows) or p.guild_id not in roles:raise ValueError('Neplatný snímek rolí.')
             role=roles.get(p.role_id)
-            if role is None or role.managed or not community_global_safe(role.permissions.value) or role.position<=0:
+            if roles[p.guild_id].permissions.administrator or role is None or role.managed or not community_global_safe(role.permissions.value) or role.position<=0:
                 raise ValueError('Ověřovací role není bezpečná.')
             me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=15)
             member=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=15)
