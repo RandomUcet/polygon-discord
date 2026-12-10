@@ -353,11 +353,13 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('embed',j.followup.send.call_args.kwargs)
     async def test_routed_close_preserves_specialist_acl(self):
         self.route_fixture()
+        self.store.transfer(300,10,13,'Předáno technikovi')
         await self.confirm(self.interaction(self.technician))
         self.assertEqual(self.store.phase(300),'closed')
         self.assertEqual({x.id for x in self.c.overwrites},{123,900,self.uid,111,112,113})
     async def test_route_role_revocation_denies_confirmation(self):
         self.route_fixture()
+        self.store.transfer(300,10,13,'Předáno technikovi')
         i=self.interaction(self.technician);await self.cmd('uzavrit',i,'Hotovo')
         v=i.followup.send.call_args.kwargs['view']
         self.technician._roles=[]

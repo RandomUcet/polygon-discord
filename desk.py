@@ -141,10 +141,11 @@ class Desk(Cases):
                 raise ValueError('Souhlas se mezitím změnil.')
             self.event(cid,actor,'specialist_revoke_requested')
     def revoke_finish(self,cid,actor):
-        m=self.meta(cid)
-        if not m or m['phase'] not in ('open','closed') or self.archive_state(cid)['pending']:
-            raise ValueError('Případ není ve stabilním stavu.')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            m=self.meta(cid)
+            if not m or m['delete_actor'] or m['channel_deleted'] or m['phase'] not in ('open','closed') or self.archive_state(cid)['pending']:
+                raise ValueError('Případ není ve stabilním stavu.')
             if self.db.execute('DELETE FROM desk_routing WHERE id=? AND revoking=1',(str(cid),)).rowcount!=1:
                 raise ValueError('Odvolání nečeká na ověření.')
             # Return to the base moderation queue; never retain an assignment
@@ -206,33 +207,36 @@ class Desk(Cases):
             if cur.rowcount!=1:raise ValueError('Stav případu se mezitím změnil.')
             self.event(cid,actor,action+'_requested')
         return self.meta(cid)
-    def finish(self,cid,observed_closed):
-        r=self.meta(cid)
+    def _finish_locked(self,cid,r,observed_closed):
         if not r or r['phase'] not in ('closing','reopening'):raise ValueError('Případ nečeká na ověření.')
         closing=r['phase']=='closing'
-        expected=closing
-        if observed_closed!=expected:raise ValueError('Discord ACL nepotvrdilo očekávaný stav. Nutná kontrola správce.')
+        if type(observed_closed) is not bool or observed_closed!=closing:
+            raise ValueError('Discord ACL nepotvrdilo očekávaný stav. Nutná kontrola správce.')
         now=int(time.time())
+        if closing:
+            self.db.execute("UPDATE desk_cases SET phase='closed',closed=?,resolution=pending_reason,rating=NULL,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?",(now,now,str(cid)))
+        else:
+            self.db.execute("UPDATE desk_cases SET phase='open',closed=NULL,resolution=NULL,rating=NULL,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?",(now,str(cid)))
+            self.db.execute("UPDATE cases SET status='open',assignee=NULL WHERE id=?",(str(cid),))
+        self.event(cid,r['pending_actor'],'closed' if closing else 'reopened',r['pending_reason'])
+    def finish(self,cid,observed_closed):
         with self.db:
-            if closing:
-                self.db.execute("UPDATE desk_cases SET phase='closed',closed=?,resolution=pending_reason,rating=NULL,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?",(now,now,str(cid)))
-            else:
-                self.db.execute("UPDATE desk_cases SET phase='open',closed=NULL,resolution=NULL,rating=NULL,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?",(now,str(cid)))
-                self.db.execute("UPDATE cases SET status='open',assignee=NULL WHERE id=?",(str(cid),))
-            self.event(cid,r['pending_actor'],'closed' if closing else 'reopened',r['pending_reason'])
+            self.db.execute('BEGIN IMMEDIATE')
+            self._finish_locked(cid,self.meta(cid),observed_closed)
         return self.meta(cid)
     def reconcile(self,cid,actor,observed_closed):
-        r=self.meta(cid)
-        if not r or r['phase'] not in ('closing','reopening'):raise ValueError('Případ nečeká na ruční ověření.')
-        if observed_closed==(r['phase']=='closing'):
-            result=self.finish(cid,observed_closed)
-        else:
-            with self.db:
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            r=self.meta(cid)
+            if not r or r['phase'] not in ('closing','reopening') or type(observed_closed) is not bool:
+                raise ValueError('Případ nečeká na ruční ověření nebo chybí ověřený stav.')
+            if observed_closed==(r['phase']=='closing'):
+                self._finish_locked(cid,r,observed_closed)
+            else:
                 self.db.execute('UPDATE desk_cases SET phase=?,pending_actor=NULL,pending_reason=NULL,updated=? WHERE id=?',('closed' if observed_closed else 'open',int(time.time()),str(cid)))
                 self.event(cid,actor,'operation_not_applied')
-            result=self.meta(cid)
-        with self.db:self.event(cid,actor,'manual_acl_verified')
-        return result
+            self.event(cid,actor,'manual_acl_verified')
+        return self.meta(cid)
     def archive_state(self,cid):
         r=self.db.execute('SELECT location,pending FROM desk_archive WHERE id=?',(str(cid),)).fetchone()
         return dict(r) if r else {'location':'active','pending':None}
@@ -247,13 +251,14 @@ class Desk(Cases):
                 (str(cid),r['location'],destination,str(actor)))
             self.event(cid,actor,'archive_move_requested')
     def archive_finish(self,cid,observed,reviewer=None):
-        self.require(cid,'closed')
-        r=self.db.execute('SELECT * FROM desk_archive WHERE id=?',(str(cid),)).fetchone()
-        if not r or not r['pending'] or observed not in ('active','archive'):
-            raise ValueError('Přesun nečeká na ověření.')
-        if observed!=r['pending'] and (reviewer is None or observed!=r['location']):
-            raise ValueError('Přesun nebyl potvrzen.')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.require(cid,'closed')
+            r=self.db.execute('SELECT * FROM desk_archive WHERE id=?',(str(cid),)).fetchone()
+            if not r or not r['pending'] or observed not in ('active','archive'):
+                raise ValueError('Přesun nečeká na ověření.')
+            if observed!=r['pending'] and (reviewer is None or observed!=r['location']):
+                raise ValueError('Přesun nebyl potvrzen.')
             self.db.execute('UPDATE desk_archive SET location=?,pending=NULL,actor=NULL WHERE id=?',(observed,str(cid)))
             self.event(cid,reviewer or r['actor'],'archived' if observed=='archive' and observed==r['pending'] else 'archive_returned' if observed==r['pending'] else 'archive_move_not_applied')
     def rate(self,cid,actor,rating):
@@ -294,6 +299,7 @@ class Desk(Cases):
             self.db.execute('UPDATE desk_cases SET delete_actor=?,updated=? WHERE id=?',(str(actor),int(time.time()),str(cid)))
             self.event(cid,actor,'channel_delete_requested',note)
     def delete_finish(self,cid,actor,absent):
+        if type(absent) is not bool:raise ValueError('Výsledek odstranění kanálu není ověřen.')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             m=self.meta(cid)

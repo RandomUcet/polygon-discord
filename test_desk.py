@@ -57,6 +57,26 @@ class DeskTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):self.d.rate(1,20,5)
         self.assertEqual(self.d.archive_state(1),{'location':'active','pending':None})
         self.assertIsNone(self.d.meta(1)['rating'])
+    def test_reconcile_rolls_back_if_verification_event_fails(self):
+        import sqlite3
+        self.d.begin(1,20,'close','Hotovo')
+        with self.d.db:self.d.db.execute("CREATE TRIGGER fail_verify BEFORE INSERT ON desk_events WHEN NEW.action='manual_acl_verified' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        before=self.d.history(1)
+        for observed in (False,True):
+            with self.assertRaises(sqlite3.IntegrityError):self.d.reconcile(1,99,observed)
+            self.assertEqual(self.d.phase(1),'closing')
+            self.assertEqual(self.d.history(1),before)
+        with self.d.db:self.d.db.execute('DROP TRIGGER fail_verify')
+        self.d.reconcile(1,99,True)
+        self.assertEqual(self.d.phase(1),'closed')
+        self.assertEqual([x['action'] for x in self.d.history(1)][:2],['manual_acl_verified','closed'])
+        with self.assertRaises(ValueError):self.d.reconcile(1,99,True)
+    def test_unverified_observation_never_commits(self):
+        self.d.begin(1,20,'close','Hotovo')
+        for observed in (None,1,'closed'):
+            with self.assertRaises(ValueError):self.d.finish(1,observed)
+            with self.assertRaises(ValueError):self.d.reconcile(1,99,observed)
+        self.assertEqual(self.d.phase(1),'closing')
     def test_rating(self):
         self.d.begin(1,20,'close','Hotovo');self.d.finish(1,True)
         with self.assertRaises(ValueError):self.d.rate(1,21,5)
