@@ -91,3 +91,18 @@ Voice recovery: simulate lost response after rename/limit/lock, restart, deny ad
 | VE-03 | O/B | Preserve existing members and review each exception before activating gate. Check rollback and entry/support availability. No automatic live activation. |
 
 All original release gates remain mandatory. No production audit topology change is authorized by this supplement.
+
+## 3.1.7 combined acceptance supplement (#52)
+
+Status: NOT EXECUTED on a disposable Discord guild. This supplements the existing release gates.
+
+| Check | Expected result |
+|---|---|
+| Community role | Enable Create Invite and Change Nickname, reconcile once, then verify as an ordinary account; revoke Create Invite and confirm inherited permission disappears. |
+| Custom channel | Duplicate a writable public text channel within its category; verification still works. Approve an intentional custom channel using `/overeni kanal`; delete the optional channel and verify again. Confirm the role matrix and preserved audit channel IDs. |
+| Desk | Open a routine case, claim as a scoped resolver, transfer or take over as a higher scoped role, close/reopen, archive/return, delete an eligible closed synthetic case; verify metadata persists and safety/held cases cannot be deleted. Confirm existing cases retain their privacy scope. |
+| Desk uncertainty | Observe a synthetic unresolved creation reservation via owner aggregate reporting; do not retry blindly or clear/adopt it without authorized review. |
+| Opportunities | Browse detail/previous/next/return on desktop and mobile; confirm stale or withdrawn item cannot be reported via old controls. |
+| Spark | Follow `SPARK_INTELLIGENCE.md` physical DGX checklist; verify direct transport, fallback when unavailable, per-user admission, kill-switch preventing new dispatch, and queue accounting. Already-dispatched remote work may finish. |
+
+Record exact candidate SHA and results without private user data. Independent regression tests `test_qa_spark_admission`, `test_qa_verification_drift`, and `test_qa_desk_lifecycle` must execute together (12 tests, no skips) in addition to the complete CI suite. No release approval from offline tests alone.
