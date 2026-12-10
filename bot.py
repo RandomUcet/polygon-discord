@@ -55,7 +55,8 @@ from intelligence_ui import register as register_intelligence
 from recognition_ui import register as register_recognition
 from culture_ui import register as register_culture, sync_ideas_panel
 from desk import Desk, PHASES, PRIORITIES, ROUTING, SPECIALISTS, route_ids,CATEGORY_LIMIT,category_usage
-from desk_ui import register as register_desk, ticket_acl, detect_acl, service_staff, verified_queue_actor, queue_rows, queue_page
+from desk_ui import register as register_desk, ticket_acl, detect_acl, service_staff, verified_queue_actor, queue_rows, queue_page, case_override
+from desk import desk_base_ids,case_base_ids,desk_rank,blocks_case_lane
 from moderation import Moderation
 from moderation_ui import register as register_moderation
 from knowledge import Knowledge
@@ -275,7 +276,7 @@ async def setup(g):
         if m.author.id!=g.me.id:raise RuntimeError('Panel nevlastní tento bot.')
         def comparable(e):
             return {k:v for k,v in e.to_dict().items() if k not in ('type','flags')}
-        known=[desk_embed(),*old_entry_embeds('desk')]
+        known=[desk_embed(),previous_desk_embed(),*old_entry_embeds('desk')]
         if safe_ticket_panel(m,g.me.id) and any(comparable(m.embeds[0])==comparable(e) or comparable(m.embeds[0])==comparable(e.copy().set_footer(text=e.footer.text.replace('CYLAB','POLYGON',1))) for e in known):
             await m.edit(embed=desk_embed(),view=TicketPanel(),allowed_mentions=NO_MENTIONS)
             panel_result='updated'
@@ -327,13 +328,20 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         try:requester=await g.fetch_member(i.user.id)
         except discord.HTTPException:return await respond(i,'Členství nelze ověřit.')
         if requester.id!=i.user.id or requester.bot or requester.pending:return await respond(i,'Nejdřív dokonči vstup na server.')
-        fresh={r.id:r for r in await g.fetch_roles()}
-        base=staff_roles(g)
-        if not {r.id for r in base}<=fresh.keys():return await respond(i,'Chybí bezpečnostní role.')
-        team=service_staff(base,fresh.values(),route_ids(kind,ROLES,specialist))
+        try:
+            fresh={r.id:r for r in await asyncio.wait_for(g.fetch_roles(),timeout=10)}
+            base=staff_roles(g)
+            if not {r.id for r in base}<=fresh.keys():raise ValueError('Chybí bezpečnostní role.')
+            # New tickets use scoped delegated staff; legacy channels keep their ACL.
+            specialist=bool(specialist and kind=='lab')
+            team=service_staff([],fresh.values(),desk_base_ids(kind,ROLES,2)|route_ids(kind,ROLES,specialist))
+        except (ValueError,RuntimeError,KeyError,discord.HTTPException,asyncio.TimeoutError):
+            return await respond(i,'Tým pro tuto službu nelze ověřit. Kontaktuj moderaci; žádný ticket nebyl vytvořen.')
         cat=await bot.fetch_channel(STATE.get('cases'))
         if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Ticket systém není připraven.')
         verify_private(g,cat)
+        if CASES.intake_pending(i.user.id,kind):
+            return await respond(i,'Předchozí vytvoření ticketu čeká na ruční ověření. Kontaktuj moderaci; bot nevytvoří další kanál naslepo.')
         current=await g.fetch_channels()
         for row in CASES.db.execute("SELECT d.id FROM desk_cases d JOIN desk_archive a ON a.id=d.id WHERE d.owner=? AND a.pending IS NOT NULL",(str(i.user.id),)):
             return await respond(i,'Předchozí ticket čeká na ověření přesunu.')
@@ -342,10 +350,12 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         tickets=[c for c in current if isinstance(c,discord.TextChannel) and c.category_id==cat.id and parse_ticket(c.topic)]
         for c in tickets:
             if parse_ticket(c.topic)[0]==i.user.id:
-                try:existing_team=service_staff(base,fresh.values(),CASES.route(c.id,parse_ticket(c.topic)[1],ROLES))
+                try:existing_team=service_staff([],fresh.values(),case_base_ids(CASES,c.id,parse_ticket(c.topic)[1],ROLES)|CASES.route(c.id,parse_ticket(c.topic)[1],ROLES))
                 except ValueError:return await respond(i,'Předchozí ticket čeká na ověření přístupu.')
+                m=CASES.meta(c.id)
+                if m and (m['owner']!=str(i.user.id) or m['kind']!=parse_ticket(c.topic)[1] or m['channel_deleted'] or m['delete_actor']):
+                    return await respond(i,'Předchozí ticket čeká na ověření evidence.')
                 if CASES.phase(c.id)=='closed':
-                    m=CASES.meta(c.id)
                     if m['owner']!=str(i.user.id) or m['kind']!=parse_ticket(c.topic)[1]:return await respond(i,'Evidence případu neodpovídá kanálu. Kontaktuj správce.')
                     try:
                         if not detect_acl(c.overwrites,ticket_acl(g,requester,existing_team,False),ticket_acl(g,requester,existing_team,True)):raise ValueError('ACL')
@@ -357,21 +367,47 @@ async def open_ticket(i,kind,subject,details,specialist=False):
                 except ValueError:return await respond(i,'Otevřený případ nemá očekávaná oprávnění. Kontaktuj správce.')
                 existing_kind=parse_ticket(c.topic)[1]
                 # Urgent safety reports are never blocked by an unrelated open routine ticket.
-                if kind=='safety' and existing_kind!='safety':continue
-                if kind!='safety' and existing_kind=='safety':continue
+                if not blocks_case_lane(existing_kind,kind,'open'):continue
+                if not CASES.db.execute('SELECT 1 FROM cases WHERE id=?',(str(c.id),)).fetchone():
+                    return await respond(i,'Předchozí kanál nemá ověřenou evidenci. Kontaktuj moderaci.')
+                if not CASES.get(c.id)['intro']:
+                    return await respond(i,f'Ticket již existuje: {c.mention}. Úvodní zpráva není ověřena; pokud chybí, napiš žádost přímo do ticketu. Bot ji nebude posílat znovu.')
                 return await respond(i,f'Již máš otevřený ticket: {c.mention}')
         if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
         if kind=='lab' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven.')
-        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request')
-        c=await bot.fetch_channel(c.id)
-        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
-        if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise RuntimeError('Nový ticket není otevřený.')
-        CASES.save(c.id,'open');CASES.track(c.id,i.user.id,kind)
-        if specialist and kind in SPECIALISTS:CASES.record_route(c.id,i.user.id,kind,ROLES)
-        m=await c.send(embeds=[case_embed(c.id,kind),intake_embed(subject,details)],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
-        CASES.save(c.id,'open',intro=m.id)
-        await audit(g,f'Otevřen ticket `{c.id}` | žadatel `{i.user.id}` | typ `{kind}`')
-        await respond(i,f'✅ Žádost byla přijata: {c.mention}. Přehled a další postup najdeš přímo v ticketu.')
+        # Reserve durably before any remote create; never replay an ambiguous write.
+        try:
+            CASES.intake_begin(i.user.id,kind)
+        except (ValueError,sqlite3.Error):
+            return await respond(i,'Vytvoření ticketu nelze bezpečně zahájit. Kontaktuj moderaci.')
+        try:
+            try:
+                created=await asyncio.wait_for(g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request'),timeout=15)
+            except (discord.Forbidden,discord.NotFound):
+                # Explicit rejection of the create itself, not its later readback.
+                CASES.intake_rejected(i.user.id,kind)
+                return await respond(i,'Discord vytvoření ticketu odmítl. Kontaktuj moderaci.')
+            CASES.intake_observe(i.user.id,kind,created.id)
+            c=await asyncio.wait_for(bot.fetch_channel(created.id),timeout=10)
+            if not isinstance(c,discord.TextChannel) or c.id!=created.id or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise ValueError('Identita nového ticketu nebyla ověřena.')
+            if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError('Nový ticket není otevřený.')
+            CASES.register_new(c.id,i.user.id,kind,ROLES,specialist=specialist,reserved=True)
+        except (discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,ValueError,RuntimeError,AttributeError):
+            LOG.warning('Desk creation requires manual reconciliation')
+            return await respond(i,'Vytvoření ticketu nebylo ověřeno. Kontaktuj moderaci; bot nebude vytváření opakovat naslepo.')
+        # From here the case exists. A failed send/readback must not claim that
+        # the case failed or resend private intake content.
+        panel_ok=True
+        try:
+            m=await asyncio.wait_for(c.send(embed=case_embed(c.id,kind,intake=intake_embed(subject,details).description),view=ClosePanel('open'),allowed_mentions=NO_MENTIONS),timeout=15)
+            CASES.save(c.id,'open',intro=m.id)
+        except (discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,ValueError,RuntimeError,AttributeError):
+            panel_ok=False;LOG.warning('Ticket %s exists; intake message not verified',c.id)
+        try:
+            await asyncio.wait_for(audit(g,f'Otevřen ticket `{c.id}` | žadatel `{i.user.id}` | typ `{kind}`'),timeout=15)
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
+            LOG.warning('Ticket %s exists; audit presentation unavailable',c.id)
+        await respond(i,f'✅ Žádost byla přijata: {c.mention}. Přehled a další postup najdeš přímo v ticketu.' if panel_ok else f'Ticket byl vytvořen: {c.mention}. Úvodní zprávu nelze ověřit. Pokud chybí, napiš žádost přímo do ticketu; bot ji nebude opakovat.')
 
 async def audit(g,text):
     c=await bot.fetch_channel(STATE.get('ticketlog'))
@@ -385,7 +421,9 @@ def readable_ticket(i):
     if not data:return False
     try:extra=CASES.route(i.channel_id,data[1],ROLES,allow_pending=True)
     except ValueError:extra=set()
-    return data[0]==i.user.id or is_staff(i) or bool(extra & {r.id for r in i.user.roles})
+    try:allowed=case_base_ids(CASES,i.channel_id,data[1],ROLES)|extra
+    except ValueError:return False
+    return data[0]==i.user.id or i.user.id==i.guild.owner_id or bool(allowed & {r.id for r in i.user.roles})
 
 def closable(i):
     if not check_guild(i) or not bot.installed or i.user.bot or getattr(i.user,'pending',False) or i.user.is_timed_out() or not isinstance(i.channel,discord.TextChannel) or i.channel.category_id!=STATE.get('cases'):return False
@@ -393,7 +431,9 @@ def closable(i):
     if not data or CASES.phase(i.channel_id)!='open':return False
     try:extra=CASES.route(i.channel_id,data[1],ROLES)
     except ValueError:return False
-    return data[0]==i.user.id or is_staff(i) or bool(extra & {r.id for r in i.user.roles})
+    try:allowed=case_base_ids(CASES,i.channel_id,data[1],ROLES)|extra
+    except ValueError:return False
+    return data[0]==i.user.id or bool(desk_rank({r.id for r in i.user.roles},ROLES,allowed))
 
 class DeskLifecycleModal(discord.ui.Modal):
     def __init__(self,action):
@@ -410,12 +450,26 @@ async def close_ticket(i):
 
 async def refresh_case_panel(c,kind):
     case=CASES.get(c.id)
-    if not case['intro']:return
+    if not case['intro']:return False
     try:
-        m=await c.fetch_message(int(case['intro']))
+        m=await asyncio.wait_for(c.fetch_message(int(case['intro'])),timeout=10)
         if m.author.id==bot.user.id:
-            await m.edit(embeds=[case_embed(c.id,kind),*m.embeds[1:]],view=ClosePanel(),allowed_mentions=NO_MENTIONS)
-    except discord.HTTPException:LOG.warning('Ticket panel update failed: %s',c.id)
+            intake=None
+            others=list(m.embeds[1:])
+            if m.embeds:
+                _,marker,body=(m.embeds[0].description or '').partition(CASE_INTAKE_MARKER)
+                if marker:intake=body
+            if intake is None and len(others)==1 and others[0].title=='Podklady k žádosti':
+                intake=others[0].description;others=[]
+            placement=CASES.archive_state(c.id)
+            phase=CASES.phase(c.id)
+            if placement['pending'] or CASES.route_pending(c.id):phase='pending'
+            elif placement['location']=='archive':phase='archived'
+            await asyncio.wait_for(m.edit(embeds=[case_embed(c.id,kind,intake=intake),*others],view=ClosePanel(phase),allowed_mentions=NO_MENTIONS),timeout=10)
+            return True
+    except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
+        LOG.warning('Ticket panel update failed: %s',c.id)
+    return False
 
 def legacy_desk_embed():
     e=embed('Community Desk | Jak ti můžeme pomoci?','Jedno místo pro podporu, bezpečnost, spolupráci i laboratorní žádosti. Vyber službu, vyplň krátký formulář a Polygon ti založí soukromý ticket.',ACCENT,'COMMUNITY SERVICES / 01')
@@ -426,7 +480,7 @@ def legacy_desk_embed():
     e.add_field(name='03 / Soukromí a bezpečnost',value='Případ vidí žadatel, pověření moderátoři, bot a správci s oprávněním Administrator. U spolupráce a laboratoře lze výslovně přizvat odborný tým už ve formuláři. Neposílej hesla, tokeny ani citlivé osobní údaje. Při bezprostředním ohrožení kontaktuj příslušnou pomoc. Po uzavření zůstane soukromý kanál pouze pro čtení; lze jej znovu otevřít. Bot nevytváří přepis. Evidence obsahuje stav, důvody a hodnocení.',inline=False)
     return e
 
-def desk_embed():
+def previous_desk_embed():
     copy=(
         'Potřebuješ pomoc, chceš něco nahlásit nebo máš návrh na spolupráci? Vyber důvod kontaktu v nabídce pod zprávou.\n\n'
         '**Pomoc a dotazy**\n'
@@ -444,6 +498,14 @@ def desk_embed():
     e.set_author(name='CYLAB  /  Community Desk')
     return validate_embed(e)
 
+def desk_embed():
+    e=previous_desk_embed()
+    e.description=('Vyber důvod a vyplň krátký formulář. Vznikne soukromý ticket.\n\n'
+        '**Pomoc a dotazy / Spolupráce** — moderace, Community Manager, Directorate.\n'
+        '**Bezpečnost / Laboratoř** — moderace, Community Manager. Infrastructure pouze se souhlasem u labu.\n\n'
+        '-# Neposílej hesla ani tokeny. Uzavřený ticket lze archivovat nebo odstranit; odstranění kanálu smaže jeho zprávy, ne evidenci.')
+    return validate_embed(e)
+
 def welcome_embed(member):
     name=discord.utils.escape_markdown(member.display_name)
     copy=(
@@ -455,24 +517,29 @@ def welcome_embed(member):
     )
     return validate_embed(embed('Vítej v CYLAB',copy,ACCENT,'WELCOME / COMMUNITY'))
 
-def case_embed(cid,kind):
+CASE_INTAKE_MARKER='\n\n**Žádost**\n'
+
+def case_embed(cid,kind,intake=None):
     service=SERVICES[kind];case=CASES.get(cid)
     meta=CASES.meta(cid);phase=CASES.phase(cid)
     try:routed=CASES.route(cid,kind,ROLES,allow_pending=True)
     except ValueError:routed=set()
-    team_label=(', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')) if routed else 'Moderace'
+    team_label='Moderace' if not meta or meta.get('staff_scope',1)==1 else 'Moderace, Community Manager'+(', Directorate' if kind in ('support','collab') else '')
+    if routed:team_label+=', '+', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')
     state_label=STATUS[case['status']] if phase=='open' else PHASES[phase]
+    placement=CASES.archive_state(cid)
+    if placement['pending']:state_label='Přesun čeká na ověření'
+    elif CASES.route_pending(cid):state_label='Odvolání souhlasu čeká na ověření'
+    elif meta and meta['delete_actor']:state_label='Mazání čeká na ověření'
+    elif meta and meta['channel_deleted']:state_label='Kanál odstraněn'
+    elif placement['location']=='archive':state_label+=' · Archiv'
     prio_label=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal']
     owner_label=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato'
-    body=(
-        f'{service.next_step}\n\n'
-        f'**Stav:** {state_label} · **Priorita:** {prio_label}\n'
-        f'**Oblast:** {ROUTING[kind]} · **Tým:** {team_label}\n'
-        f'**Řešitel:** {owner_label}\n\n'
-        'Doplň podklady přímo sem. Historii, uzavření, znovuotevření i hodnocení najdeš pod `/desk`; souhlas s odborným týmem lze odvolat přes `/desk odvolat-souhlas`.\n\n'
-        '-# Neuváděj hesla ani tokeny. Místnost vidí žadatel, moderátoři, bot a správci (a odborný tým jen se souhlasem). Uzavřený kanál zůstává pro čtení; bot nevytváří přepis.'
-    )
-    e=embed(f'Případ #{cid} · {service.title}',body,service.color,f'CASE / {cid}')
+    body=f'**Stav:** {state_label} · **Priorita:** {prio_label}\n'
+    if meta:body+=f'**Žadatel:** <@{meta["owner"]}>\n'
+    body+=f'**Řešitel:** {owner_label} · **Tým:** {team_label}'
+    if intake is not None:body+=CASE_INTAKE_MARKER+intake
+    e=embed(f'Ticket · {service.title}',body,service.color,f'CASE / {cid}')
     e.set_author(name='CYLAB  /  Community Desk')
     return validate_embed(e)
 
@@ -490,11 +557,11 @@ class Intake(discord.ui.Modal):
     def __init__(self,kind):
         super().__init__(title=SERVICES[kind].title,timeout=600);self.kind=kind
         self.subject=discord.ui.TextInput(label='Stručný předmět',placeholder='Jednou větou: s čím potřebuješ pomoci?',min_length=3,max_length=100)
-        self.details=discord.ui.TextInput(label='Popis žádosti (bez tajných údajů)',placeholder=SERVICES[kind].prompt[:100],style=discord.TextStyle.paragraph,min_length=10,max_length=1500)
+        self.details=discord.ui.TextInput(label='Popis · moderace, CM, Directorate' if kind in ('support','collab') else 'Popis · moderace, Community Manager',placeholder=SERVICES[kind].prompt[:100],style=discord.TextStyle.paragraph,min_length=10,max_length=1500)
         self.add_item(self.subject);self.add_item(self.details)
         self.consent=None
-        if kind in SPECIALISTS:
-            self.consent=discord.ui.TextInput(label='Zapojit odborný tým? Napiš ANO',required=False,max_length=3,placeholder=', '.join(SPECIALISTS[kind])+' uvidí celý ticket. Prázdné = jen moderace.')
+        if kind=='lab':
+            self.consent=discord.ui.TextInput(label='Zapojit odborný tým? Napiš ANO',required=False,max_length=3,placeholder=', '.join(SPECIALISTS[kind])+' uvidí celý ticket. Prázdné = bez Infrastructure.')
             self.add_item(self.consent)
     async def on_submit(self,i):
         await open_ticket(i,self.kind,str(self.subject).strip(),str(self.details).strip(),bool(self.consent and self.consent.value.strip().upper()=='ANO'))
@@ -513,23 +580,24 @@ async def case_action(i,action):
             data=parse_ticket(c.topic)
             if not data or CASES.phase(c.id)!='open' or CASES.archive_state(c.id)!={'location':'active','pending':None}:raise ValueError('Případ není dostupný.')
             extra=CASES.route(c.id,data[1],ROLES)
-            if not (actor.id==g.owner_id or raw & (base|extra)) or actor.id==data[0] or not c.permissions_for(actor).view_channel:
+            allowed=case_base_ids(CASES,c.id,data[1],ROLES)|extra
+            if not desk_rank(raw,ROLES,allowed) or actor.id==data[0] or not c.permissions_for(actor).view_channel:
                 raise ValueError('Tento případ musí řešit jiný oprávněný člen týmu.')
-            team=service_staff([],fresh.values(),base|extra)
+            team=service_staff([],fresh.values(),allowed)
             requester=await asyncio.wait_for(g.fetch_member(data[0]),timeout=10)
             requester_raw=getattr(requester,'_roles',None)
             if requester.id!=data[0] or requester.bot or requester.pending or requester_raw is None or not set(requester_raw)<=fresh.keys():raise ValueError('Žadatele nelze ověřit.')
             if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError('Ticket je uzavřený.')
             CASES.track(c.id,*data)
-            case=CASES.change(c.id,action,actor.id,actor.id==g.owner_id or ROLES['Administrator'] in raw)
+            override=await case_override(g,actor,CASES.get(c.id),fresh,ROLES,allowed)
+            case=CASES.change(c.id,action,actor.id,override)
         except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,KeyError,AttributeError) as exc:
             return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ nebo oprávnění nelze ověřit.')
         # The local workflow and history are already committed. A failed
         # presentation must not misreport the state or repeat the transition.
         presented=True
         try:
-            await asyncio.wait_for(refresh_case_panel(c,data[1]),timeout=20)
-            await asyncio.wait_for(c.send(embed=embed('Aktualizace případu',f'**{STATUS[case["status"]]}**\nŘešitel: '+(f'<@{case["assignee"]}>' if case['assignee'] else 'nepřidělen'),SERVICES[data[1]].color,'CASE / STATUS'),allowed_mentions=NO_MENTIONS),timeout=15)
+            presented=await asyncio.wait_for(refresh_case_panel(c,data[1]),timeout=25)
             await asyncio.wait_for(audit(g,f'Stav ticketu `{c.id}` | akce `{action}` | člen `{i.user.id}`'),timeout=15)
         except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
             presented=False;LOG.warning('Ticket workflow presentation unavailable: %s',c.id)
@@ -546,7 +614,12 @@ class TicketPanel(discord.ui.View):
     async def on_error(self,i,error,item):LOG.error('Ticket panel: %s',type(error).__name__);await respond(i,'Operace selhala. Kontaktuj moderátora.')
 
 class ClosePanel(discord.ui.View):
-    def __init__(self):super().__init__(timeout=None)
+    def __init__(self,phase=None):
+        super().__init__(timeout=None)
+        if phase=='open':self.remove_item(self.reopen)
+        elif phase is not None:
+            for item in (self.close,self.claim,self.workflow):self.remove_item(item)
+            if phase!='closed':self.remove_item(self.reopen)
     @discord.ui.button(label='Uzavřít ticket',style=discord.ButtonStyle.secondary,custom_id='polygon:ticket:close:v1')
     async def close(self,i,button):
         if not closable(i):return await respond(i,'Tento ticket nemůžeš uzavřít.')
@@ -555,7 +628,7 @@ class ClosePanel(discord.ui.View):
     async def reopen(self,i,button):
         if not readable_ticket(i) or CASES.phase(i.channel_id)!='closed':return await respond(i,'Případ není uzavřený nebo není dostupný.')
         if i.channel.category_id!=STATE.get('cases') or CASES.archive_state(i.channel_id)['location']!='active':
-            return await respond(i,'Archivovaný případ musí vlastník nejprve vrátit do aktivní kategorie (/desk vratit).')
+            return await respond(i,'Archivovaný případ musí vedoucí nejprve vrátit do aktivní kategorie (/desk vratit).')
         await i.response.send_modal(DeskLifecycleModal('otevrit'))
     @discord.ui.button(label='Převzít',emoji='🙋',style=discord.ButtonStyle.primary,custom_id='polygon:case:claim:v2')
     async def claim(self,i,button):await case_action(i,'claim')

@@ -61,7 +61,7 @@ class Cases:
     def transition(self,cid,action,actor,override=False):
         cur=self.get(cid);state=cur['status'];assigned=cur['assignee'];actor=str(actor)
         if action=='claim':
-            if assigned and assigned!=actor:raise ValueError('Ticket už převzal jiný moderátor.')
+            if assigned and assigned!=actor and not override:raise ValueError('Ticket už řeší jiný člen týmu. Převzetí vyžaduje vyšší kompetenci.')
             if assigned==actor:raise ValueError('Tento ticket už řešíš.')
             new,who='active',actor
         else:
