@@ -132,6 +132,14 @@ class Desk(Cases):
             self.db.execute('BEGIN IMMEDIATE')
             if self.intake_pending(owner,kind):raise ValueError('Předchozí vytvoření ticketu čeká na ruční ověření.')
             self.db.execute('INSERT INTO desk_intake_pending(owner,lane,kind,created) VALUES(?,?,?,?)',(str(owner),lane,kind,int(time.time())))
+    def intake_rejected(self,owner,kind):
+        """Clear only an unobserved reservation after a definite create rejection."""
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            pending=self.intake_pending(owner,kind)
+            if not pending or pending['kind']!=kind or pending['channel_id'] is not None:
+                raise ValueError('Vytvoření vyžaduje ruční ověření.')
+            self.db.execute('DELETE FROM desk_intake_pending WHERE owner=? AND lane=?',(str(owner),pending['lane']))
     def intake_observe(self,owner,kind,cid):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')

@@ -378,7 +378,12 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         except (ValueError,sqlite3.Error):
             return await respond(i,'Vytvoření ticketu nelze bezpečně zahájit. Kontaktuj moderaci.')
         try:
-            created=await asyncio.wait_for(g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request'),timeout=15)
+            try:
+                created=await asyncio.wait_for(g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request'),timeout=15)
+            except (discord.Forbidden,discord.NotFound):
+                # Explicit rejection of the create itself, not its later readback.
+                CASES.intake_rejected(i.user.id,kind)
+                return await respond(i,'Discord vytvoření ticketu odmítl. Kontaktuj moderaci.')
             CASES.intake_observe(i.user.id,kind,created.id)
             c=await asyncio.wait_for(bot.fetch_channel(created.id),timeout=10)
             if not isinstance(c,discord.TextChannel) or c.id!=created.id or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise ValueError('Identita nového ticketu nebyla ověřena.')

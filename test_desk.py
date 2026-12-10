@@ -23,6 +23,13 @@ class DeskTests(unittest.TestCase):
         self.d.register_new(2,20,'support',mapped,reserved=True)
         self.assertIsNone(self.d.intake_pending(20,'support'))
         self.assertIsNotNone(self.d.intake_pending(20,'safety'))
+    def test_definite_rejection_can_clear_only_unobserved_reservation(self):
+        self.d.intake_begin(20,'support')
+        self.d.intake_rejected(20,'support')
+        self.assertIsNone(self.d.intake_pending(20,'lab'))
+        self.d.intake_begin(20,'support');self.d.intake_observe(20,'support',2)
+        with self.assertRaises(ValueError):self.d.intake_rejected(20,'support')
+        self.assertEqual(self.d.intake_pending(20,'support')['channel_id'],'2')
     def test_intake_reservation_retained_on_registration_rollback(self):
         import sqlite3
         mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Infrastructure':113}
