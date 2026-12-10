@@ -106,7 +106,7 @@ def private_plan(gid,mapped,channels,live,roles,state,bot_id):
                 after.append(dict(type='member',id=x['id'],allow=0,deny=x['deny']))
             if x['allow']&VIEW and not ((x['type']=='role' and x['id'] in ids) or (x['type']=='member' and x['id']==bot_id)):
                 notes.append(key+' — odebrán nekanonický přístup ('+x['type']+')')
-        after.append(dict(type='role',id=gid,allow=0,deny=mask))
+        after.append(dict(type='role',id=gid,allow=0,deny=mask|discord.Permissions(create_instant_invite=True).value))
         for rid in ids:after.append(dict(type='role',id=rid,allow=mask,deny=0))
         after.append(dict(type='member',id=bot_id,allow=mask,deny=0))
         after.sort(key=lambda x:(x['type'],x['id']))
@@ -150,7 +150,7 @@ def matrix_report(gid,mapped,channels,live,roles,state,bot_id,*,gate_enabled,lab
         before=_norm_overwrites(ch);after=before;scope='protected-or-unmanaged/read-only'
         if gate_enabled and ch.id in targets:
             scope='managed-public'
-            try:after=static_public_rows(gid,mapped,targets[ch.id],bot_id,before,lab_enabled=lab_enabled,community_global=roles[community].permissions.value if community in roles else 0)
+            try:after=static_public_rows(gid,mapped,targets[ch.id],bot_id,before,lab_enabled=lab_enabled)
             except ValueError:scope='managed-public/needs-review';after=before
         elif ch.id in canonical:
             scope='managed-private';after=private_targets.get(ch.id,before)

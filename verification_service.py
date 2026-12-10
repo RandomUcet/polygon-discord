@@ -187,7 +187,8 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
         findings.append('Chybí schválená politika Community.')
     else:
         try:check_channel_acl(channels.values(),policy)
-        except (ValueError,TypeError,AttributeError):findings.append('Skutečná ACL role Community neodpovídají uložené politice.')
+        except ValueError as exc:findings.append(str(exc)[:250])
+        except (TypeError,AttributeError):findings.append('ACL role Community nelze načíst.')
     staff_ids={role_map[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in role_map}
     targets={k:channel_map.get(k) for k in sorted(KEEP)}
     targets['panel']=state_map.get('panel')
@@ -470,7 +471,7 @@ class VerificationService:
                 if len(roles)!=len(role_rows) or len(channels)!=len(channel_rows):raise ValueError('Nejednoznačná inventura.')
                 smap=self.state.data['objects'] if hasattr(self.state,'data') else dict(self.state)
                 policy=self.store.load_policy()
-                findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=lab_aktivni,bot_id=self.bot.user.id)
+                findings=gate_findings(g.id,self.roles,self.channels,smap,roles,channels,policy,lab_enabled=bool(self.lab_enabled()),bot_id=self.bot.user.id)
                 if policy and policy.owner_id!=g.owner_id:findings.append('Uložená politika má jiného vlastníka.')
                 me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=20)
                 findings.extend(bot_grant_findings(g.id,self.roles,roles,me,self.bot.user.id))

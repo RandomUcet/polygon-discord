@@ -20,7 +20,7 @@ PUBLISH_WRITE=discord.Permissions(send_messages=True,embed_links=True,attach_fil
 PUBLIC_USAGE=MEMBER_BITS|discord.Permissions(create_private_threads=True,create_instant_invite=True).value
 VOICE_BOT=discord.Permissions(view_channel=True,connect=True,move_members=True,manage_channels=True).value
 
-def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False,community_global=0):
+def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
     """Exact static role ACLs. Preserve explicit individual DENIES, never hidden grants."""
     cid=rm['Community']
     staff={rm[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in rm}
@@ -36,11 +36,14 @@ def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False,community_gl
     readonly=key in READ_ONLY or entry or always
     use=VIEW|READ if readonly else VOICE_MEMBER if key=='lobby' else TEXT_MEMBER
     baseline=VIEW|READ if entry or always else 0
-    rows=[row('role',gid,allow=baseline,deny=PUBLIC_USAGE&~baseline)]
+    # On writable public channels, CREATE_INSTANT_INVITE is inherited from
+    # the owner's live global role setting. Do not pin an allow that survives
+    # later role revocation. Read-only and private surfaces remain restricted.
+    invite=discord.Permissions(create_instant_invite=True).value
+    usage=PUBLIC_USAGE if readonly or paused or key=='lobby' else PUBLIC_USAGE&~invite
+    rows=[row('role',gid,allow=baseline,deny=usage&~baseline)]
     if entry:rows.append(row('role',cid,deny=VIEW))
-    elif not always and not paused:
-        invite=discord.Permissions(create_instant_invite=True).value if not readonly and key!='lobby' and community_global&discord.Permissions(create_instant_invite=True).value else 0
-        rows.append(row('role',cid,allow=use|invite))
+    elif not always and not paused:rows.append(row('role',cid,allow=use))
     # Staff exemption matches member_verified. It is not owner authorization.
     role_allows={}
     if paused:
@@ -94,7 +97,7 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         row['deny']=(row['deny']&~clear)|deny
     for key,id in targets.items():
         ch=channels[id];before=_norm_overwrites(ch)
-        after=static_public_rows(gid,rm,key,bot_id,before,lab_enabled=lab_enabled,community_global=role.permissions.value)
+        after=static_public_rows(gid,rm,key,bot_id,before,lab_enabled=lab_enabled)
         entry=key=='welcome';always=key in ('rules','panel');paused=key=='labaccess' and not lab_enabled
         expected[id]=(entry or always,always or (not entry and not paused))
         if before!=after:changes.append((id,before,after))

@@ -40,7 +40,7 @@ class GrantPolicy:
             # Verified members lose access only to explicitly designated entry-only channels.
             if cid in self.entry_channels:
                 if allow!=0 or deny!=VIEW:raise ValueError('Vstupní ACL smí pouze skrýt ověřovací kanál.')
-            elif deny or allow<0 or allow&~COMMUNITY_CHANNEL_BITS or not allow&VIEW:
+            elif deny<0 or allow<0 or (allow|deny)&~COMMUNITY_CHANNEL_BITS or allow&deny or not allow&VIEW:
                 raise ValueError('Role Community nesmí obsahovat privilegované ACL.')
             acl[cid]=(allow,deny)
         if not self.optional_channels<=acl.keys()-self.entry_channels:raise ValueError('Neplatné volitelné kanály.')
@@ -70,7 +70,7 @@ def safe_public_channel(ch,policy):
     row=community_row(ch,policy)
     if row is None:return False
     allow,deny=row
-    return (not deny and bool(allow&VIEW) and not allow&~COMMUNITY_CHANNEL_BITS
+    return (allow>=0 and deny>=0 and bool(allow&VIEW) and not allow&deny and not (allow|deny)&~COMMUNITY_CHANNEL_BITS
             and any(k=='role' and rid==policy.guild_id and d&VIEW and not a&VIEW for k,rid,a,d in acl_rows(ch)))
 
 def public_clone(ch,channels,policy):

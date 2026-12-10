@@ -126,3 +126,12 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
         self.channels.append(self.ch(4,self.ow(VIEW|discord.Permissions(manage_webhooks=True).value)))
         with self.assertRaises(ValueError):await self.s(self.i)
         self.member.add_roles.assert_not_awaited()
+
+    async def test_safe_channel_deny_does_not_break_verification(self):
+        send=discord.Permissions(send_messages=True).value
+        self.channels[1]=self.ch(3,S(id=1,allow=0,deny=VIEW,is_role=lambda:True),self.ow(VIEW,send))
+        self.assertEqual(await self.s(self.i),'granted')
+    def test_denial_of_ordinary_usage_is_valid_in_approved_policy(self):
+        send=discord.Permissions(send_messages=True).value
+        p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,send),))
+        self.assertEqual(p.checked_acl()[3],(VIEW,send))

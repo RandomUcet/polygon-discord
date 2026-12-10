@@ -180,7 +180,10 @@ class CommunityInvitePolicyTests(unittest.TestCase):
         invite=discord.Permissions(create_instant_invite=True).value
         roles={1:S(permissions=discord.Permissions.none()),10:S(permissions=discord.Permissions(invite))}
         for k in ('general','news','welcome','rules','panel','labaccess'):
-            rows=static_public_rows(1,{'Community':10},k,55,[],community_global=invite)
+            rows=static_public_rows(1,{'Community':10},k,55,[])
             bits=effective_bits(1,{10},roles,rows)
             self.assertEqual(bool(bits&invite),k=='general',k)
             self.assertFalse(effective_bits(1,set(),roles,rows)&invite,k)
+            # Revoking the global permission must remove it immediately, without ACL rewrite.
+            revoked={**roles,10:S(permissions=discord.Permissions.none())}
+            self.assertFalse(effective_bits(1,{10},revoked,rows)&invite,k)
