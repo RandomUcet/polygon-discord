@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from spark import SparkConfig, SparkIntelligence, SparkStore
+from spark import SparkConfig, SparkHTTPClient, SparkIntelligence, SparkStore
 
 
 class SparkAdmissionPolicyTests(unittest.IsolatedAsyncioTestCase):
@@ -113,6 +113,8 @@ class SparkAdmissionPolicyTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await asyncio.to_thread(entered.wait, 3))
             task.cancel()
             await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.sleep(0)
             self.assertFalse(task.done())
             self.assertIn(42, self.svc._active_users)
             self.assertEqual(self.store.calls_today(), 1)
@@ -136,3 +138,85 @@ class SparkAdmissionPolicyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await asyncio.wait_for(pending, 5), 0)
         self.client.embed.assert_not_called()
         self.assertEqual(self.store.calls_today(), 0)
+
+
+    async def test_failed_probe_invalidates_previous_health_and_falls_back(self):
+        await self.svc.refresh_broker_health()
+        self.assertTrue(self.svc.effective_config()['broker_healthy'])
+        self.client.probe_broker_health.side_effect = ConnectionError('private diagnostic')
+        health = await self.svc.refresh_broker_health(force=True)
+        self.assertFalse(health['healthy'])
+        self.assertNotIn('private diagnostic', health['detail'])
+        answer = await self.svc.answer_question(42, 'Co je CYLAB?')
+        self.assertFalse(answer.ai_generated)
+        self.assertTrue(answer.citations)
+        self.client.chat_json.assert_not_called()
+        self.client.embed.assert_not_called()
+        self.assertEqual(self.store.calls_today(), 0)
+        self.assertFalse(self.svc._active_users)
+
+    async def test_direct_chat_only_and_invalid_model_response_fallback(self):
+        self.client.chat_json.return_value = {}
+        answer = await self.svc.answer_question(42, 'Co je CYLAB?')
+        self.assertFalse(answer.ai_generated)
+        self.assertTrue(answer.citations)
+        self.client.chat_json.assert_called_once()
+        self.client.embed.assert_not_called()
+        self.assertEqual(self.store.calls_today(), 1)
+        self.assertFalse(self.svc._active_users)
+
+    async def test_dispatch_is_submitted_before_next_loop_turn(self):
+        await self.svc.refresh_broker_health()
+        loop = asyncio.get_running_loop()
+        submitted = []
+        real_submit = loop.run_in_executor
+        def submit(executor, fn, *args):
+            submitted.append(self.store.calls_today())
+            return real_submit(executor, fn, *args)
+        with patch.object(loop, 'run_in_executor', side_effect=submit):
+            task = asyncio.create_task(self.svc._infer('qa', 'qa', lambda: 'ok'))
+            await asyncio.sleep(0)
+            self.assertEqual(submitted, [1])
+            self.assertEqual(await task, 'ok')
+
+    async def test_executor_submission_failure_releases_reservation(self):
+        await self.svc.refresh_broker_health()
+        loop = asyncio.get_running_loop()
+        with patch.object(loop, 'run_in_executor', side_effect=RuntimeError('executor closed')):
+            answer = await self.svc.answer_question(42, 'Co je CYLAB?')
+        self.assertFalse(answer.ai_generated)
+        self.client.chat_json.assert_not_called()
+        self.assertFalse(self.svc._active_users)
+        self.assertEqual(self.svc._queued, 0)
+        row = self.store.db.execute('SELECT status FROM spark_calls').fetchone()
+        self.assertEqual(row['status'], 'error')
+
+
+class SparkTransportConfigTests(unittest.TestCase):
+    def test_explicit_incomplete_broker_never_falls_through_to_direct(self):
+        cfg = SparkConfig.from_env({
+            'POLYGON_SPARK_ENABLED': '1',
+            'POLYGON_SPARK_TRANSPORT': 'broker',
+            'POLYGON_SPARK_CHAT_URL': 'http://spark.invalid/v1',
+            'POLYGON_SPARK_API_KEY': 'test-key',
+        })
+        self.assertFalse(cfg.direct)
+        self.assertFalse(cfg.broker_configured())
+        self.assertEqual(cfg.chat_url, '')
+        self.assertEqual(cfg.service_token, '')
+        client = SparkHTTPClient(cfg)
+        with patch.object(client, '_opener') as opener:
+            self.assertFalse(client.probe_broker_health()['healthy'])
+            with self.assertRaises(RuntimeError):
+                client.chat_json('system', 'question')
+            opener.open.assert_not_called()
+
+    def test_invalid_transport_and_endpoint_are_rejected_without_credentials(self):
+        with self.assertRaises(ValueError):
+            SparkConfig.from_env({'POLYGON_SPARK_TRANSPORT': 'typo'})
+        for url in ('http://user:example-secret@spark.invalid/v1',
+                    'http://spark.invalid:99999/v1', 'http://spark.invalid:0/v1',
+                    'http://spark.invalid/v1?token=example-secret'):
+            with self.subTest(url=url), self.assertRaises(ValueError) as err:
+                SparkConfig.from_env({'POLYGON_SPARK_CHAT_URL': url})
+            self.assertNotIn('example-secret', str(err.exception))
