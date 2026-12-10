@@ -20,7 +20,7 @@ PUBLISH_WRITE=discord.Permissions(send_messages=True,embed_links=True,attach_fil
 PUBLIC_USAGE=MEMBER_BITS|discord.Permissions(create_private_threads=True,create_instant_invite=True).value
 VOICE_BOT=discord.Permissions(view_channel=True,connect=True,move_members=True,manage_channels=True).value
 
-def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
+def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False,community_global=0):
     """Exact static role ACLs. Preserve explicit individual DENIES, never hidden grants."""
     cid=rm['Community']
     staff={rm[k] for k in (*MODERATION_STAFF,'Founder','Directorate') if k in rm}
@@ -38,7 +38,9 @@ def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
     baseline=VIEW|READ if entry or always else 0
     rows=[row('role',gid,allow=baseline,deny=PUBLIC_USAGE&~baseline)]
     if entry:rows.append(row('role',cid,deny=VIEW))
-    elif not always and not paused:rows.append(row('role',cid,allow=use))
+    elif not always and not paused:
+        invite=discord.Permissions(create_instant_invite=True).value if not readonly and key!='lobby' and community_global&discord.Permissions(create_instant_invite=True).value else 0
+        rows.append(row('role',cid,allow=use|invite))
     # Staff exemption matches member_verified. It is not owner authorization.
     role_allows={}
     if paused:
@@ -92,7 +94,7 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         row['deny']=(row['deny']&~clear)|deny
     for key,id in targets.items():
         ch=channels[id];before=_norm_overwrites(ch)
-        after=static_public_rows(gid,rm,key,bot_id,before,lab_enabled=lab_enabled)
+        after=static_public_rows(gid,rm,key,bot_id,before,lab_enabled=lab_enabled,community_global=role.permissions.value)
         entry=key=='welcome';always=key in ('rules','panel');paused=key=='labaccess' and not lab_enabled
         expected[id]=(entry or always,always or (not entry and not paused))
         if before!=after:changes.append((id,before,after))
@@ -122,7 +124,7 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
             raise ValueError('Community má oprávnění mimo veřejné kanály: '+ch.name+'; použij /overeni kanal.')
         if not isinstance(ch,discord.CategoryChannel) and any(discord.Permissions(effective_bits(gid,ids,roles,rows)).view_channel for ids in (set(),{cid})):
             raise ValueError('Další veřejný kanál mimo známou mapu: '+ch.name)
-    policy=GrantPolicy(gid,owner,cid,frozenset({targets['welcome']}),tuple(sorted(acl)),vc)
+    policy=GrantPolicy(gid,owner,cid,frozenset({targets['welcome']}),tuple(sorted(acl)),vc,frozenset(id for id,_,_ in acl if id not in targets.values()))
     policy.checked_acl()
     for id,before,after in changes:
         if id in expected:

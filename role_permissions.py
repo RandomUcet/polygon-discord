@@ -150,7 +150,7 @@ def matrix_report(gid,mapped,channels,live,roles,state,bot_id,*,gate_enabled,lab
         before=_norm_overwrites(ch);after=before;scope='protected-or-unmanaged/read-only'
         if gate_enabled and ch.id in targets:
             scope='managed-public'
-            try:after=static_public_rows(gid,mapped,targets[ch.id],bot_id,before,lab_enabled=lab_enabled)
+            try:after=static_public_rows(gid,mapped,targets[ch.id],bot_id,before,lab_enabled=lab_enabled,community_global=roles[community].permissions.value if community in roles else 0)
             except ValueError:scope='managed-public/needs-review';after=before
         elif ch.id in canonical:
             scope='managed-private';after=private_targets.get(ch.id,before)

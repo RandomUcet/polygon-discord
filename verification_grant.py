@@ -30,6 +30,7 @@ class GrantPolicy:
     # (channel ID, allow bits, deny bits), including category and synced children.
     community_acl:tuple
     dynamic_voice_category:int|None=None
+    optional_channels:frozenset=frozenset()
 
     def checked_acl(self):
         acl={}
@@ -42,6 +43,7 @@ class GrantPolicy:
             elif deny or allow<0 or allow&~COMMUNITY_CHANNEL_BITS or not allow&VIEW:
                 raise ValueError('Role Community nesmí obsahovat privilegované ACL.')
             acl[cid]=(allow,deny)
+        if not self.optional_channels<=acl.keys()-self.entry_channels:raise ValueError('Neplatné volitelné kanály.')
         if not self.entry_channels or not (acl.keys()-self.entry_channels):
             raise ValueError('Chybí schválené oddělení vstupu a komunity.')
         return acl
@@ -93,6 +95,7 @@ def check_channel_acl(channels,policy):
         if ch.id in policy.entry_channels:
             if row!=expected.get(ch.id):raise ValueError('Změnilo se skrytí vstupního kanálu.')
         elif ch.id in expected:
+            if ch.id in policy.optional_channels and row is None:continue
             # Previously approved channel IDs may change ordinary usage rights.
             # Keep visibility bounded and never accept elevated Community bits.
             if row!=expected[ch.id] and not safe_public_channel(ch,policy):
@@ -106,7 +109,7 @@ def check_channel_acl(channels,policy):
             if not public_clone(ch,channels,policy):
                 raise ValueError('Nový kanál '+str(ch.id)+' není schválen. Vlastník: /overeni kanal.')
         if row is not None:observed[ch.id]=row
-    if not policy.entry_channels<=seen or not set(expected)<=seen:
+    if not policy.entry_channels<=seen or not (set(expected)-policy.optional_channels)<=seen:
         raise ValueError('Chybí schválený kanál. Vlastník: /overeni kontrola.')
     return observed
 

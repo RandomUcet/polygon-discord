@@ -107,7 +107,7 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
             return c
         # MagicMock type is not the Discord class; use __class__ comparison
         # through isinstance and a common mock spec.
-        self.channels=[self.ch(2),ch(3,44),ch(4,44)]
+        self.channels[:]=[self.ch(2),ch(3,44),ch(4,44)]
         self.assertEqual(await self.s(self.i),'granted')
     async def test_duplicate_in_different_category_denied(self):
         from unittest.mock import MagicMock
@@ -115,6 +115,14 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
             c=MagicMock(spec=discord.TextChannel);c.id=id;c.guild=self.g;c.category_id=category
             c._overwrites=[S(id=1,allow=0,deny=VIEW,is_role=lambda:True),self.ow()]
             return c
-        self.channels=[self.ch(2),ch(3,44),ch(4,45)]
+        self.channels[:]=[self.ch(2),ch(3,44),ch(4,45)]
+        with self.assertRaises(ValueError):await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_optional_channel_can_be_removed(self):
+        self.p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,0),(4,VIEW,0)),optional_channels=frozenset({4}))
+        self.assertEqual(await self.s(self.i),'granted')
+    async def test_new_channel_with_privileged_acl_rejected(self):
+        self.channels.append(self.ch(4,self.ow(VIEW|discord.Permissions(manage_webhooks=True).value)))
         with self.assertRaises(ValueError):await self.s(self.i)
         self.member.add_roles.assert_not_awaited()

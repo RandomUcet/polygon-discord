@@ -101,6 +101,7 @@ class VerificationStore:
                 entry_channels=frozenset(int(x) for x in d['entry_channels']),
                 community_acl=tuple((int(c), int(a), int(dn)) for c, a, dn in d['community_acl']),
                 dynamic_voice_category=d.get('dynamic_voice_category'),
+                optional_channels=frozenset(int(x) for x in d.get('optional_channels',[])),
             )
             p.checked_acl()
             return p
@@ -116,6 +117,7 @@ class VerificationStore:
             'entry_channels': sorted(policy.entry_channels),
             'community_acl': [list(x) for x in policy.community_acl],
             'dynamic_voice_category': policy.dynamic_voice_category,
+            'optional_channels': sorted(policy.optional_channels),
         }, ensure_ascii=False)
         now = int(time.time())
         with self.db:
@@ -590,7 +592,7 @@ class VerificationService:
                         row=community_row(ch,p)
                         acl=p.checked_acl();acl[ch.id]=row
                         from dataclasses import replace
-                        new=replace(p,community_acl=tuple(sorted((cid,a,d) for cid,(a,d) in acl.items())))
+                        new=replace(p,community_acl=tuple(sorted((cid,a,d) for cid,(a,d) in acl.items())),optional_channels=p.optional_channels|{ch.id})
                         check_channel_acl(channels.values(),new)
                         if potvrdit:self.store.save_policy(new,i.user.id)
                     except (ValueError,discord.HTTPException,asyncio.TimeoutError,TypeError,AttributeError,KeyError) as exc:
