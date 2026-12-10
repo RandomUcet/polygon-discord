@@ -57,7 +57,8 @@ def safe_community_clone(ch,channels,policy):
         if template.id==ch.id or template.id in policy.entry_channels or expected is None or not expected[0]&SEND:continue
         if type(template) is not type(ch) or getattr(template,'category_id',None)!=parent:continue
         source=raw_acl_signature(template)
-        if same_member_acl(source.get((True,policy.role_id),(0,0)),expected) and source==actual:return True
+        if not same_member_acl(source.get((True,policy.role_id),(0,0)),expected):continue
+        if source.keys()==actual.keys() and all(same_member_acl(actual[k],source[k]) if k==(True,policy.role_id) else actual[k]==source[k] for k in source):return True
     return False
 
 @dataclass(frozen=True)

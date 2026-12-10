@@ -3,7 +3,7 @@ import asyncio,logging,sqlite3
 import discord
 from discord import app_commands
 from core import parse_ticket
-from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage,SPECIALISTS,route_ids
+from desk import PRIORITIES,PHASES,ROUTING,reason,CATEGORY_LIMIT,category_usage,SPECIALISTS,route_ids,case_base_ids,desk_rank,DESK_RANKS
 from experience import STATUS
 from design import validate_embed,command_links,v2_text,v2_sep,v2_container,GRAPHITE,SIGNAL_ORANGE
 
@@ -40,6 +40,21 @@ def service_staff(base,fresh,extra):
     if any(by_id[r].id==getattr(getattr(by_id[r],'guild',None),'id',None) for r in extra):raise ValueError('Neplatná role týmu.')
     return [*base,*(by_id[r] for r in sorted(extra-{x.id for x in base}))]
 
+async def case_override(g,actor,case,fresh,mapped,allowed):
+    """Owner identity alone is not an operational rank. Resolve the current
+    assignee from REST; equal rank cannot seize another person's case."""
+    rank=desk_rank(set(actor._roles),mapped,allowed)
+    if not rank:raise ValueError('Nemáš kompetenci pro tento ticket.')
+    assigned=case['assignee']
+    if assigned==str(actor.id):return False
+    if not assigned:return rank>=20
+    try:incumbent=await asyncio.wait_for(g.fetch_member(int(assigned)),timeout=10)
+    except discord.NotFound:return rank>=20
+    raw=getattr(incumbent,'_roles',None)
+    if incumbent.id!=int(assigned) or raw is None or not set(raw)<=fresh.keys():raise ValueError('Řešitele nelze ověřit.')
+    other=desk_rank(set(raw),mapped,allowed) if not incumbent.bot and not incumbent.pending and not incumbent.is_timed_out() else 0
+    return rank>=20 and rank>other
+
 async def verified_queue_actor(bot,g,uid,guild_id,roles):
     """Use the REST identity and raw role IDs, not cached owner or role membership."""
     fresh_guild=await asyncio.wait_for(bot.fetch_guild(g.id),timeout=10)
@@ -52,7 +67,8 @@ async def verified_queue_actor(bot,g,uid,guild_id,roles):
     raw=getattr(actor,'_roles',None)
     if actor.id!=uid or actor.bot or actor.pending or actor.is_timed_out() or raw is None or not ({g.id}|base|set(raw))<=fresh.keys():
         raise ValueError('Aktuální členství nelze ověřit.')
-    if actor.id!=fresh_guild.owner_id and not set(raw)&(base|extra):
+    delegated={roles[k] for k in DESK_RANKS if k in roles}
+    if actor.id!=fresh_guild.owner_id and not set(raw)&(base|extra|delegated):
         raise ValueError('Fronta není dostupná.')
     return actor,fresh,base,set(raw)
 
@@ -66,12 +82,13 @@ def queue_rows(g,actor,fresh,base,raw,channels,category_id,store,roles):
         if not data or store.phase(c.id)!='open':continue
         try:
             extra=store.route(c.id,data[1],roles)
-            if not (base_staff or raw&extra):continue
+            case_base=case_base_ids(store,c.id,data[1],roles)
+            if not (actor.id==g.owner_id or raw&(case_base|extra)):continue
             if store.archive_state(c.id)!={'location':'active','pending':None}:raise ValueError()
             meta=store.meta(c.id)
             if meta and (meta['owner'],meta['kind'])!=(str(data[0]),data[1]):raise ValueError()
             if not store.db.execute('SELECT 1 FROM cases WHERE id=?',(str(c.id),)).fetchone():raise ValueError()
-            team=service_staff([],fresh.values(),base|extra)
+            team=service_staff([],fresh.values(),case_base|extra)
             requester=discord.Object(id=data[0],type=discord.Member)
             if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError()
             if not c.permissions_for(actor).view_channel:continue
@@ -134,8 +151,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         data=parse_ticket(c.topic)
         if not data:raise ValueError('Případ není dostupný.')
         extra=store.route(c.id,data[1],roles)
-        team=service_staff([],fresh_roles.values(),staff_ids|extra)
-        if not (actor.id==data[0] or staff(actor,g,extra)):
+        case_base=case_base_ids(store,c.id,data[1],roles)
+        team=service_staff([],fresh_roles.values(),case_base|extra)
+        if not (actor.id==data[0] or staff(actor,g,(case_base-staff_ids)|extra)):
             raise ValueError('Případ není dostupný.')
         if not c.permissions_for(actor).view_channel:raise ValueError('Případ není dostupný.')
         requester=actor if actor.id==data[0] else await current_member(g,data[0],fresh_roles)
@@ -156,7 +174,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     async def change_phase(i,action,note):
         async with bot.lock:
             g,c,actor,requester,m,opened,closed,actual=await context(i)
-            if actor.is_timed_out() or (actor.id!=requester.id and not staff(actor,g,store.route(c.id,m['kind'],roles))):raise ValueError('Změna případu nyní není dostupná.')
+            allowed=case_base_ids(store,c.id,m['kind'],roles)|store.route(c.id,m['kind'],roles)
+            if actor.is_timed_out() or (actor.id!=requester.id and not desk_rank(raw_roles(actor),roles,allowed)):raise ValueError('Změna případu nyní není dostupná.')
             if action=='reopen':
                 # One active case per requester; include unfinished operations and legacy rooms.
                 for other in await asyncio.wait_for(g.fetch_channels(),timeout=10):
@@ -220,23 +239,28 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         async with bot.lock:
             try:
                 g,c,actor,*_=await context(i)
-                if not staff(actor,g,store.route(c.id,store.meta(c.id)['kind'],roles)):raise ValueError('Tato akce je pouze pro pověřený tým.')
-                store.triage(c.id,actor.id,priorita.value,duvod,admin(actor,g))
+                kind=store.meta(c.id)['kind'];allowed=case_base_ids(store,c.id,kind,roles)|store.route(c.id,kind,roles)
+                fresh=await role_snapshot(g);actor=await current_member(g,actor.id,fresh)
+                if actor.is_timed_out() or not c.permissions_for(actor).view_channel:raise ValueError('Případ není dostupný.')
+                override=await case_override(g,actor,store.get(c.id),fresh,roles,allowed)
+                store.triage(c.id,actor.id,priorita.value,duvod,override)
                 await refresh(c,store.meta(c.id)['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
         await respond(i,'Priorita byla aktualizována. Nejde o garantovanou dobu reakce.')
-    @group.command(name='predat',description='Předat převzatý případ jinému oprávněnému moderátorovi')
+    @group.command(name='predat',description='Přidělit nebo předat případ oprávněnému řešiteli')
     async def transfer(i:discord.Interaction,komu:discord.Member,duvod:str):
         if not local(i):return await respond(i,'Případ není dostupný.')
         await ack(i)
         async with bot.lock:
             try:
                 g,c,actor,requester,*_=await context(i)
-                target=await current_member(g,komu.id,await role_snapshot(g))
-                extra=store.route(c.id,store.meta(c.id)['kind'],roles)
-                if not staff(actor,g,extra) or not staff(target,g,extra) or target.bot or target.pending or target.id==requester.id or not c.permissions_for(target).view_channel:
-                    raise ValueError('Předat lze pouze již oprávněnému moderátorovi.')
-                store.transfer(c.id,actor.id,target.id,duvod,admin(actor,g))
+                fresh=await role_snapshot(g);actor=await current_member(g,actor.id,fresh)
+                target=await current_member(g,komu.id,fresh)
+                kind=store.meta(c.id)['kind'];allowed=case_base_ids(store,c.id,kind,roles)|store.route(c.id,kind,roles)
+                if not eligible_staff(actor) or actor.id==requester.id or not eligible_staff(target) or not desk_rank(raw_roles(target),roles,allowed) or target.id==requester.id or not c.permissions_for(target).view_channel or not c.permissions_for(actor).view_channel:
+                    raise ValueError('Předat lze pouze oprávněnému řešiteli tohoto ticketu.')
+                override=await case_override(g,actor,store.get(c.id),fresh,roles,allowed)
+                store.transfer(c.id,actor.id,target.id,duvod,override)
                 await refresh(c,store.meta(c.id)['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
         await respond(i,'Případ byl předán. Přístupová práva kanálu zůstala beze změny.')
@@ -308,7 +332,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 if not extra:raise ValueError('Odborný tým nemá evidovaný přístup.')
                 requester=actor if actor.id==data[0] else await current_member(g,data[0],fresh)
                 # Use fresh role objects; only recorded specialist overwrites are removed.
-                base=service_staff([],fresh.values(),staff_ids)
+                base=service_staff([],fresh.values(),case_base_ids(store,c.id,m['kind'],roles))
                 prior=ticket_acl(g,requester,service_staff(base,fresh.values(),extra),m['phase']=='closed')
                 target=ticket_acl(g,requester,base,m['phase']=='closed')
                 current=acl_shape(c.overwrites);pending=store.route_pending(c.id)

@@ -510,3 +510,40 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r['id'] for p in range(1,5) for r in queue_page(rows,p)[0]],list(range(40)))
         self.assertEqual(queue_page(rows,4)[1],40)
         with self.assertRaises(ValueError):queue_page(rows,5)
+
+class ScopedDeskPolicyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_higher_rank_only_within_ticket_scope(self):
+        from desk import desk_base_ids
+        from desk_ui import case_override
+        mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116,'Infrastructure':113}
+        support=desk_base_ids('support',mapped,2)
+        safety=desk_base_ids('safety',mapped,2)
+        self.assertEqual(desk_base_ids('support',mapped,1),{111,112})
+        self.assertIn(115,support);self.assertIn(116,support);self.assertNotIn(116,safety)
+        def member(uid,roles):
+            return SimpleNamespace(id=uid,_roles=roles,bot=False,pending=False,is_timed_out=lambda:False)
+        mod=member(10,[111]);manager=member(11,[115]);director=member(12,[116]);owner=member(99,[])
+        members={x.id:x for x in (mod,manager,director,owner)}
+        g=SimpleNamespace(owner_id=99,fetch_member=AsyncMock(side_effect=lambda uid:members[uid]))
+        fresh={rid:object() for rid in mapped.values()}
+        self.assertTrue(await case_override(g,manager,{'assignee':'10'},fresh,mapped,support))
+        self.assertFalse(await case_override(g,mod,{'assignee':'11'},fresh,mapped,support))
+        self.assertTrue(await case_override(g,director,{'assignee':'11'},fresh,mapped,support))
+        with self.assertRaises(ValueError):await case_override(g,director,{'assignee':'10'},fresh,mapped,safety)
+        with self.assertRaises(ValueError):await case_override(g,owner,{'assignee':'10'},fresh,mapped,support)
+
+    async def test_scope_record_and_takeover_keep_history(self):
+        from desk import case_base_ids
+        with tempfile.TemporaryDirectory() as d:
+            store=Desk(Path(d)/'cases.sqlite3')
+            try:
+                mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116}
+                store.save(1,'open');store.track(1,20,'support',staff_scope=2)
+                store.change(1,'claim',10)
+                with self.assertRaises(ValueError):store.change(1,'claim',11)
+                store.change(1,'claim',11,True)
+                self.assertEqual(store.get(1)['assignee'],'11')
+                self.assertEqual(case_base_ids(store,1,'support',mapped),{111,112,115,116})
+                store.save(2,'open');store.track(2,20,'support')
+                self.assertEqual(case_base_ids(store,2,'support',mapped),{111,112})
+            finally:store.db.close()

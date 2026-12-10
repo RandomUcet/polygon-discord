@@ -16,6 +16,30 @@ def route_ids(kind,mapped,consent):
     if missing:raise ValueError('Role specialistů nejsou namapovány.')
     return {mapped[k] for k in wanted}
 
+# Scope 1 keeps existing private ticket ACLs. Scope 2 is assigned only at new creation.
+DESK_BASE=('Administrator','Moderator')
+DESK_SCOPE={
+    'support':(*DESK_BASE,'Community Manager','Directorate'),
+    'safety':(*DESK_BASE,'Community Manager'),
+    'collab':(*DESK_BASE,'Community Manager','Directorate'),
+    'lab':(*DESK_BASE,'Community Manager'),
+}
+DESK_RANKS={'Moderator':10,'Infrastructure':10,'Community Manager':20,'Administrator':30,'Directorate':40}
+
+def desk_base_ids(kind,mapped,scope=1):
+    names=DESK_BASE if scope==1 else DESK_SCOPE.get(kind) if scope==2 else None
+    if not names or any(k not in mapped for k in names):raise ValueError('Chybí role obsluhy ticketu.')
+    ids={mapped[k] for k in names}
+    if len(ids)!=len(names):raise ValueError('Nejednoznačné role obsluhy.')
+    return ids
+
+def case_base_ids(store,cid,kind,mapped):
+    meta=store.meta(cid)
+    return desk_base_ids(kind,mapped,meta.get('staff_scope',1) if meta else 1)
+
+def desk_rank(raw,mapped,allowed):
+    return max((rank for key,rank in DESK_RANKS.items() if mapped.get(key) in raw and mapped.get(key) in allowed),default=0)
+
 PRIORITIES={'normal':'Standardní','high':'Zvýšená','urgent':'Naléhavá'}
 PHASES={'open':'Otevřený','closing':'Uzavírání — ověřit','closed':'Uzavřený','reopening':'Znovuotevření — ověřit'}
 ROUTING={'support':'Komunitní podpora','safety':'Bezpečnost a moderace','collab':'Spolupráce','lab':'Laboratorní podpora'}
@@ -61,13 +85,16 @@ class Desk(Cases):
         """)
         if 'revoking' not in {r['name'] for r in self.db.execute('PRAGMA table_info(desk_routing)')}:
             self.db.execute('ALTER TABLE desk_routing ADD COLUMN revoking INTEGER NOT NULL DEFAULT 0')
+        if 'staff_scope' not in {r['name'] for r in self.db.execute('PRAGMA table_info(desk_cases)')}:
+            self.db.execute('ALTER TABLE desk_cases ADD COLUMN staff_scope INTEGER NOT NULL DEFAULT 1')
         self.db.commit()
     def event(self,cid,actor,action,note=None):
         self.db.execute('INSERT INTO desk_events(id,actor,action,note,created) VALUES(?,?,?,?,?)',(str(cid),str(actor),action,note,int(time.time())))
     def meta(self,cid):
         row=self.db.execute('SELECT * FROM desk_cases WHERE id=?',(str(cid),)).fetchone()
         return dict(row) if row else None
-    def track(self,cid,owner,kind):
+    def track(self,cid,owner,kind,*,staff_scope=1):
+        if staff_scope not in (1,2):raise ValueError('Neplatná politika ticketu.')
         if kind not in SERVICES:raise ValueError('Neplatná služba.')
         if not self.db.execute('SELECT 1 FROM cases WHERE id=?',(str(cid),)).fetchone():
             raise ValueError('Ticket nemá ověřený původní záznam.')
@@ -77,7 +104,7 @@ class Desk(Cases):
             if r:
                 if r['owner']!=str(owner) or r['kind']!=kind:raise ValueError('Identita případu neodpovídá evidenci.')
             else:
-                self.db.execute('INSERT INTO desk_cases(id,owner,kind,created,updated) VALUES(?,?,?,?,?)',(str(cid),str(owner),kind,now,now))
+                self.db.execute('INSERT INTO desk_cases(id,owner,kind,created,updated,staff_scope) VALUES(?,?,?,?,?,?)',(str(cid),str(owner),kind,now,now,staff_scope))
                 self.event(cid,owner,'registered')
         return self.meta(cid)
     def record_route(self,cid,owner,kind,mapped):
@@ -159,7 +186,7 @@ class Desk(Cases):
             self.require(cid);cur=self.get(cid)
             if self.archive_state(cid)!= {'location':'active','pending':None}:raise ValueError('Umístění případu není ověřeno.')
             if cur['assignee']!=str(actor) and not override:raise ValueError('Předání provádí řešitel nebo správce.')
-            if not cur['assignee'] or cur['assignee']==str(target):raise ValueError('Vyber jiného řešitele již převzatého případu.')
+            if cur['assignee']==str(target) or (not cur['assignee'] and not override):raise ValueError('Vyber jiného oprávněného řešitele.')
             self.db.execute("UPDATE cases SET status='active',assignee=? WHERE id=?",(str(target),str(cid)))
             self.db.execute('UPDATE desk_cases SET updated=? WHERE id=?',(int(time.time()),str(cid)))
             self.event(cid,actor,'transfer:'+str(target),note)
