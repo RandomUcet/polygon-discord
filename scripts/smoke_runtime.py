@@ -54,7 +54,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert {p.name for p in mod.get_command('fronta').parameters}=={'typ','strana','pred'}
         assert {p.name for p in mod.get_command('moje').parameters}=={'strana','pred'}
         desk=bot.bot.tree.get_command('desk',guild=bot.GUILD_OBJ)
-        assert {c.name for c in desk.commands}=={'moje','uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled','archiv-aktivovat','archivovat','vratit','presun-overit','odvolat-souhlas','moderace','retence-ochrana','minimalizovat'}
+        assert {c.name for c in desk.commands}=={'moje','uzavrit','otevrit','priorita','predat','historie','hodnoceni','overit','prehled','archiv-aktivovat','archivovat','vratit','presun-overit','odvolat-souhlas','moderace','retence-ochrana','minimalizovat','smazat','smazani-overit'}
+        assert {p.name for p in desk.get_command('smazat').parameters}=={'duvod','potvrdit'}
+        assert {p.name for p in desk.get_command('smazani-overit').parameters}=={'ticket'}
+        assert len(bot.ClosePanel('open').children)==4 and len(bot.ClosePanel('closed').children)==2
         assert {p.name for p in desk.get_command('odvolat-souhlas').parameters}=={'potvrdit'}
         ideas=bot.bot.tree.get_command('napady',guild=bot.GUILD_OBJ)
         assert {c.name for c in ideas.commands}=={'pridat','upravit','prehled','moje','fronta','detail','posoudit','rozhodnout','stahnout','skryt'}

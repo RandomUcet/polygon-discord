@@ -92,6 +92,39 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.by_owner(self.uid,1,offset=1),[])
         self.assertEqual(self.store.by_owner(self.uid,1,filter='closed'),[])
         with self.assertRaises(ValueError):self.store.by_owner(self.uid,1,filter='unknown')
+    async def test_confirmed_channel_delete_and_private_evidence(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        self.c.webhooks=AsyncMock(return_value=[])
+        async def remove(**kwargs):self.g.fetch_channels.return_value=[]
+        self.c.delete=AsyncMock(side_effect=remove)
+        await self.cmd('smazat',self.interaction(self.moderator),'Hotovo',True)
+        self.c.delete.assert_not_awaited()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',False)
+        self.c.delete.assert_not_awaited()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_awaited_once()
+        self.assertIsNotNone(self.store.meta(300)['channel_deleted'])
+        self.assertEqual(self.store.meta(300)['phase'],'closed')
+        self.assertEqual(self.store.get(300)['intro'],'42')
+        self.assertEqual(self.store.history(300)[0]['action'],'channel_deleted')
+    async def test_uncertain_delete_requires_readback_and_no_retry(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        self.c.webhooks=AsyncMock(return_value=[])
+        self.c.delete=AsyncMock(side_effect=asyncio.TimeoutError)
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.assertEqual(self.store.meta(300)['delete_actor'],'11')
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_awaited_once()
+        await self.cmd('smazani-overit',self.interaction(self.moderator),'300')
+        self.assertEqual(self.store.meta(300)['delete_actor'],'11')
+        self.g.fetch_channels.return_value=[]
+        await self.cmd('smazani-overit',self.interaction(self.manager),'300')
+        self.assertIsNotNone(self.store.meta(300)['channel_deleted'])
+        self.c.delete.assert_awaited_once()
     async def test_close_then_reopen_same_channel(self):
         i=self.interaction();await self.confirm(i)
         self.assertEqual(self.store.phase(300),'closed')
