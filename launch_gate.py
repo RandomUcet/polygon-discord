@@ -4,7 +4,7 @@ import discord
 from core import MODERATION_STAFF,PUBLISH
 from role_names import matches_role_name
 from topology_migration import KEEP,_norm_overwrites,_build_discord_overwrites,effective_bits,_fetch_onboarding_safe,_plan_onboarding,_edit_onboarding,PROTECTED_ROLES
-from verification_grant import GrantPolicy,VIEW,MEMBER_BITS,check_channel_acl,raw_ids
+from verification_grant import GrantPolicy,VIEW,MEMBER_BITS,check_channel_acl,raw_ids,COMMUNITY_GLOBAL_BITS,COMMUNITY_CHANNEL_BITS,public_clone,safe_public_channel,community_row
 
 NONE=discord.AllowedMentions.none()
 READ=discord.Permissions(read_message_history=True,use_application_commands=True).value
@@ -58,10 +58,10 @@ def static_public_rows(gid,rm,key,bot_id,before,*,lab_enabled=False):
             rows.append(row('member',x['id'],deny=x['deny']))
     return sorted(rows,key=lambda x:(x['type'],x['id']))
 
-def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False):
+def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_enabled=False,previous_policy=None):
     cid=rm.get('Community')
     role=roles.get(cid)
-    if not role or role.managed or role.permissions.value or role.position<=0 or gid not in roles or roles[gid].permissions.administrator:
+    if not role or role.managed or role.permissions.value&~COMMUNITY_GLOBAL_BITS or role.position<=0 or gid not in roles or roles[gid].permissions.administrator:
         raise ValueError('Role Community nebo @everyone není bezpečná.')
     if len(set(rm.values()))!=len(rm) or gid in rm.values():raise ValueError('Nejednoznačná mapa rolí.')
     policy_keys={'Community',*MODERATION_STAFF,'Founder','Directorate',*(k for v in PUBLISH.values() for k in v[2])}
@@ -108,12 +108,18 @@ def public_plan(gid,owner,rm,cm,sm,roles,channels,bot_id,*,voice_rooms=(),lab_en
         if not private:row_change(after,'role',cid,allow=VIEW)
         after=sorted([x for x in after if x['allow'] or x['deny']],key=lambda x:(x['type'],x['id']))
         if before!=after:changes.append((id,before,after))
+    # Preserve safe copies and explicitly approved custom channels. No edits to them.
+    existing_policy=previous_policy or GrantPolicy(gid,owner,cid,frozenset({targets['welcome']}),tuple(sorted(acl)),vc)
+    custom_categories={getattr(channels[v],'category_id',None) for k,v in targets.items() if k in KEEP-{'welcome','rules','labaccess'}}
     # Do not silently grant access outside the explicit public set.
     for id,ch in channels.items():
         if id in known:continue
         rows=_norm_overwrites(ch)
         if any(x['type']=='role' and x['id']==cid for x in rows):
-            raise ValueError('Community má oprávnění mimo veřejné kanály: '+ch.name)
+            previously_approved=(id in existing_policy.checked_acl() and id not in existing_policy.entry_channels and getattr(ch,'category_id',None) is not None and ch.category_id in custom_categories and id not in cm.values() and id not in sm.values() and isinstance(ch,(discord.TextChannel,discord.ForumChannel)))
+            if safe_public_channel(ch,existing_policy) and (previously_approved or (id not in cm.values() and id not in sm.values() and public_clone(ch,list(channels.values()),existing_policy))):
+                a,d=community_row(ch,existing_policy);acl.append((id,a,d));continue
+            raise ValueError('Community má oprávnění mimo veřejné kanály: '+ch.name+'; použij /overeni kanal.')
         if not isinstance(ch,discord.CategoryChannel) and any(discord.Permissions(effective_bits(gid,ids,roles,rows)).view_channel for ids in (set(),{cid})):
             raise ValueError('Další veřejný kanál mimo známou mapu: '+ch.name)
     policy=GrantPolicy(gid,owner,cid,frozenset({targets['welcome']}),tuple(sorted(acl)),vc)
@@ -154,7 +160,7 @@ async def launch(s,i,*,reconcile=False):
     if findings:raise ValueError(findings[0])
     sm=s.state.data['objects']
     voice_ids=[int(r['channel']) for r in s.voice.store.all() if r['channel']] if s.voice else []
-    policy,changes,expected=public_plan(g.id,g.owner_id,s.roles,s.channels,sm,roles,channels,s.bot.user.id,voice_rooms=voice_ids,lab_enabled=bool(s.lab_enabled()))
+    policy,changes,expected=public_plan(g.id,g.owner_id,s.roles,s.channels,sm,roles,channels,s.bot.user.id,voice_rooms=voice_ids,lab_enabled=bool(s.lab_enabled()),previous_policy=s.store.load_policy())
     raw=await _fetch_onboarding_safe(g,timeout=90)
     ob=_plan_onboarding(raw,s.roles,s.channels,sm)
     if not ob['available']:raise ValueError('Discord Onboarding nelze načíst.')

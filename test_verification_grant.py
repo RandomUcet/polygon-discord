@@ -86,3 +86,35 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.TimeoutError):await self.s(self.i)
         self.assertEqual(self.g.onboarding.await_count,2)
         self.member.add_roles.assert_not_awaited()
+
+    async def test_safe_global_invite_and_nickname_are_allowed(self):
+        self.roles[1].permissions=discord.Permissions(create_instant_invite=True,change_nickname=True)
+        self.assertEqual(await self.s(self.i),'granted')
+    async def test_global_view_is_still_rejected(self):
+        self.roles[1].permissions=discord.Permissions(view_channel=True,change_nickname=True)
+        with self.assertRaises(ValueError):await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()
+    async def test_safe_member_acl_edit(self):
+        everyone=S(id=1,allow=0,deny=VIEW,is_role=lambda:True)
+        self.channels[1]=self.ch(3,everyone,self.ow(VIEW|discord.Permissions(send_messages=True,create_instant_invite=True).value))
+        self.assertEqual(await self.s(self.i),'granted')
+    async def test_duplicate_public_text_channel(self):
+        from unittest.mock import MagicMock
+        def ch(id,category,allow=VIEW):
+            c=MagicMock(spec=discord.TextChannel)
+            c.id=id;c.guild=self.g;c.category_id=category
+            c._overwrites=[S(id=1,allow=0,deny=VIEW,is_role=lambda:True),self.ow(allow)]
+            return c
+        # MagicMock type is not the Discord class; use __class__ comparison
+        # through isinstance and a common mock spec.
+        self.channels=[self.ch(2),ch(3,44),ch(4,44)]
+        self.assertEqual(await self.s(self.i),'granted')
+    async def test_duplicate_in_different_category_denied(self):
+        from unittest.mock import MagicMock
+        def ch(id,category):
+            c=MagicMock(spec=discord.TextChannel);c.id=id;c.guild=self.g;c.category_id=category
+            c._overwrites=[S(id=1,allow=0,deny=VIEW,is_role=lambda:True),self.ow()]
+            return c
+        self.channels=[self.ch(2),ch(3,44),ch(4,45)]
+        with self.assertRaises(ValueError):await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()

@@ -28,7 +28,7 @@ from design import DARK_ORANGE, GRAPHITE, SIGNAL_ORANGE, safe_text, validate_emb
 from topology_migration import (KEEP, _norm_overwrites, effective_bits,
                                 _fetch_onboarding_safe, _plan_onboarding)
 from verification import ChallengeBook
-from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl, VIEW, raw_ids
+from verification_grant import CommunityGrant, GrantPolicy, check_channel_acl, VIEW, raw_ids, COMMUNITY_GLOBAL_BITS, safe_public_channel, community_row
 from verification_ui import VerificationUI
 from launch_gate import launch, ensure_panel
 
@@ -179,7 +179,7 @@ def gate_findings(guild_id,role_map,channel_map,state_map,roles,channels,policy,
     findings=[]
     community_id=role_map.get('Community')
     role=roles.get(community_id)
-    if guild_id not in roles or role is None or role.managed or role.permissions.value or role.position<=0:
+    if guild_id not in roles or role is None or role.managed or role.permissions.value&~COMMUNITY_GLOBAL_BITS or role.position<=0:
         return ['Role Community nebo @everyone není bezpečně ověřena.']
     if policy is None or policy.guild_id!=guild_id or policy.role_id!=community_id:
         findings.append('Chybí schválená politika Community.')
@@ -560,6 +560,42 @@ class VerificationService:
                     f'Náhled skutečné GrantPolicy: {len(pol.community_acl)} ACL záznamů, všechny zachované služby zkontrolovány. Pro uložení zopakuj s ulozit:True. Ověřování zůstane vypnuté.',
                     ephemeral=True,allowed_mentions=NONE)
             await i.followup.send(view=self.status_view(),ephemeral=True,allowed_mentions=NONE)
+
+        @group.command(name='kanal', description='Vlastník: schválit nový komunitní kanál bez změny jeho práv')
+        async def adopt_channel(i:discord.Interaction,kanal:discord.TextChannel|discord.ForumChannel,potvrdit:bool=False):
+            if not is_owner(i):return await respond(i,'Pouze vlastník serveru.')
+            await i.response.defer(ephemeral=True,thinking=True)
+            async with self.launch_lock:
+                async with self.grant_adapter.lock:
+                    try:
+                        g=await asyncio.wait_for(self.bot.fetch_guild(self.guild_id),timeout=15)
+                        if g.id!=self.guild_id or g.owner_id!=i.user.id:raise ValueError('Vlastnictví se změnilo.')
+                        owner=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=15)
+                        if owner.id!=g.owner_id or owner.bot or owner.pending or owner.is_timed_out():raise ValueError('Vlastníka nelze ověřit.')
+                        p=self.active_policy()
+                        if p is None or p.owner_id!=g.owner_id:raise ValueError('Nejprve aktivuj ověření.')
+                        rr=await asyncio.wait_for(g.fetch_roles(),timeout=20)
+                        roles={r.id:r for r in rr};role=roles.get(p.role_id)
+                        if role is None or role.managed or role.permissions.value&~COMMUNITY_GLOBAL_BITS:raise ValueError('Community obsahuje privilegovaná práva.')
+                        cc=await asyncio.wait_for(g.fetch_channels(),timeout=20);channels={c.id:c for c in cc}
+                        if len(channels)!=len(cc) or len(roles)!=len(rr):raise ValueError('Nejednoznačná inventura.')
+                        ch=channels.get(kanal.id)
+                        protected=set(self.channels.values())|set(self.state.data['objects'].values())
+                        if ch is None or ch.id in protected or not isinstance(ch,(discord.TextChannel,discord.ForumChannel)):
+                            raise ValueError('Vyber vlastní nový textový nebo fórový kanál, nikoli spravovanou službu.')
+                        # Only categories already used by the canonical public channels.
+                        public_categories={getattr(channels[cid],'category_id',None) for k,cid in self.channels.items() if k in KEEP-{'welcome','rules','labaccess'} and cid in channels}
+                        if getattr(ch,'category_id',None) is None or ch.category_id not in public_categories or not safe_public_channel(ch,p):
+                            raise ValueError('Kanál musí být v komunitní kategorii, skrýt @everyone a povolit Community pouze běžná práva.')
+                        row=community_row(ch,p)
+                        acl=p.checked_acl();acl[ch.id]=row
+                        from dataclasses import replace
+                        new=replace(p,community_acl=tuple(sorted((cid,a,d) for cid,(a,d) in acl.items())))
+                        check_channel_acl(channels.values(),new)
+                        if potvrdit:self.store.save_policy(new,i.user.id)
+                    except (ValueError,discord.HTTPException,asyncio.TimeoutError,TypeError,AttributeError,KeyError) as exc:
+                        return await i.followup.send('Kanál nelze schválit: '+(safe_text(str(exc),250) if isinstance(exc,ValueError) else type(exc).__name__),ephemeral=True,allowed_mentions=NONE)
+                    await i.followup.send(('Kanál schválen; verifikace zůstává aktivní. ' if potvrdit else 'Kanál lze schválit. Zopakuj s potvrdit:True. ')+ch.mention+' — žádné Discord ACL nebyly změněny.',ephemeral=True,allowed_mentions=NONE)
 
         @group.command(name='spustit', description='Vlastník: nastavit veřejný vstup a zapnout ověření')
         @app_commands.describe(potvrdit='Nastavit veřejné kanály, nahradit nativní onboarding ověřovacím panelem a aktivovat')
