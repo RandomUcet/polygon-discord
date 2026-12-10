@@ -337,6 +337,8 @@ async def open_ticket(i,kind,subject,details,specialist=False):
         cat=await bot.fetch_channel(STATE.get('cases'))
         if not isinstance(cat,discord.CategoryChannel) or cat.guild.id!=g.id:return await respond(i,'Ticket systém není připraven.')
         verify_private(g,cat)
+        if CASES.intake_pending(i.user.id,kind):
+            return await respond(i,'Předchozí vytvoření ticketu čeká na ruční ověření. Kontaktuj moderaci; bot nevytvoří další kanál naslepo.')
         current=await g.fetch_channels()
         for row in CASES.db.execute("SELECT d.id FROM desk_cases d JOIN desk_archive a ON a.id=d.id WHERE d.owner=? AND a.pending IS NOT NULL",(str(i.user.id),)):
             return await respond(i,'Předchozí ticket čeká na ověření přesunu.')
@@ -347,8 +349,10 @@ async def open_ticket(i,kind,subject,details,specialist=False):
             if parse_ticket(c.topic)[0]==i.user.id:
                 try:existing_team=service_staff([],fresh.values(),case_base_ids(CASES,c.id,parse_ticket(c.topic)[1],ROLES)|CASES.route(c.id,parse_ticket(c.topic)[1],ROLES))
                 except ValueError:return await respond(i,'Předchozí ticket čeká na ověření přístupu.')
+                m=CASES.meta(c.id)
+                if m and (m['owner']!=str(i.user.id) or m['kind']!=parse_ticket(c.topic)[1] or m['channel_deleted'] or m['delete_actor']):
+                    return await respond(i,'Předchozí ticket čeká na ověření evidence.')
                 if CASES.phase(c.id)=='closed':
-                    m=CASES.meta(c.id)
                     if m['owner']!=str(i.user.id) or m['kind']!=parse_ticket(c.topic)[1]:return await respond(i,'Evidence případu neodpovídá kanálu. Kontaktuj správce.')
                     try:
                         if not detect_acl(c.overwrites,ticket_acl(g,requester,existing_team,False),ticket_acl(g,requester,existing_team,True)):raise ValueError('ACL')
@@ -361,18 +365,41 @@ async def open_ticket(i,kind,subject,details,specialist=False):
                 existing_kind=parse_ticket(c.topic)[1]
                 # Urgent safety reports are never blocked by an unrelated open routine ticket.
                 if not blocks_case_lane(existing_kind,kind,'open'):continue
+                if not CASES.db.execute('SELECT 1 FROM cases WHERE id=?',(str(c.id),)).fetchone():
+                    return await respond(i,'Předchozí kanál nemá ověřenou evidenci. Kontaktuj moderaci.')
+                if not CASES.get(c.id)['intro']:
+                    return await respond(i,f'Ticket již existuje: {c.mention}. Úvodní zpráva není ověřena; pokud chybí, napiš žádost přímo do ticketu. Bot ji nebude posílat znovu.')
                 return await respond(i,f'Již máš otevřený ticket: {c.mention}')
         if category_usage(current,cat.id)>=CATEGORY_LIMIT:return await respond(i,'Ticket systém je naplněn. Zkus to později.')
         if kind=='lab' and not CHALLENGES.lab_enabled():return await respond(i,'Open Lab je dočasně pozastaven.')
-        c=await g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request')
-        c=await bot.fetch_channel(c.id)
-        if not isinstance(c,discord.TextChannel) or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise RuntimeError('Identita nového ticketu nebyla ověřena.')
-        if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise RuntimeError('Nový ticket není otevřený.')
-        CASES.register_new(c.id,i.user.id,kind,ROLES,specialist=specialist)
-        m=await c.send(embed=case_embed(c.id,kind,intake=intake_embed(subject,details).description),view=ClosePanel('open'),allowed_mentions=NO_MENTIONS)
-        CASES.save(c.id,'open',intro=m.id)
-        await audit(g,f'Otevřen ticket `{c.id}` | žadatel `{i.user.id}` | typ `{kind}`')
-        await respond(i,f'✅ Žádost byla přijata: {c.mention}. Přehled a další postup najdeš přímo v ticketu.')
+        # Reserve durably before any remote create; never replay an ambiguous write.
+        try:
+            CASES.intake_begin(i.user.id,kind)
+        except (ValueError,sqlite3.Error):
+            return await respond(i,'Vytvoření ticketu nelze bezpečně zahájit. Kontaktuj moderaci.')
+        try:
+            created=await asyncio.wait_for(g.create_text_channel(f'ticket-{i.user.id}',category=cat,topic=ticket_topic(i.user.id,kind),overwrites=ticket_acl(g,requester,team,False),reason='CYLAB private support request'),timeout=15)
+            CASES.intake_observe(i.user.id,kind,created.id)
+            c=await asyncio.wait_for(bot.fetch_channel(created.id),timeout=10)
+            if not isinstance(c,discord.TextChannel) or c.id!=created.id or c.guild.id!=g.id or c.category_id!=cat.id or c.topic!=ticket_topic(i.user.id,kind):raise ValueError('Identita nového ticketu nebyla ověřena.')
+            if detect_acl(c.overwrites,ticket_acl(g,requester,team,False),ticket_acl(g,requester,team,True)):raise ValueError('Nový ticket není otevřený.')
+            CASES.register_new(c.id,i.user.id,kind,ROLES,specialist=specialist,reserved=True)
+        except (discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,ValueError,RuntimeError,AttributeError):
+            LOG.warning('Desk creation requires manual reconciliation')
+            return await respond(i,'Vytvoření ticketu nebylo ověřeno. Kontaktuj moderaci; bot nebude vytváření opakovat naslepo.')
+        # From here the case exists. A failed send/readback must not claim that
+        # the case failed or resend private intake content.
+        panel_ok=True
+        try:
+            m=await asyncio.wait_for(c.send(embed=case_embed(c.id,kind,intake=intake_embed(subject,details).description),view=ClosePanel('open'),allowed_mentions=NO_MENTIONS),timeout=15)
+            CASES.save(c.id,'open',intro=m.id)
+        except (discord.HTTPException,asyncio.TimeoutError,sqlite3.Error,ValueError,RuntimeError,AttributeError):
+            panel_ok=False;LOG.warning('Ticket %s exists; intake message not verified',c.id)
+        try:
+            await asyncio.wait_for(audit(g,f'Otevřen ticket `{c.id}` | žadatel `{i.user.id}` | typ `{kind}`'),timeout=15)
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
+            LOG.warning('Ticket %s exists; audit presentation unavailable',c.id)
+        await respond(i,f'✅ Žádost byla přijata: {c.mention}. Přehled a další postup najdeš přímo v ticketu.' if panel_ok else f'Ticket byl vytvořen: {c.mention}. Úvodní zprávu nelze ověřit. Pokud chybí, napiš žádost přímo do ticketu; bot ji nebude opakovat.')
 
 async def audit(g,text):
     c=await bot.fetch_channel(STATE.get('ticketlog'))
@@ -415,9 +442,9 @@ async def close_ticket(i):
 
 async def refresh_case_panel(c,kind):
     case=CASES.get(c.id)
-    if not case['intro']:return
+    if not case['intro']:return False
     try:
-        m=await c.fetch_message(int(case['intro']))
+        m=await asyncio.wait_for(c.fetch_message(int(case['intro'])),timeout=10)
         if m.author.id==bot.user.id:
             intake=None
             others=list(m.embeds[1:])
@@ -426,8 +453,15 @@ async def refresh_case_panel(c,kind):
                 if marker:intake=body
             if intake is None and len(others)==1 and others[0].title=='Podklady k žádosti':
                 intake=others[0].description;others=[]
-            await m.edit(embeds=[case_embed(c.id,kind,intake=intake),*others],view=ClosePanel(CASES.phase(c.id)),allowed_mentions=NO_MENTIONS)
-    except discord.HTTPException:LOG.warning('Ticket panel update failed: %s',c.id)
+            placement=CASES.archive_state(c.id)
+            phase=CASES.phase(c.id)
+            if placement['pending'] or CASES.route_pending(c.id):phase='pending'
+            elif placement['location']=='archive':phase='archived'
+            await asyncio.wait_for(m.edit(embeds=[case_embed(c.id,kind,intake=intake),*others],view=ClosePanel(phase),allowed_mentions=NO_MENTIONS),timeout=10)
+            return True
+    except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
+        LOG.warning('Ticket panel update failed: %s',c.id)
+    return False
 
 def legacy_desk_embed():
     e=embed('Community Desk | Jak ti můžeme pomoci?','Jedno místo pro podporu, bezpečnost, spolupráci i laboratorní žádosti. Vyber službu, vyplň krátký formulář a Polygon ti založí soukromý ticket.',ACCENT,'COMMUNITY SERVICES / 01')
@@ -485,6 +519,12 @@ def case_embed(cid,kind,intake=None):
     team_label='Moderace' if not meta or meta.get('staff_scope',1)==1 else 'Moderace, Community Manager'+(', Directorate' if kind in ('support','collab') else '')
     if routed:team_label+=', '+', '.join(SPECIALISTS[kind])+(' (čeká na odvolání)' if CASES.route_pending(cid) else '')
     state_label=STATUS[case['status']] if phase=='open' else PHASES[phase]
+    placement=CASES.archive_state(cid)
+    if placement['pending']:state_label='Přesun čeká na ověření'
+    elif CASES.route_pending(cid):state_label='Odvolání souhlasu čeká na ověření'
+    elif meta and meta['delete_actor']:state_label='Mazání čeká na ověření'
+    elif meta and meta['channel_deleted']:state_label='Kanál odstraněn'
+    elif placement['location']=='archive':state_label+=' · Archiv'
     prio_label=PRIORITIES[meta['priority']] if meta else PRIORITIES['normal']
     owner_label=f'<@{case["assignee"]}>' if case['assignee'] else 'Dosud nepřevzato'
     body=f'**Stav:** {state_label} · **Priorita:** {prio_label}\n'
@@ -549,7 +589,7 @@ async def case_action(i,action):
         # presentation must not misreport the state or repeat the transition.
         presented=True
         try:
-            await asyncio.wait_for(refresh_case_panel(c,data[1]),timeout=20)
+            presented=await asyncio.wait_for(refresh_case_panel(c,data[1]),timeout=25)
             await asyncio.wait_for(audit(g,f'Stav ticketu `{c.id}` | akce `{action}` | člen `{i.user.id}`'),timeout=15)
         except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError):
             presented=False;LOG.warning('Ticket workflow presentation unavailable: %s',c.id)

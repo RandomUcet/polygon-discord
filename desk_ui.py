@@ -173,6 +173,14 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         if m['phase'] in ('open','closed') and actual_closed!=(m['phase']=='closed'):
             raise ValueError('Evidence neodpovídá oprávněním kanálu. Správce musí prověřit nastavení.')
         return g,c,actor,requester,m,opened,closed,actual_closed
+    async def refresh_saved(c,kind):
+        """Presentation failure must not imply a committed operation failed."""
+        try:return await asyncio.wait_for(refresh(c,kind),timeout=25) is not False
+        except (discord.HTTPException,asyncio.TimeoutError,ValueError,RuntimeError,sqlite3.Error):
+            LOG.warning('Case %s committed; panel refresh unavailable',c.id)
+            return False
+    def saved_message(message,presented):
+        return message if presented else message+' Stav je uložený, panel se nepodařilo obnovit; ověř stav přes /ticket-info.'
     async def authorize_phase(g,c,actor,requester,m):
         if not eligible_staff(actor):raise ValueError('Změna případu nyní není dostupná.')
         if actor.id==requester.id:return
@@ -190,6 +198,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             g,c,actor,requester,m,opened,closed,actual=await context(i)
             await authorize_phase(g,c,actor,requester,m)
             if action=='reopen':
+                if store.intake_pending(requester.id,m['kind']):raise ValueError('Předchozí vytvoření ticketu čeká na ruční ověření.')
                 # Match intake: separate safety and routine lanes, but unfinished phases block both.
                 for other in await asyncio.wait_for(g.fetch_channels(),timeout=10):
                     if not isinstance(other,discord.TextChannel) or other.category_id!=state.get('cases') or other.id==c.id:continue
@@ -208,8 +217,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             except Exception:
                 LOG.warning('Case %s needs manual ACL reconciliation',c.id)
                 return 'Změnu se nepodařilo ověřit. Evidence čeká na ruční kontrolu správce přes /desk overit. Bot ji nebude opakovat naslepo.'
-            await refresh(checked,m['kind'])
-            return 'Ticket je uzavřený a pouze pro čtení. Kontext zůstává; /desk otevrit jej znovu otevře a /desk hodnoceni umožní zpětnou vazbu.' if result['phase']=='closed' else 'Ticket je znovu otevřený. Čeká na převzetí.'
+            presented=await refresh_saved(checked,m['kind'])
+            return saved_message('Ticket je uzavřený a pouze pro čtení. Kontext zůstává; /desk otevrit jej znovu otevře a /desk hodnoceni umožní zpětnou vazbu.' if result['phase']=='closed' else 'Ticket je znovu otevřený. Čeká na převzetí.',presented)
     class Confirm(discord.ui.View):
         def __init__(self,uid,operation):
             super().__init__(timeout=180);self.uid=uid;self.op=operation;self.used=False
@@ -257,9 +266,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 if actor.is_timed_out() or not c.permissions_for(actor).view_channel:raise ValueError('Případ není dostupný.')
                 override=await case_override(g,actor,store.get(c.id),fresh,roles,allowed)
                 store.triage(c.id,actor.id,priorita.value,duvod,override)
-                await refresh(c,store.meta(c.id)['kind'])
+                presented=await refresh_saved(c,store.meta(c.id)['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
-        await respond(i,'Priorita byla aktualizována. Nejde o garantovanou dobu reakce.')
+        await respond(i,saved_message('Priorita byla aktualizována. Nejde o garantovanou dobu reakce.',presented))
     @group.command(name='predat',description='Přidělit nebo předat případ oprávněnému řešiteli')
     async def transfer(i:discord.Interaction,komu:discord.Member,duvod:str):
         if not local(i):return await respond(i,'Případ není dostupný.')
@@ -274,9 +283,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     raise ValueError('Předat lze pouze oprávněnému řešiteli tohoto ticketu.')
                 override=await case_override(g,actor,store.get(c.id),fresh,roles,allowed)
                 store.transfer(c.id,actor.id,target.id,duvod,override)
-                await refresh(c,store.meta(c.id)['kind'])
+                presented=await refresh_saved(c,store.meta(c.id)['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
-        await respond(i,'Případ byl předán. Přístupová práva kanálu zůstala beze změny.')
+        await respond(i,saved_message('Případ byl předán. Přístupová práva kanálu zůstala beze změny.',presented))
     @group.command(name='historie',description='Neveřejný přehled životního cyklu tohoto případu')
     async def history(i:discord.Interaction):
         if not local(i):return await respond(i,'Případ není dostupný.')
@@ -309,9 +318,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             try:
                 g,c,actor,requester,m,opened,closed,actual=await context(i)
                 if not supervisor(actor,requester,m):raise ValueError('Případ ověřuje vedoucí tohoto ticketu.')
-                store.reconcile(c.id,actor.id,actual);await refresh(c,m['kind'])
+                store.reconcile(c.id,actor.id,actual);presented=await refresh_saved(c,m['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
-        await respond(i,'Evidence byla srovnána se skutečným ACL. Žádné oprávnění se nezměnilo.')
+        await respond(i,saved_message('Evidence byla srovnána se skutečným ACL. Žádné oprávnění se nezměnilo.',presented))
     async def owner(i):
         if not local(i) or i.user.id!=i.guild.owner_id or i.user.is_timed_out():return False
         await ack(i)
@@ -477,8 +486,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 except Exception:
                     LOG.warning('Case %s archive move requires reconciliation',c.id)
                     return await respond(i,'Přesun nebyl ověřen. Použij /desk presun-overit; bot jej nebude opakovat naslepo.')
+                presented=await refresh_saved(checked,m['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Přesun nelze ověřit.')
-        await respond(i,'Případ přesunut beze změny ID a historie. Zůstává pouze pro čtení.')
+        await respond(i,saved_message('Případ přesunut beze změny ID a historie. Zůstává pouze pro čtení.',presented))
     @group.command(name='archivovat',description='Vedoucí případu: přesunout uzavřený ticket do soukromého archivu')
     async def archive(i:discord.Interaction,potvrdit:bool=False):await move(i,'archive',potvrdit)
     @group.command(name='vratit',description='Vedoucí případu: vrátit uzavřený ticket do aktivní kategorie')
@@ -494,8 +504,9 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 await archive_category(g)
                 if not actual:raise ValueError('Případ není uzavřený.')
                 store.archive_finish(c.id,'archive' if c.category_id==state.get('cases_archive') else 'active',actor.id)
+                presented=await refresh_saved(c,m['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error):return await respond(i,'Přesun nelze ověřit; žádná oprávnění nebyla změněna.')
-        await respond(i,'Evidence přesunu ověřena. Discord nebyl změněn.')
+        await respond(i,saved_message('Evidence přesunu ověřena. Přístupová práva se nezměnila.',presented))
     @group.command(name='smazat',description='Vedoucí: odstranit uzavřený běžný ticket, zachovat evidenci')
     async def delete(i:discord.Interaction,duvod:str,potvrdit:bool=False):
         if not local(i):return await respond(i,'Případ není dostupný.')
@@ -725,7 +736,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                     ch=by_id.get(int(row['id']))
                     expected=state.get('cases_archive' if placement['location']=='archive' else 'cases')
                     if not isinstance(ch,discord.TextChannel) or ch.guild.id!=i.guild.id or not expected or ch.category_id!=expected or parse_ticket(ch.topic)!=(int(row['owner']),row['kind']):missing_cases+=1
-                e.add_field(name='Evidence k prověření',value=f'{pending_cases} rozpracovaných operací · {missing_cases} nesrovnalostí identity nebo umístění. Nejde o úplný audit ACL.',inline=False)
+                pending_intakes=store.db.execute('SELECT COUNT(*) FROM desk_intake_pending').fetchone()[0]
+                e.add_field(name='Evidence k prověření',value=f'{pending_cases} rozpracovaných operací · {missing_cases} nesrovnalostí identity nebo umístění · {pending_intakes} neověřených vytvoření. Nejde o úplný audit ACL.',inline=False)
                 if wl['pending_ops']:
                     e.add_field(name='Rozpracované případy',value='\n'.join(f"<#{op['id']}> · {op['reason']}" for op in wl['pending_ops'][:8]),inline=False)
             except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError):e.add_field(name='Kapacita',value='Aktuální obsazenost nelze ověřit.',inline=False)

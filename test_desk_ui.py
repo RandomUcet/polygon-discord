@@ -205,6 +205,19 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         await self.cmd('smazani-overit',self.interaction(self.manager),'300')
         self.assertIsNotNone(self.store.meta(300)['channel_deleted'])
         self.c.delete.assert_awaited_once()
+    async def test_close_committed_even_if_panel_refresh_fails(self):
+        self.refresh.side_effect=asyncio.TimeoutError
+        i=self.interaction()
+        await self.confirm(i)
+        self.assertEqual(self.store.phase(300),'closed')
+        self.c.edit.assert_awaited_once()
+        self.assertIn('Stav je uložený',i.followup.send.call_args.args[0])
+    async def test_reopen_blocked_by_uncertain_same_lane_creation(self):
+        await self.confirm(self.interaction())
+        self.store.intake_begin(self.uid,'support')
+        await self.confirm(self.interaction(),'otevrit')
+        self.assertEqual(self.store.phase(300),'closed')
+        self.c.edit.assert_awaited_once()
     async def test_close_then_reopen_same_channel(self):
         i=self.interaction();await self.confirm(i)
         self.assertEqual(self.store.phase(300),'closed')

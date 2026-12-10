@@ -87,6 +87,11 @@ class Desk(Cases):
           hold INTEGER NOT NULL DEFAULT 0 CHECK(hold IN (0,1)),
           minimized INTEGER
         );
+        CREATE TABLE IF NOT EXISTS desk_intake_pending(
+          owner TEXT NOT NULL, lane TEXT NOT NULL CHECK(lane IN ('routine','safety')),
+          kind TEXT NOT NULL, created INTEGER NOT NULL, channel_id TEXT,
+          PRIMARY KEY(owner,lane)
+        );
         CREATE INDEX IF NOT EXISTS desk_event_case ON desk_events(id,seq);
         """)
         if 'revoking' not in {r['name'] for r in self.db.execute('PRAGMA table_info(desk_routing)')}:
@@ -116,7 +121,25 @@ class Desk(Cases):
                 self.db.execute('INSERT INTO desk_cases(id,owner,kind,created,updated,staff_scope) VALUES(?,?,?,?,?,?)',(str(cid),str(owner),kind,now,now,staff_scope))
                 self.event(cid,owner,'registered')
         return self.meta(cid)
-    def register_new(self,cid,owner,kind,mapped,*,specialist=False):
+    def intake_pending(self,owner,kind):
+        lane='safety' if kind=='safety' else 'routine'
+        row=self.db.execute('SELECT * FROM desk_intake_pending WHERE owner=? AND lane=?',(str(owner),lane)).fetchone()
+        return dict(row) if row else None
+    def intake_begin(self,owner,kind):
+        if kind not in SERVICES:raise ValueError('Neplatná služba.')
+        lane='safety' if kind=='safety' else 'routine'
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            if self.intake_pending(owner,kind):raise ValueError('Předchozí vytvoření ticketu čeká na ruční ověření.')
+            self.db.execute('INSERT INTO desk_intake_pending(owner,lane,kind,created) VALUES(?,?,?,?)',(str(owner),lane,kind,int(time.time())))
+    def intake_observe(self,owner,kind,cid):
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            pending=self.intake_pending(owner,kind)
+            if not pending or pending['kind']!=kind or pending['channel_id'] not in (None,str(cid)):
+                raise ValueError('Identita rozpracovaného ticketu nesouhlasí.')
+            self.db.execute('UPDATE desk_intake_pending SET channel_id=? WHERE owner=? AND lane=?',(str(cid),str(owner),pending['lane']))
+    def register_new(self,cid,owner,kind,mapped,*,specialist=False,reserved=False):
         """Persist a newly verified channel, scope and optional consent atomically.
         Never adopt a pre-existing record or attach intake contents to the DB."""
         import json
@@ -127,6 +150,10 @@ class Desk(Cases):
         now=int(time.time())
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
+            pending=self.intake_pending(owner,kind)
+            if reserved and (not pending or pending['kind']!=kind or pending['channel_id']!=str(cid)):
+                raise ValueError('Vytvoření ticketu není ověřeno.')
+            if pending and not reserved:raise ValueError('Vytvoření ticketu čeká na ověření.')
             if self.db.execute('SELECT 1 FROM cases WHERE id=?',(str(cid),)).fetchone():
                 raise ValueError('Ticket už má evidenci; vyžaduje ruční kontrolu.')
             self.db.execute("INSERT INTO cases(id,status,assignee,intro) VALUES(?,'open',NULL,NULL)",(str(cid),))
@@ -135,6 +162,8 @@ class Desk(Cases):
             if extra:
                 self.db.execute('INSERT INTO desk_routing(id,consent,role_ids) VALUES(?,1,?)',(str(cid),json.dumps(sorted(extra))))
                 self.event(cid,owner,'specialist_consent')
+            if reserved:
+                self.db.execute('DELETE FROM desk_intake_pending WHERE owner=? AND lane=?',(str(owner),pending['lane']))
         return self.meta(cid)
     def scope_preview(self,cid,mapped):
         """Read-only role delta for a registered, stable scope-1 case."""

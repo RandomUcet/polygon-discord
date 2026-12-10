@@ -9,6 +9,28 @@ class DeskTests(unittest.TestCase):
         self.d=Desk(self.path);self.d.track(1,20,'support')
     def tearDown(self):
         self.d.db.close();self.tmp.cleanup()
+    def test_intake_reservation_survives_restart_and_blocks_same_lane(self):
+        self.d.intake_begin(20,'support')
+        self.d.db.close();self.d=Desk(self.path)
+        self.assertIsNotNone(self.d.intake_pending(20,'lab'))
+        self.assertIsNone(self.d.intake_pending(20,'safety'))
+        with self.assertRaises(ValueError):self.d.intake_begin(20,'collab')
+        self.d.intake_begin(20,'safety')
+        self.d.intake_observe(20,'support',2)
+        with self.assertRaises(ValueError):self.d.intake_observe(20,'support',3)
+        mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116,'Infrastructure':113}
+        with self.assertRaises(ValueError):self.d.register_new(3,20,'support',mapped,reserved=True)
+        self.d.register_new(2,20,'support',mapped,reserved=True)
+        self.assertIsNone(self.d.intake_pending(20,'support'))
+        self.assertIsNotNone(self.d.intake_pending(20,'safety'))
+    def test_intake_reservation_retained_on_registration_rollback(self):
+        import sqlite3
+        mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Infrastructure':113}
+        self.d.intake_begin(20,'lab');self.d.intake_observe(20,'lab',2)
+        with self.d.db:self.d.db.execute("CREATE TRIGGER fail_consent BEFORE INSERT ON desk_events WHEN NEW.action='specialist_consent' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.d.register_new(2,20,'lab',mapped,specialist=True,reserved=True)
+        self.assertEqual(self.d.intake_pending(20,'lab')['channel_id'],'2')
+        self.assertIsNone(self.d.meta(2))
     def test_new_registration_atomic_and_never_adopts_legacy(self):
         import sqlite3
         mapped={'Moderator':111,'Administrator':112,'Community Manager':115,'Directorate':116,'Infrastructure':113}
