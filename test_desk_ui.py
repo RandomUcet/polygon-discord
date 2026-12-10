@@ -164,6 +164,31 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.meta(300)['phase'],'closed')
         self.assertEqual(self.store.get(300)['intro'],'42')
         self.assertEqual(self.store.history(300)[0]['action'],'channel_deleted')
+    async def test_delete_rechecks_protection_after_webhook_read(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        async def webhooks():
+            self.store.note_hold(300,99,True)
+            return []
+        self.c.webhooks=AsyncMock(side_effect=webhooks)
+        self.c.delete=AsyncMock()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_not_awaited()
+        self.assertIsNone(self.store.meta(300)['delete_actor'])
+        self.assertTrue(self.store.note_state(300)['hold'])
+    async def test_delete_rechecks_timeout_after_webhook_read(self):
+        from audit_stream import AuditStream
+        AuditStream(self.moderation,self.store)
+        await self.confirm(self.interaction())
+        async def webhooks():
+            self.manager.is_timed_out.return_value=True
+            return []
+        self.c.webhooks=AsyncMock(side_effect=webhooks)
+        self.c.delete=AsyncMock()
+        await self.cmd('smazat',self.interaction(self.manager),'Hotovo',True)
+        self.c.delete.assert_not_awaited()
+        self.assertIsNone(self.store.meta(300)['delete_actor'])
     async def test_uncertain_delete_requires_readback_and_no_retry(self):
         from audit_stream import AuditStream
         AuditStream(self.moderation,self.store)
@@ -343,6 +368,15 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.archive.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
         await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_not_awaited()
+    async def test_archive_rechecks_case_acl_after_webhook_read(self):
+        await self.archive_fixture()
+        async def webhooks():
+            self.c.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
+            return []
+        self.c.webhooks.side_effect=webhooks
+        await self.cmd('archivovat',self.interaction(self.manager),True)
+        self.c.edit.assert_not_awaited()
+        self.assertEqual(self.store.archive_state(300),{'location':'active','pending':None})
     async def test_archive_ambiguous_move_requires_manual_reconciliation(self):
         await self.archive_fixture()
         async def edit(**kwargs):

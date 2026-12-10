@@ -434,6 +434,22 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     def supervisor(actor,requester,m,*,minimum=20):
         allowed=case_base_ids(store,m['id'],m['kind'],roles)|store.route(m['id'],m['kind'],roles)
         return actor.id!=requester.id and eligible_staff(actor) and desk_rank(raw_roles(actor),roles,allowed)>=minimum
+    def closed_snapshot(c,m):
+        return (c.id,c.guild.id,c.category_id,c.topic,acl_shape(c.overwrites),m['id'],m['owner'],m['kind'],m['staff_scope'])
+    async def recheck_closed_supervisor(i,expected):
+        """Re-read case and authority after awaited preflight, before intent.
+        The final REST membership read is followed by local checks only.
+        Discord cannot atomically lock remote role and channel resources."""
+        g,c,actor,requester,m,opened,closed,actual=await context(i)
+        if not actual or m['phase']!='closed' or closed_snapshot(c,m)!=expected:
+            raise ValueError('Případ nebo oprávnění se během kontroly změnily.')
+        fresh=await role_snapshot(g)
+        allowed=case_base_ids(store,c.id,m['kind'],roles)|store.route(c.id,m['kind'],roles)
+        service_staff([],fresh.values(),allowed)
+        actor=await current_member(g,actor.id,fresh)
+        if not supervisor(actor,requester,m) or not c.permissions_for(actor).view_channel:
+            raise ValueError('Aktuální kompetenci vedoucího nelze ověřit.')
+        return g,c,actor,requester,m,opened,closed,actual
     async def move(i,destination,confirmed):
         if not local(i):return await respond(i,'Případ není dostupný.')
         await ack(i)
@@ -443,12 +459,14 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 if m['phase']!='closed' or not actual:raise ValueError('Přesouvat lze pouze uzavřený případ.')
                 if not supervisor(actor,requester,m):raise ValueError('Přesun vyžaduje kompetenci vedoucího tohoto ticketu.')
                 if not confirmed:return await respond(i,'Přesun zachová zprávy i soukromí. Potvrď potvrdit:true.')
-                archived=await archive_category(g)
-                target=archived if destination=='archive' else await bot.fetch_channel(state.get('cases'))
+                expected=closed_snapshot(c,m)
+                if await asyncio.wait_for(c.webhooks(),timeout=10):raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
+                archived=await asyncio.wait_for(archive_category(g),timeout=10)
+                target=archived if destination=='archive' else await asyncio.wait_for(bot.fetch_channel(state.get('cases')),timeout=10)
                 if not isinstance(target,discord.CategoryChannel) or target.guild.id!=g.id or target.id==c.category_id:raise ValueError('Cílová kategorie není dostupná.')
                 if destination=='active' and (target.id!=state.get('cases') or acl_shape(target.overwrites)!=acl_shape(ticket_acl(g,None,staff_roles(g),False))):raise ValueError('Aktivní kategorie nemá očekávaná ACL.')
-                if category_usage(await g.fetch_channels(),target.id)>=ARCHIVE_LIMIT:raise ValueError('Cílová kategorie je naplněna.')
-                if await c.webhooks():raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
+                if category_usage(await asyncio.wait_for(g.fetch_channels(),timeout=10),target.id)>=ARCHIVE_LIMIT:raise ValueError('Cílová kategorie je naplněna.')
+                g,c,actor,requester,m,opened,closed,actual=await recheck_closed_supervisor(i,expected)
                 store.archive_begin(c.id,actor.id,destination)
                 try:
                     await c.edit(category=target,sync_permissions=False,overwrites=closed,reason='CYLAB closed case move')
@@ -487,8 +505,11 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 g,c,actor,requester,m,opened,closed,actual=await context(i)
                 if not supervisor(actor,requester,m) or not actual:raise ValueError('Mazání vyžaduje vedoucího uzavřeného ticketu.')
                 store.delete_candidate(c.id,moderation)
-                if await c.webhooks():raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
+                expected=closed_snapshot(c,m)
+                if await asyncio.wait_for(c.webhooks(),timeout=10):raise ValueError('Případ s webhookem vyžaduje ruční kontrolu.')
                 if not potvrdit:return await respond(i,'Kanál i zprávy budou nevratně odstraněny. Evidence zůstane, přepis se nevytváří. Potvrď potvrdit:true.')
+                g,c,actor,requester,m,opened,closed,actual=await recheck_closed_supervisor(i,expected)
+                # delete_begin checks protection again in the write transaction.
                 store.delete_begin(c.id,actor.id,duvod,moderation)
                 try:
                     await asyncio.wait_for(c.delete(reason='CYLAB confirmed closed ticket deletion'),timeout=15)
