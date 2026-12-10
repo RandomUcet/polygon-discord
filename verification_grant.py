@@ -16,50 +16,6 @@ MEMBER_BITS=discord.Permissions(view_channel=True,read_message_history=True,
     connect=True,speak=True,stream=True,use_voice_activation=True,
     use_external_emojis=True,use_external_stickers=True).value
 VIEW=discord.Permissions(view_channel=True).value
-SEND=discord.Permissions(send_messages=True).value
-INVITE=discord.Permissions(create_instant_invite=True).value
-COMMUNITY_GLOBAL_BITS=discord.Permissions(create_instant_invite=True,change_nickname=True).value
-
-def community_global_safe(bits):
-    return type(bits) is int and bits>=0 and not bits&~COMMUNITY_GLOBAL_BITS
-
-def channel_member_safe(allow,deny):
-    return not deny and allow>=0 and bool(allow&VIEW) and not allow&~(MEMBER_BITS|INVITE) and (not allow&INVITE or bool(allow&SEND))
-
-def same_member_acl(actual,expected):
-    if actual==expected:return True
-    a,d=actual;e,f=expected
-    return channel_member_safe(a,d) and channel_member_safe(e,f) and bool(a&SEND and e&SEND) and (a&~INVITE)==(e&~INVITE)
-
-def raw_acl_signature(ch):
-    rows=getattr(ch,'_overwrites',None)
-    if rows is None:raise ValueError('ACL kanálu nelze načíst.')
-    out={}
-    for ow in rows:
-        key=(bool(ow.is_role()),ow.id)
-        if key in out:raise ValueError('Duplicitní ACL kanálu.')
-        out[key]=(ow.allow,ow.deny)
-    return out
-
-def safe_community_clone(ch,channels,policy):
-    """Only an exact ACL clone of an approved writable text channel in its
-    existing category. No inference from channel names, no category grants."""
-    if not isinstance(ch,(discord.TextChannel,discord.ForumChannel)):return False
-    parent=getattr(ch,'category_id',None)
-    if parent is None:return False
-    actual=raw_acl_signature(ch)
-    default=actual.get((True,policy.guild_id),(0,0))
-    member=actual.get((True,policy.role_id),(0,0))
-    if not default[1]&VIEW or default[0]&VIEW or not channel_member_safe(*member) or not member[0]&SEND:return False
-    approved=policy.checked_acl()
-    for template in channels:
-        expected=approved.get(template.id)
-        if template.id==ch.id or template.id in policy.entry_channels or expected is None or not expected[0]&SEND:continue
-        if template.__class__ is not ch.__class__ or getattr(template,'category_id',None)!=parent:continue
-        source=raw_acl_signature(template)
-        if not same_member_acl(source.get((True,policy.role_id),(0,0)),expected):continue
-        if source.keys()==actual.keys() and all(same_member_acl(actual[k],source[k]) if k==(True,policy.role_id) else actual[k]==source[k] for k in source):return True
-    return False
 
 @dataclass(frozen=True)
 class GrantPolicy:
@@ -79,7 +35,7 @@ class GrantPolicy:
             # Verified members lose access only to explicitly designated entry-only channels.
             if cid in self.entry_channels:
                 if allow!=0 or deny!=VIEW:raise ValueError('Vstupní ACL smí pouze skrýt ověřovací kanál.')
-            elif not channel_member_safe(allow,deny):
+            elif deny or allow<0 or allow&~MEMBER_BITS or not allow&VIEW:
                 raise ValueError('Role Community nesmí obsahovat privilegované ACL.')
             acl[cid]=(allow,deny)
         if not self.entry_channels or not (acl.keys()-self.entry_channels):
@@ -95,7 +51,6 @@ def raw_ids(member,roles,gid):
 
 def check_channel_acl(channels,policy):
     expected=policy.checked_acl()
-    channels=list(channels)
     observed={};seen=set()
     for ch in channels:
         if ch.guild.id!=policy.guild_id or ch.id in seen:
@@ -113,13 +68,8 @@ def check_channel_acl(channels,policy):
                         and any(x.is_role() and x.id==policy.guild_id and x.deny&VIEW and not x.allow&VIEW for x in raw)):
                     continue
                 observed[ch.id]=(ow.allow,ow.deny)
-    by_id={ch.id:ch for ch in channels}
-    if not policy.entry_channels<=seen or not expected.keys()<=observed.keys():
-        raise ValueError('Chybí schválený kanál nebo ACL Community.')
-    for cid,acl in observed.items():
-        if cid in expected and same_member_acl(acl,expected[cid]):continue
-        if cid not in expected and safe_community_clone(by_id[cid],channels,policy):continue
-        raise ValueError('Neočekávaná ACL Community v kanálu '+str(cid)+'. Kontaktuj správce.')
+    if observed!=expected or not policy.entry_channels<=seen:
+        raise ValueError('Oprávnění Community se změnila. Kontaktuj správce.')
 
 async def read_onboarding(guild):
     """Retry only a transient read; never repeat a role write."""
@@ -149,7 +99,7 @@ class CommunityGrant:
             roles={r.id:r for r in rows}
             if len(roles)!=len(rows) or p.guild_id not in roles:raise ValueError('Neplatný snímek rolí.')
             role=roles.get(p.role_id)
-            if roles[p.guild_id].permissions.administrator or role is None or role.managed or not community_global_safe(role.permissions.value) or role.position<=0:
+            if role is None or role.managed or role.permissions.value!=0 or role.position<=0:
                 raise ValueError('Ověřovací role není bezpečná.')
             me=await asyncio.wait_for(g.fetch_member(self.bot.user.id),timeout=15)
             member=await asyncio.wait_for(g.fetch_member(i.user.id),timeout=15)

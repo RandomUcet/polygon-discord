@@ -45,6 +45,18 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(self.d.phase(1),'open')
         self.d.begin(1,20,'close','Hotovo');self.d.reconcile(1,99,True)
         self.assertEqual(self.d.phase(1),'closed')
+    def test_lifecycle_and_rating_rollback_with_event_failure(self):
+        import sqlite3
+        with self.d.db:self.d.db.execute("CREATE TRIGGER fail_event BEFORE INSERT ON desk_events BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.d.begin(1,20,'close','Hotovo')
+        self.assertEqual(self.d.phase(1),'open')
+        with self.d.db:self.d.db.execute('DROP TRIGGER fail_event')
+        self.d.begin(1,20,'close','Hotovo');self.d.finish(1,True)
+        with self.d.db:self.d.db.execute("CREATE TRIGGER fail_event BEFORE INSERT ON desk_events BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):self.d.archive_begin(1,10,'archive')
+        with self.assertRaises(sqlite3.IntegrityError):self.d.rate(1,20,5)
+        self.assertEqual(self.d.archive_state(1),{'location':'active','pending':None})
+        self.assertIsNone(self.d.meta(1)['rating'])
     def test_rating(self):
         self.d.begin(1,20,'close','Hotovo');self.d.finish(1,True)
         with self.assertRaises(ValueError):self.d.rate(1,21,5)

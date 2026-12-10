@@ -135,6 +135,31 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.phase(300),'open')
         self.assertEqual(self.store.get(300)['status'],'open')
         self.assertEqual(self.c.edit.await_count,2)
+    async def test_owner_without_desk_role_cannot_close_or_reconcile(self):
+        owner=self.member(99,[])
+        self.members[99]=owner
+        i=self.interaction(owner)
+        await self.cmd('uzavrit',i,'Hotovo')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.store.begin(300,self.uid,'close','Hotovo')
+        await self.cmd('overit',self.interaction(owner))
+        self.assertEqual(self.store.phase(300),'closing')
+        self.c.edit.assert_not_awaited()
+    async def test_lower_rank_cannot_close_assigned_case(self):
+        self.store.transfer(300,10,11,'Předáno')
+        i=self.interaction(self.moderator)
+        await self.cmd('uzavrit',i,'Hotovo')
+        self.assertNotIn('view',i.followup.send.call_args.kwargs)
+        self.c.edit.assert_not_awaited()
+        self.assertEqual(self.store.phase(300),'open')
+    async def test_confirmation_rechecks_changed_assignee(self):
+        i=self.interaction(self.moderator)
+        await self.cmd('uzavrit',i,'Hotovo')
+        view=i.followup.send.call_args.kwargs['view']
+        self.store.transfer(300,10,11,'Předáno')
+        await view.children[0].callback(i)
+        self.c.edit.assert_not_awaited()
+        self.assertEqual(self.store.phase(300),'open')
     async def test_requires_confirmation(self):
         i=self.interaction();await self.cmd('uzavrit',i,'Hotovo')
         self.c.edit.assert_not_awaited();self.assertEqual(self.store.phase(300),'open')
@@ -240,7 +265,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.c.edit.reset_mock()
     async def test_archive_return_preserves_identity_and_history(self):
         await self.archive_fixture()
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.assertEqual(self.c.category_id,401)
         self.assertEqual(self.store.archive_state(300),{'location':'archive','pending':None})
         self.assertEqual(self.store.get(300)['intro'],'42')
@@ -248,19 +273,20 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.c.edit.call_args.kwargs['sync_permissions'])
         i=self.interaction();await self.cmd('historie',i)
         self.assertIn('embed',i.followup.send.call_args.kwargs)
-        await self.cmd('vratit',self.interaction(self.owner),True)
+        await self.cmd('vratit',self.interaction(self.manager),True)
         self.assertEqual(self.c.category_id,400)
         await self.confirm(self.interaction(),'otevrit')
         self.assertEqual(self.store.phase(300),'open')
-    async def test_archive_requires_owner_and_confirmation(self):
+    async def test_archive_requires_scoped_supervisor_and_confirmation(self):
         await self.archive_fixture()
         await self.cmd('archivovat',self.interaction(self.moderator),True)
-        await self.cmd('archivovat',self.interaction(self.owner),False)
+        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),False)
         self.c.edit.assert_not_awaited()
     async def test_archive_acl_drift_blocks_move(self):
         await self.archive_fixture()
         self.archive.overwrites[discord.Object(id=999)]=discord.PermissionOverwrite(view_channel=True)
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_not_awaited()
     async def test_archive_ambiguous_move_requires_manual_reconciliation(self):
         await self.archive_fixture()
@@ -268,25 +294,25 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
             self.c.category_id=401
             raise RuntimeError('lost response')
         self.c.edit.side_effect=edit
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.assertEqual(self.store.archive_state(300)['pending'],'archive')
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_awaited_once()
-        await self.cmd('presun-overit',self.interaction(self.owner))
+        await self.cmd('presun-overit',self.interaction(self.manager))
         self.assertEqual(self.store.archive_state(300),{'location':'archive','pending':None})
         self.c.edit.assert_awaited_once()
     async def test_archive_with_webhook_denied(self):
         await self.archive_fixture();self.c.webhooks.return_value=[object()]
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_not_awaited()
     async def test_archive_full_denied(self):
         await self.archive_fixture()
         self.g.fetch_channels.return_value=[SimpleNamespace(category_id=401) for _ in range(40)]
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.assert_not_awaited()
     async def test_archived_reopen_requires_return(self):
         await self.archive_fixture()
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         self.c.edit.reset_mock()
         i=self.interaction();await self.cmd('otevrit',i,'Pokračujeme')
         self.assertNotIn('view',i.followup.send.call_args.kwargs)
@@ -452,7 +478,7 @@ class DeskUITests(unittest.IsolatedAsyncioTestCase):
         from audit_stream import AuditStream
         self.audit=AuditStream(self.moderation,self.store)
         await self.archive_fixture()
-        await self.cmd('archivovat',self.interaction(self.owner),True)
+        await self.cmd('archivovat',self.interaction(self.manager),True)
         now=int(time.time())
         with self.store.db:self.store.db.execute('UPDATE desk_cases SET created=?,closed=?',(now-92*86400,now-91*86400))
         self.c.edit.reset_mock()

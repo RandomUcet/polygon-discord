@@ -167,17 +167,28 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         observed='archive' if c.category_id==state.get('cases_archive') else 'active'
         if placement['pending']:
             if not allow_move or observed not in (placement['location'],placement['pending']) or m['phase']!='closed' or not actual_closed:
-                raise ValueError('Přesun případu čeká na ověření vlastníkem.')
+                raise ValueError('Přesun případu čeká na ověření vedoucím.')
         elif observed!=placement['location'] or (observed=='archive' and (m['phase']!='closed' or not actual_closed)):
             raise ValueError('Umístění případu neodpovídá evidenci.')
         if m['phase'] in ('open','closed') and actual_closed!=(m['phase']=='closed'):
             raise ValueError('Evidence neodpovídá oprávněním kanálu. Správce musí prověřit nastavení.')
         return g,c,actor,requester,m,opened,closed,actual_closed
+    async def authorize_phase(g,c,actor,requester,m):
+        if not eligible_staff(actor):raise ValueError('Změna případu nyní není dostupná.')
+        if actor.id==requester.id:return
+        allowed=case_base_ids(store,c.id,m['kind'],roles)|store.route(c.id,m['kind'],roles)
+        fresh=await role_snapshot(g)
+        actor=await current_member(g,actor.id,fresh)
+        if not eligible_staff(actor) or not c.permissions_for(actor).view_channel:
+            raise ValueError('Změna případu nyní není dostupná.')
+        case=store.get(c.id)
+        override=await case_override(g,actor,case,fresh,roles,allowed)
+        if case['assignee']!=str(actor.id) and not override:
+            raise ValueError('Změnu provádí žadatel, řešitel nebo vedoucí s vyšší kompetencí.')
     async def change_phase(i,action,note):
         async with bot.lock:
             g,c,actor,requester,m,opened,closed,actual=await context(i)
-            allowed=case_base_ids(store,c.id,m['kind'],roles)|store.route(c.id,m['kind'],roles)
-            if actor.is_timed_out() or (actor.id!=requester.id and not desk_rank(raw_roles(actor),roles,allowed)):raise ValueError('Změna případu nyní není dostupná.')
+            await authorize_phase(g,c,actor,requester,m)
             if action=='reopen':
                 # One active case per requester; include unfinished operations and legacy rooms.
                 for other in await asyncio.wait_for(g.fetch_channels(),timeout=10):
@@ -219,8 +230,8 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         await ack(i)
         try:
             note=reason(note);g,c,actor,requester,m,*_=await context(i)
-            if actor.is_timed_out():raise ValueError('Změna případu nyní není dostupná.')
-            if store.archive_state(c.id)['location']=='archive':raise ValueError('Archivovaný případ musí vlastník nejprve vrátit přes /desk vratit.')
+            await authorize_phase(g,c,actor,requester,m)
+            if store.archive_state(c.id)['location']=='archive':raise ValueError('Archivovaný případ musí vedoucí nejprve vrátit přes /desk vratit.')
             expected='open' if action=='close' else 'closed'
             if m['phase']!=expected:raise ValueError('Případ není v požadovaném stavu.')
         except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
@@ -297,7 +308,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
         async with bot.lock:
             try:
                 g,c,actor,requester,m,opened,closed,actual=await context(i)
-                if not admin(actor,g):raise ValueError('Pouze správce může ověřit tento případ.')
+                if not supervisor(actor,requester,m):raise ValueError('Případ ověřuje vedoucí tohoto ticketu.')
                 store.reconcile(c.id,actor.id,actual);await refresh(c,m['kind'])
             except (ValueError,discord.HTTPException,asyncio.TimeoutError,sqlite3.Error) as exc:return await respond(i,str(exc) if isinstance(exc,ValueError) else 'Případ se nepodařilo ověřit.')
         await respond(i,'Evidence byla srovnána se skutečným ACL. Žádné oprávnění se nezměnilo.')
@@ -322,7 +333,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
                 if not isinstance(c,discord.TextChannel) or c.id!=i.channel_id or c.guild.id!=g.id:
                     raise ValueError('Případ není dostupný.')
                 data=parse_ticket(c.topic);m=store.meta(c.id)
-                if not data or not m or (m['owner'],m['kind'])!=(str(data[0]),data[1]) or m['phase'] not in ('open','closed'):
+                if not data or not m or m['delete_actor'] or m['channel_deleted'] or (m['owner'],m['kind'])!=(str(data[0]),data[1]) or m['phase'] not in ('open','closed'):
                     raise ValueError('Případ není ve stabilním stavu.')
                 if actor.id!=data[0] and not await owner(i):raise ValueError('Pouze žadatel nebo vlastník.')
                 if actor.is_timed_out():raise ValueError('Případ není dostupný.')
@@ -390,7 +401,7 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
             try:
                 g,c,actor,requester,m,opened,closed,actual=await context(i)
                 if m['phase']!='closed' or not actual:raise ValueError('Přesouvat lze pouze uzavřený případ.')
-                if not supervisor(actor,requester,m) and not await owner(i):raise ValueError('Přesun vyžaduje kompetenci vedoucího tohoto ticketu.')
+                if not supervisor(actor,requester,m):raise ValueError('Přesun vyžaduje kompetenci vedoucího tohoto ticketu.')
                 if not confirmed:return await respond(i,'Přesun zachová zprávy i soukromí. Potvrď potvrdit:true.')
                 archived=await archive_category(g)
                 target=archived if destination=='archive' else await bot.fetch_channel(state.get('cases'))
@@ -414,12 +425,14 @@ def register(bot,guild,roles,state,store,embed,respond,check_guild,staff_roles,r
     async def archive(i:discord.Interaction,potvrdit:bool=False):await move(i,'archive',potvrdit)
     @group.command(name='vratit',description='Vedoucí případu: vrátit uzavřený ticket do aktivní kategorie')
     async def restore(i:discord.Interaction,potvrdit:bool=False):await move(i,'active',potvrdit)
-    @group.command(name='presun-overit',description='Vlastník: ověřit nedokončený přesun bez změny Discordu')
+    @group.command(name='presun-overit',description='Vedoucí: ověřit nedokončený přesun bez změny Discordu')
     async def verify_move(i:discord.Interaction):
-        if not await owner(i):return await respond(i,'Pouze vlastník serveru.')
+        if not local(i):return await respond(i,'Případ není dostupný.')
+        await ack(i)
         async with bot.lock:
             try:
                 g,c,actor,requester,m,opened,closed,actual=await context(i,True)
+                if not supervisor(actor,requester,m):raise ValueError('Přesun ověřuje vedoucí tohoto ticketu.')
                 await archive_category(g)
                 if not actual:raise ValueError('Případ není uzavřený.')
                 store.archive_finish(c.id,'archive' if c.category_id==state.get('cases_archive') else 'active',actor.id)

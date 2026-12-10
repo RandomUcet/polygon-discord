@@ -12,7 +12,6 @@ from staff_appointments import MODERATOR_BITS,MANAGER_BITS
 from topology_migration import _norm_overwrites,_build_discord_overwrites,effective_bits
 from types import SimpleNamespace
 from launch_gate import launch,static_public_rows
-from verification_grant import COMMUNITY_GLOBAL_BITS
 from topology_migration import KEEP
 from permission_audit import Role,Overwrite,effective
 
@@ -55,7 +54,6 @@ def role_plan(gid,mapped,roles,bot_ids):
         rid=mapped.get(key);r=roles.get(rid)
         if r is None or rid==gid or list(mapped.values()).count(rid)!=1 or r.managed or r.position<=0 or not matches_role_name(key,r.name):
             blocked.append(key+' — chybí nebo nesouhlasí identita');continue
-        if key=='Community':desired|=r.permissions.value&COMMUNITY_GLOBAL_BITS
         if r.permissions.value==desired:continue
         if not (p.administrator or p.manage_roles) or rank(r)>=rank(top) or (not p.administrator and desired&~rights):
             blocked.append(key+' — hierarchie nebo práva bota');continue
@@ -127,8 +125,6 @@ def matrix_report(gid,mapped,channels,live,roles,state,bot_id,*,gate_enabled,lab
     canonical={ch.id for key in PRIVATE_ACCESS if (ch:=live.get(channels.get(key))) is not None}
     facts={rid:Role(rid,r.position,r.permissions.value,r.managed) for rid,r in roles.items()}
     policy=global_target(mapped)
-    community_role=roles.get(mapped.get('Community'))
-    if community_role is not None:policy['Community']|=community_role.permissions.value&COMMUNITY_GLOBAL_BITS
     intended={rid:Role(rid,r.position,EVERYONE_BITS if rid==gid else policy.get(aliases.get(rid),r.permissions.value),r.managed) for rid,r in roles.items()}
     def safe(v):
         v=str(v)
@@ -152,7 +148,7 @@ def matrix_report(gid,mapped,channels,live,roles,state,bot_id,*,gate_enabled,lab
         before=_norm_overwrites(ch);after=before;scope='protected-or-unmanaged/read-only'
         if gate_enabled and ch.id in targets:
             scope='managed-public'
-            try:after=static_public_rows(gid,mapped,targets[ch.id],bot_id,before,lab_enabled=lab_enabled,community_bits=policy.get('Community',0))
+            try:after=static_public_rows(gid,mapped,targets[ch.id],bot_id,before,lab_enabled=lab_enabled)
             except ValueError:scope='managed-public/needs-review';after=before
         elif ch.id in canonical:
             scope='managed-private';after=private_targets.get(ch.id,before)

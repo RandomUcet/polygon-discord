@@ -132,10 +132,11 @@ class Desk(Cases):
         if not ids or ids!=route_ids(kind,mapped,True):raise ValueError('Směrování případu neodpovídá původním rolím.')
         return ids
     def revoke_begin(self,cid,actor,kind,mapped):
-        m=self.meta(cid)
-        if not m or m['kind']!=kind or m['phase'] not in ('open','closed') or self.archive_state(cid)['pending'] or not self.route(cid,kind,mapped):
-            raise ValueError('Souhlas nelze v tomto stavu odvolat.')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            m=self.meta(cid)
+            if not m or m['delete_actor'] or m['channel_deleted'] or m['kind']!=kind or m['phase'] not in ('open','closed') or self.archive_state(cid)['pending'] or not self.route(cid,kind,mapped):
+                raise ValueError('Souhlas nelze v tomto stavu odvolat.')
             if self.db.execute('UPDATE desk_routing SET revoking=1 WHERE id=? AND revoking=0',(str(cid),)).rowcount!=1:
                 raise ValueError('Souhlas se mezitím změnil.')
             self.event(cid,actor,'specialist_revoke_requested')
@@ -196,10 +197,11 @@ class Desk(Cases):
     def begin(self,cid,actor,action,note):
         note=reason(note)
         before,pending={'close':('open','closing'),'reopen':('closed','reopening')}[action]
-        self.require(cid,before)
-        placement=self.archive_state(cid)
-        if placement['pending'] or placement['location']!='active':raise ValueError('Nejprve ověř nebo vrať archivovaný případ.')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.require(cid,before)
+            placement=self.archive_state(cid)
+            if placement['pending'] or placement['location']!='active':raise ValueError('Nejprve ověř nebo vrať archivovaný případ.')
             cur=self.db.execute('UPDATE desk_cases SET phase=?,pending_actor=?,pending_reason=?,updated=? WHERE id=? AND phase=?',(pending,str(actor),note,int(time.time()),str(cid),before))
             if cur.rowcount!=1:raise ValueError('Stav případu se mezitím změnil.')
             self.event(cid,actor,action+'_requested')
@@ -235,11 +237,12 @@ class Desk(Cases):
         r=self.db.execute('SELECT location,pending FROM desk_archive WHERE id=?',(str(cid),)).fetchone()
         return dict(r) if r else {'location':'active','pending':None}
     def archive_begin(self,cid,actor,destination):
-        self.require(cid,'closed')
-        r=self.archive_state(cid)
-        if destination not in ('active','archive') or r['pending'] or r['location']==destination:
-            raise ValueError('Přesun není dostupný.')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.require(cid,'closed')
+            r=self.archive_state(cid)
+            if destination not in ('active','archive') or r['pending'] or r['location']==destination:
+                raise ValueError('Přesun není dostupný.')
             self.db.execute('INSERT INTO desk_archive(id,location,pending,actor) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET pending=excluded.pending,actor=excluded.actor',
                 (str(cid),r['location'],destination,str(actor)))
             self.event(cid,actor,'archive_move_requested')
@@ -254,10 +257,11 @@ class Desk(Cases):
             self.db.execute('UPDATE desk_archive SET location=?,pending=NULL,actor=NULL WHERE id=?',(observed,str(cid)))
             self.event(cid,reviewer or r['actor'],'archived' if observed=='archive' and observed==r['pending'] else 'archive_returned' if observed==r['pending'] else 'archive_move_not_applied')
     def rate(self,cid,actor,rating):
-        r=self.require(cid,'closed')
-        if r['owner']!=str(actor) or type(rating) is not int or not 1<=rating<=5:raise ValueError('Hodnocení je dostupné žadateli uzavřeného ticketu (1–5).')
-        if r['rating'] is not None:raise ValueError('Tento případ už byl ohodnocen.')
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            r=self.require(cid,'closed')
+            if r['owner']!=str(actor) or type(rating) is not int or not 1<=rating<=5:raise ValueError('Hodnocení je dostupné žadateli uzavřeného ticketu (1–5).')
+            if r['rating'] is not None:raise ValueError('Tento případ už byl ohodnocen.')
             self.db.execute('UPDATE desk_cases SET rating=?,updated=? WHERE id=?',(rating,int(time.time()),str(cid)))
             self.event(cid,actor,'rated')
     def note_state(self,cid):
