@@ -1140,8 +1140,6 @@ class SparkIntelligence:
                     raise RuntimeError('Embedding Spark není dostupný.')
                 if background and cfg['daily_budget'] - cfg['calls_today'] <= 5:
                     raise RuntimeError('Rezerva denního rozpočtu Spark.')
-            elif not cfg['spark_chat_ready']:
-                raise RuntimeError('Chat Spark není dostupný.')
             # No await between policy/budget check and durable debit.
             call_id = self.store.record_call(call_kind, 'started')
             t0 = time.monotonic()
@@ -1150,10 +1148,15 @@ class SparkIntelligence:
                 # A cancelled waiter must not free a slot while the HTTP thread still runs.
                 result = await asyncio.shield(task)
             except asyncio.CancelledError:
-                try:
-                    await asyncio.shield(task)
-                except Exception:
-                    pass
+                while not task.done():
+                    try:
+                        await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        continue
+                    except Exception:
+                        break
+                if task.done() and not task.cancelled():
+                    task.exception()
                 self.store.finish_call(call_id, 'error', int((time.monotonic()-t0)*1000), 'CancelledError')
                 raise
             except Exception as exc:
@@ -1210,6 +1213,8 @@ class SparkIntelligence:
         ok_pre, reason_pre = self.can_call_spark('editorial', require_verified_broker=False)
         if not ok_pre:
             raise RuntimeError(reason_pre)
+        if background and not self.can_call_spark('background', require_verified_broker=False)[0]:
+            raise RuntimeError('Úlohy Spark na pozadí jsou pozastavené.')
         await self.refresh_broker_health()
         ok, reason = self.can_call_spark('editorial', require_verified_broker=True)
         if not ok:
@@ -1269,34 +1274,30 @@ class SparkIntelligence:
             + json.dumps(allowed_recent, ensure_ascii=False)
         )
 
-        t0 = time.monotonic()
-        try:
-            raw = await self._infer(
-                'editorial', 'editorial', self.client.chat_json, system_prompt, user_prompt,
-                background=background, max_tokens=self.config.editorial_max_tokens,
-                lane='background-low-priority',
-            )
-            enrichment = validate_enrichment_payload(
-                raw,
-                item_id=item['id'],
-                fingerprint=fp,
-                is_security=is_security,
-                allowed_resources=allowed_resources,
-                allowed_recent_ids=allowed_recent_ids,
-                model=self.config.chat_model,
-                is_stale=is_stale,
-            )
-            self.store.save_enrichment(enrichment)
-
-            return enrichment
-        except Exception as exc:
-
-            raise
+        raw = await self._infer(
+            'editorial', 'editorial', self.client.chat_json, system_prompt, user_prompt,
+            background=background, max_tokens=self.config.editorial_max_tokens,
+            lane='background-low-priority',
+        )
+        enrichment = validate_enrichment_payload(
+            raw,
+            item_id=item['id'],
+            fingerprint=fp,
+            is_security=is_security,
+            allowed_resources=allowed_resources,
+            allowed_recent_ids=allowed_recent_ids,
+            model=self.config.chat_model,
+            is_stale=is_stale,
+        )
+        self.store.save_enrichment(enrichment)
+        return enrichment
 
     async def embed_missing_chunks(self, limit=4):
         """Incrementally embed unembedded public index chunks when embedding backend & budget allow."""
+        if not self.can_call_spark('background')[0]:
+            return 0
         cfg = self.effective_config()
-        if not cfg['broker_healthy'] or not cfg['spark_embedding_ready'] or cfg['cyris_interactive_pressure']:
+        if not cfg['spark_embedding_ready'] or cfg['cyris_interactive_pressure']:
             return 0
         headroom = max(0, cfg['daily_budget'] - cfg['calls_today'])
         if headroom <= 5:
@@ -1304,15 +1305,12 @@ class SparkIntelligence:
         pending = self.store.unembedded_chunks(limit=min(limit, headroom - 5))
         done = 0
         for ch in pending:
-            t0 = time.monotonic()
             try:
                 vec = await self._infer('background', 'embed', self.client.embed,
                                         f"{ch['title']}\n{ch['body']}", embedding=True, background=True)
                 self.store.save_embedding(ch['chunk_id'], ch['chunk_hash'], vec)
-
                 done += 1
-            except Exception as exc:
-
+            except Exception:
                 break
         return done
 
@@ -1353,7 +1351,6 @@ class SparkIntelligence:
         self._active_users.add(uid)
         self._user_cooldowns[uid] = now
         self._queued += 1
-        t0 = time.monotonic()
         try:
             await self.refresh_broker_health()
             ok, reason = self.can_call_spark('qa', require_verified_broker=True)
@@ -1393,10 +1390,8 @@ class SparkIntelligence:
             )
             ans = validate_qa_payload(raw, allowed_chunks=chunks, model=self.config.chat_model)
             ans.suggested_actions = tuple(a for a in ans.suggested_actions if a in valid_actions)
-
             return ans
-        except Exception as exc:
-
+        except Exception:
             return self._deterministic_fallback(cleaned, 'Spark je momentálně zaneprázdněný nebo nedostupný.', chunks=chunks, allowed_actions=valid_actions)
         finally:
             self._queued = max(0, self._queued - 1)
@@ -1464,26 +1459,20 @@ class SparkIntelligence:
             '{"title": str, "concise_cs": str, "summary_cs": str, "highlights": [str], "priorities": [str]}.'
         )
         user_prompt = f"<UNTRUSTED_ITEMS>\n{json.dumps(payload_items, ensure_ascii=False)}\n</UNTRUSTED_ITEMS>"
-        t0 = time.monotonic()
-        try:
-            raw = await self._infer(
-                'editorial', 'digest', self.client.chat_json, system_prompt, user_prompt,
-                max_tokens=self.config.digest_max_tokens, lane='background-low-priority',
-            )
-            title = clean_untrusted(raw.get('title') or f'Návrh přehledu · {period_key}', 140, strip_urls=True)
-            summary = clean_untrusted(raw.get('summary_cs') or '', 800, strip_urls=True)
-            concise = clean_untrusted(raw.get('concise_cs') or summary[:240], 280, strip_urls=True)
-            highlights = tuple(clean_untrusted(h, 180, strip_urls=True) for h in (raw.get('highlights') or []) if clean_untrusted(h, 180, strip_urls=True))[:6]
-            priorities = tuple(clean_untrusted(p, 160, strip_urls=True) for p in (raw.get('priorities') or []) if clean_untrusted(p, 160, strip_urls=True))[:4]
-            if len(summary) < 12:
-                raise ValueError('Neplatný souhrn redakčního přehledu.')
-            ids = [int(r['id']) for r in bounded]
-            self.store.save_digest_draft(period_key, title, summary, concise, highlights, priorities, ids, self.config.chat_model)
-
-            return self.store.latest_digest()
-        except Exception as exc:
-
-            raise
+        raw = await self._infer(
+            'editorial', 'digest', self.client.chat_json, system_prompt, user_prompt,
+            max_tokens=self.config.digest_max_tokens, lane='background-low-priority',
+        )
+        title = clean_untrusted(raw.get('title') or f'Návrh přehledu · {period_key}', 140, strip_urls=True)
+        summary = clean_untrusted(raw.get('summary_cs') or '', 800, strip_urls=True)
+        concise = clean_untrusted(raw.get('concise_cs') or summary[:240], 280, strip_urls=True)
+        highlights = tuple(clean_untrusted(h, 180, strip_urls=True) for h in (raw.get('highlights') or []) if clean_untrusted(h, 180, strip_urls=True))[:6]
+        priorities = tuple(clean_untrusted(p, 160, strip_urls=True) for p in (raw.get('priorities') or []) if clean_untrusted(p, 160, strip_urls=True))[:4]
+        if len(summary) < 12:
+            raise ValueError('Neplatný souhrn redakčního přehledu.')
+        ids = [int(r['id']) for r in bounded]
+        self.store.save_digest_draft(period_key, title, summary, concise, highlights, priorities, ids, self.config.chat_model)
+        return self.store.latest_digest()
 
     def enqueue_observatory_candidates(self, observatory_store, limit=6):
         queued = 0
