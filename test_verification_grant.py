@@ -135,3 +135,10 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
         send=discord.Permissions(send_messages=True).value
         p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,send),))
         self.assertEqual(p.checked_acl()[3],(VIEW,send))
+
+    async def test_optional_channel_requires_everyone_boundary_on_every_grant(self):
+        self.p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,0),(4,VIEW,0)),optional_channels=frozenset({4}))
+        self.channels.append(self.ch(4,S(id=1,allow=VIEW,deny=0,is_role=lambda:True),self.ow()))
+        with self.assertRaisesRegex(ValueError,'Schválený vlastní kanál'):
+            await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()

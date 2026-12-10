@@ -95,7 +95,12 @@ def check_channel_acl(channels,policy):
         if ch.id in policy.entry_channels:
             if row!=expected.get(ch.id):raise ValueError('Změnilo se skrytí vstupního kanálu.')
         elif ch.id in expected:
-            if ch.id in policy.optional_channels and row is None:continue
+            if ch.id in policy.optional_channels:
+                if row is None:continue
+                # The public/private boundary is independent of the Community
+                # overwrite. Validate it even if that overwrite is unchanged.
+                if not safe_public_channel(ch,policy):
+                    raise ValueError('Schválený vlastní kanál '+str(ch.id)+' nemá bezpečné komunitní ACL. Vlastník: /overeni kontrola.')
             # Previously approved channel IDs may change ordinary usage rights.
             # Keep visibility bounded and never accept elevated Community bits.
             if row!=expected[ch.id] and not safe_public_channel(ch,policy):
