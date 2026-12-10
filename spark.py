@@ -23,6 +23,7 @@ import re
 import sqlite3
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -140,9 +141,17 @@ def _validate_endpoint(url):
     """Validate internal broker endpoint: explicit http/https, explicit host, no credentials/query/fragment."""
     if not url:
         return ''
-    u = urlsplit(str(url).strip())
-    if u.scheme not in ('http', 'https') or not u.hostname or u.username or u.password or u.fragment or u.query:
-        raise ValueError(f'Neplatný endpoint Spark brokeru: {url}')
+    value = str(url).strip()
+    try:
+        u = urlsplit(value)
+        if (u.scheme not in ('http', 'https') or not u.hostname or
+                u.username or u.password or u.fragment or u.query or
+                any(c.isspace() or ord(c) < 32 or c == '\\' for c in value) or
+                u.port == 0):
+            raise ValueError()
+    except ValueError:
+        # Never echo configuration URLs: an invalid URL may contain credentials.
+        raise ValueError('Neplatný endpoint Spark API.') from None
     return f"{u.scheme}://{u.netloc}{u.path.rstrip('/')}"
 
 
@@ -164,25 +173,30 @@ class SparkConfig:
     chat_url: str = ''
     embedding_url: str = ''
     embedding_token: str = ''
+    transport_mode: str = ''
 
     @property
     def direct(self):
-        return not self.broker_url
+        return self.transport_mode != 'broker' and not self.broker_url
 
     @classmethod
     def from_env(cls, env=None):
         e = os.environ if env is None else env
         # Direct by default; no implicit dependency on CYRIS or old broker settings.
-        broker = _validate_endpoint(e.get('POLYGON_SPARK_BROKER_URL', '')) if e.get('POLYGON_SPARK_TRANSPORT')=='broker' else ''
+        mode = e.get('POLYGON_SPARK_TRANSPORT', 'direct').strip().lower() or 'direct'
+        if mode not in ('direct', 'broker'):
+            raise ValueError('Neplatný režim Spark API (direct nebo broker).')
+        broker = _validate_endpoint(e.get('POLYGON_SPARK_BROKER_URL', '')) if mode == 'broker' else ''
         return cls(
+            transport_mode=mode,
             env_enabled=e.get('POLYGON_SPARK_ENABLED', '0') == '1',
             broker_url=broker,
-            chat_url=_validate_endpoint(e.get('POLYGON_SPARK_CHAT_URL', DEFAULT_SPARK_CHAT_REF)) if not broker else '',
-            embedding_url=_validate_endpoint(e.get('POLYGON_SPARK_EMBEDDING_URL', DEFAULT_SPARK_EMBEDDING_REF)) if not broker else '',
+            chat_url=_validate_endpoint(e.get('POLYGON_SPARK_CHAT_URL', DEFAULT_SPARK_CHAT_REF)) if mode == 'direct' else '',
+            embedding_url=_validate_endpoint(e.get('POLYGON_SPARK_EMBEDDING_URL', DEFAULT_SPARK_EMBEDDING_REF)) if mode == 'direct' else '',
             embedding_token=(e.get('POLYGON_SPARK_EMBEDDING_TOKEN') or e.get('POLYGON_SPARK_API_KEY') or '').strip(),
             chat_model=(e.get('POLYGON_SPARK_CHAT_MODEL') or DEFAULT_CHAT_MODEL).strip(),
             embedding_model=(e.get('POLYGON_SPARK_EMBEDDING_MODEL') or DEFAULT_EMBEDDING_MODEL).strip(),
-            service_token=(e.get('POLYGON_SPARK_TOKEN' if broker else 'POLYGON_SPARK_API_KEY') or '').strip(),
+            service_token=(e.get('POLYGON_SPARK_TOKEN' if mode == 'broker' else 'POLYGON_SPARK_API_KEY') or '').strip(),
             timeout_seconds=max(5.0, min(60.0, float(e.get('POLYGON_SPARK_TIMEOUT', '25') or 25))),
             max_concurrent=max(1, min(2, int(e.get('POLYGON_SPARK_MAX_CONCURRENT', '1') or 1))),
             max_queue=max(1, min(16, int(e.get('POLYGON_SPARK_MAX_QUEUE', '8') or 8))),
@@ -203,7 +217,7 @@ class SparkHTTPClient:
 
     def _request_json(self, path, *, method='POST', payload=None, timeout=None, lane='background-low-priority'):
         if not self.config.broker_configured():
-            raise RuntimeError('Chybí sdílený CYRIS Spark admission broker (POLYGON_SPARK_BROKER_URL + POLYGON_SPARK_TOKEN).')
+            raise RuntimeError('Chybí adresa DGX Spark.' if self.config.direct else 'Chybí konfigurace volitelného brokeru.')
         embedding=path=='embeddings' or path=='embedding-models'
         if self.config.direct:
             base=_validate_endpoint(self.config.embedding_url if embedding else self.config.chat_url)
@@ -1062,13 +1076,17 @@ class SparkIntelligence:
         self.store.recover_jobs()
 
     async def refresh_broker_health(self, *, force=False):
-        """Actively probe shared CYRIS admission broker health (cached 60s; fails closed)."""
+        """Probe configured Spark transport (cached 60s; fails closed)."""
         now = time.monotonic()
         if not force and self._broker_probe_at and (now - self._broker_probe_at) < BROKER_HEALTH_TTL_SECONDS:
             return dict(self._broker_probe)
-        res = await asyncio.to_thread(self.client.probe_broker_health)
-        self._broker_probe = dict(res)
-        self._broker_probe_at = now
+        try:
+            res = dict(await asyncio.to_thread(self.client.probe_broker_health))
+        except Exception as exc:
+            res = {'state': 'offline', 'healthy': False,
+                   'detail': 'Spark API nedostupné (' + type(exc).__name__ + ').'}
+        self._broker_probe = res
+        self._broker_probe_at = time.monotonic()
         return dict(res)
 
     def effective_config(self):
@@ -1143,7 +1161,14 @@ class SparkIntelligence:
             # No await between policy/budget check and durable debit.
             call_id = self.store.record_call(call_kind, 'started')
             t0 = time.monotonic()
-            task = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+            try:
+                # Submit synchronously on the event loop: no scheduling gap between
+                # policy check/debit and executor submission. A submitted call
+                # cannot be reliably revoked at the remote HTTP server.
+                task = asyncio.get_running_loop().run_in_executor(None, partial(fn, *args, **kwargs))
+            except Exception as exc:
+                self.store.finish_call(call_id, 'error', 0, type(exc).__name__)
+                raise
             try:
                 # A cancelled waiter must not free a slot while the HTTP thread still runs.
                 result = await asyncio.shield(task)
