@@ -3,6 +3,7 @@ import asyncio,discord,math,sqlite3,time
 from pathlib import Path
 from discord import app_commands
 from navigator import SECTIONS,capabilities,missing_permissions
+from opportunities_access import opportunities_visible,opportunities_key
 from design import (
     command_links,validate_embed,footer,safe_text,
     SIGNAL_ORANGE,DARK_ORANGE,GRAPHITE,
@@ -85,7 +86,7 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
                 evs=ev_store.listing('public',i.user.id,1)
                 if evs:highlights.append(f"Nejbližší akce: **{safe_text(evs[0]['title'],80)}** (<t:{evs[0]['starts']}:D>)")
             opp_store=content.get('opportunities')
-            if opp_store is not None and 'opportunities' in visible:
+            if opp_store is not None and opportunities_visible(i.guild,i.user,channels,objects):
                 opps=opp_store.list('public',i.user.id,1)
                 if opps:highlights.append(f"Příležitost: **{safe_text(opps[0]['title'],80)}**")
             obs_store=content.get('observatory')
@@ -115,8 +116,13 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             if visible&{'cyris','cylab'}:
                 field('Projektové kanály','Kanály dostupné podle tvého zapojení.',link(objects,'cyris','cylab'))
         elif key=='community':
-            if 'events' in visible or 'opportunities' in visible:
-                field('Akce a příležitosti','**/akce prehled** · **/akce prilezitosti** · **/akce discord** · **/akce upozorneni**',link(objects,'events','opportunities'))
+            opp_visible=opportunities_visible(i.guild,i.user,channels,objects)
+            commands=[]
+            if 'events' in visible:commands.extend(('**/akce prehled**','**/akce discord**','**/akce upozorneni**'))
+            if opp_visible:commands.append('**/akce prilezitosti**')
+            if commands:
+                keys=tuple(dict.fromkeys((['events'] if 'events' in visible else [])+([opportunities_key(channels)] if opp_visible else [])))
+                field('Akce a příležitosti',' · '.join(commands),link(objects,*keys))
             field('Novinky a Security Radar','**/observatory novinky** — technologické aktuality a bezpečnostní přehledy.')
             if visible&{'suggestions','general'}:
                 field('Nápady komunity','**/napady prehled** · **/napady pridat**',link(objects,'suggestions') if 'suggestions' in visible else None)
@@ -163,9 +169,9 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             async def cb(ev):
                 if ev.user.id!=uid or not eligible(ev) or ev.user.is_timed_out():
                     return await respond(ev,'Tato akce není dostupná.')
-                available,t,visible_now,_,_=snapshot(ev)
-                needed={'opportunities':'opportunities','radar':'security'}.get(action_key)
-                if required not in available or (needed and needed not in visible_now) or (action_key=='control' and 'control' not in t):
+                available,t,visible_now,objects_now,_=snapshot(ev)
+                needed={'radar':'security'}.get(action_key)
+                if required not in available or (needed and needed not in visible_now) or (action_key=='opportunities' and not opportunities_visible(ev.guild,ev.user,channels,objects_now)) or (action_key=='control' and 'control' not in t):
                     return await respond(ev,'Přístup k této službě se změnil.')
                 await fn(ev)
             button.callback=cb;buttons.append(button)
@@ -178,8 +184,8 @@ def register(bot,guild,roles,channels,state,embed,respond,check_guild,observator
             add_action('Otevřít katalog','learning','learn',discord.ButtonStyle.primary)
             add_action('Doporučení','recommend','learn')
         elif key=='community':
-            _,_,visible_now,_,_=snapshot(i)
-            if 'opportunities' in visible_now:add_action('Příležitosti','opportunities','community',discord.ButtonStyle.primary)
+            _,_,visible_now,objects_now,_=snapshot(i)
+            if opportunities_visible(i.guild,i.user,channels,objects_now):add_action('Příležitosti','opportunities','community',discord.ButtonStyle.primary)
             if 'security' in visible_now:add_action('Security Radar','radar','community')
         elif key=='support':
             add_action('Moje tickety','tickets','support',discord.ButtonStyle.primary)
