@@ -25,6 +25,17 @@ class LocalPreflightTests(unittest.TestCase):
             absent=Path(d)/'absent.sqlite3'
             self.assertEqual(ReadOnlyDesk(absent).phase(CASE),'unknown')
             self.assertFalse(absent.exists())
+    def test_legacy_schema_without_scope_or_delete_columns(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'cases.sqlite3';c=Desk(p)
+            c.save(CASE,'open');c.track(CASE,OWNER,'support')
+            for col in ('staff_scope','delete_actor','channel_deleted'):
+                c.db.execute('ALTER TABLE desk_cases DROP COLUMN '+col)
+            c.db.commit();c.db.close()
+            before=digest(p);reader=ReadOnlyDesk(p)
+            self.assertEqual(reader.meta(CASE)['staff_scope'],1)
+            self.assertIsNone(reader.meta(CASE)['channel_deleted'])
+            self.assertEqual(digest(p),before)
     def test_current_case_phase(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'cases.sqlite3';c=Desk(p)
@@ -102,6 +113,11 @@ class LivePreflightTests(unittest.IsolatedAsyncioTestCase):
         c.db.close()
         self.roles['Directorate']=G+700
         self.g.fetch_roles.return_value.extend(SimpleNamespace(id=rid,position=1,permissions=discord.Permissions.none(),managed=False) for rid in self.roles.values())
+        # Bot role has the actual projected CASE capabilities, without Administrator.
+        from permission_audit import CASE as required
+        bot_role=G+701
+        self.g.fetch_roles.return_value.append(SimpleNamespace(id=bot_role,position=10,permissions=discord.Permissions(**{k:True for k in required}),managed=False))
+        self.member._roles=[bot_role]
         return p
     async def inspect_case(self,p,*,present=False,scope=2,kind='support'):
         from desk import desk_base_ids
@@ -124,11 +140,17 @@ class LivePreflightTests(unittest.IsolatedAsyncioTestCase):
     async def test_scope2_case_no_false_blocking_finding(self):
         p=self.case_fixture()
         report=await self.inspect_case(p,present=True)
-        self.assertEqual([x for x in self.case_findings(report) if x['area']!='kanály'],[])
+        self.assertEqual(self.case_findings(report),[])
     async def test_legacy_case_rejects_new_scope_acl(self):
         p=self.case_fixture(scope=1)
         report=await self.inspect_case(p,present=True)
         self.assertTrue(any(x['area']=='soukromí' for x in self.case_findings(report)))
+    async def test_legacy_correct_acl_stays_valid(self):
+        p=self.case_fixture(scope=1)
+        self.assertEqual(self.case_findings(await self.inspect_case(p,present=True,scope=1)),[])
+    async def test_unexplained_missing_channel_blocks(self):
+        p=self.case_fixture()
+        self.assertTrue(self.case_findings(await self.inspect_case(p)))
     async def test_invalid_stored_scope_does_not_fall_back(self):
         p=self.case_fixture()
         with sqlite3.connect(p) as db:db.execute('UPDATE desk_cases SET staff_scope=99')
@@ -140,6 +162,11 @@ class LivePreflightTests(unittest.IsolatedAsyncioTestCase):
     async def test_deleted_case_still_present_blocks(self):
         p=self.case_fixture(deleted=True)
         self.assertTrue(self.case_findings(await self.inspect_case(p,present=True)))
+    async def test_tombstone_with_pending_route_blocks(self):
+        p=self.case_fixture(kind='lab',deleted=True)
+        with sqlite3.connect(p) as db:
+            db.execute('INSERT INTO desk_routing(id,consent,role_ids,revoking) VALUES(?,1,?,1)',(str(CASE),json.dumps([self.roles['Infrastructure']])))
+        self.assertTrue(self.case_findings(await self.inspect_case(p)))
     async def test_pending_deletion_absent_blocks(self):
         p=self.case_fixture(pending=True)
         self.assertTrue(self.case_findings(await self.inspect_case(p)))

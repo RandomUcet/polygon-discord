@@ -134,6 +134,7 @@ async def audit(g,bot_id,mapped,channels,state,desk):
                 scope=meta.get('staff_scope',1) if meta else 1
                 case_staff=desk_base_ids(data[1],mapped,scope)
                 extra=desk.route(c.id,data[1],mapped)
+                if extra and not meta:raise ValueError('routing without identity')
                 allowed=case_staff|extra
                 if (scope==2 and extra and data[1]!='lab') or (extra&case_staff) or g.id in allowed or not allowed<=roles.keys() or any(type(rid) is not int or list(mapped.values()).count(rid)!=1 for rid in allowed):
                     raise ValueError('invalid case roles')

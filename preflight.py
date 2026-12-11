@@ -41,7 +41,9 @@ class ReadOnlyDesk:
                         raise ValueError('Neplatná evidence souhlasu.')
                     self.routes[key]=set(ids)
                 if 'revoking' in {r[1] for r in db.execute('PRAGMA table_info(desk_routing)')}:
-                    self.pending_routes={r[0] for r in db.execute('SELECT id FROM desk_routing WHERE revoking=1')}
+                    for key,revoking in db.execute('SELECT id,revoking FROM desk_routing'):
+                        if type(revoking) is not int or revoking not in (0,1):raise ValueError('Neplatná evidence souhlasu.')
+                        if revoking:self.pending_routes.add(key)
         finally:db.close()
     def route(self,cid,kind,mapped):
         from desk import route_ids
@@ -111,6 +113,8 @@ async def inspect(client,guild,mapped,channels,state,desk,*,lab_paused=False):
     from permission_audit_ui import case_record_issues
     for key in set(desk.metadata)|set(desk.placements)|set(desk.routes):
         if key not in desk.ids:finding('evidence případů',key,'chybí původní záznam případu')
+        elif key not in desk.metadata and (key in desk.placements or key in desk.routes):
+            finding('evidence případů',key,'směrování nebo přesun nemá evidovanou identitu případu')
     for key in desk.ids:
         c=by_id.get(int(key))
         meta=desk.meta(key)
