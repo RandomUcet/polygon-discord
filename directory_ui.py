@@ -8,6 +8,7 @@
 import discord
 from discord import app_commands
 from core import MODERATION_STAFF
+from opportunities_access import opportunities_visible
 from design import SIGNAL_ORANGE, GRAPHITE, DARK_ORANGE, safe_text, v2_container, v2_text, v2_sep, v2_section
 from topology_migration import PRIVATE_KEYS, PRIVATE_RUNTIME_KEYS
 
@@ -121,6 +122,8 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
     lab_open = _lab_is_open(lab_enabled)
     vis = visible_public_channels(guild, member, channels_map, state_map, lab_enabled=lab_open)
 
+    opp_visible = opportunities_visible(guild, member, channels_map, vis)
+
     if tab != 'overview' and tab not in DIRECTORY_SECTIONS:
         tab = 'overview'
 
@@ -160,7 +163,7 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
                     if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
                     await fn(ev)
                 action_btn.callback = _go_ch
-            elif sec_key == 'network' and actions.get('opportunities'):
+            elif sec_key == 'network' and actions.get('opportunities') and opp_visible:
                 action_btn = discord.ui.Button(label='Příležitosti', style=discord.ButtonStyle.secondary)
                 async def _go_opp(ev, fn=actions['opportunities']):
                     if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
@@ -225,7 +228,7 @@ def build_directory_view(guild, member, channels_map, state_map, actions=None, t
                     b.callback = _cb; quick.append(b)
         elif tab == 'network':
             for lbl, key, sty in (('Příležitosti', 'opportunities', discord.ButtonStyle.primary), ('Otevřít ticket', 'ticket', discord.ButtonStyle.secondary)):
-                if actions.get(key):
+                if actions.get(key) and (key != 'opportunities' or opp_visible):
                     b = discord.ui.Button(label=lbl, style=sty)
                     async def _cb(ev, fn=actions[key]):
                         if not _allowed(ev): return await ev.response.send_message('Rozcestník není dostupný.', ephemeral=True)
