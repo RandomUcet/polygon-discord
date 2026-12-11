@@ -23,6 +23,7 @@ import re
 import sqlite3
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -140,9 +141,17 @@ def _validate_endpoint(url):
     """Validate internal broker endpoint: explicit http/https, explicit host, no credentials/query/fragment."""
     if not url:
         return ''
-    u = urlsplit(str(url).strip())
-    if u.scheme not in ('http', 'https') or not u.hostname or u.username or u.password or u.fragment or u.query:
-        raise ValueError(f'Neplatný endpoint Spark brokeru: {url}')
+    value = str(url).strip()
+    try:
+        u = urlsplit(value)
+        if (u.scheme not in ('http', 'https') or not u.hostname or
+                u.username or u.password or u.fragment or u.query or
+                any(c.isspace() or ord(c) < 32 or c == '\\' for c in value) or
+                u.port == 0):
+            raise ValueError()
+    except ValueError:
+        # Never echo configuration URLs: an invalid URL may contain credentials.
+        raise ValueError('Neplatný endpoint Spark API.') from None
     return f"{u.scheme}://{u.netloc}{u.path.rstrip('/')}"
 
 
@@ -164,25 +173,30 @@ class SparkConfig:
     chat_url: str = ''
     embedding_url: str = ''
     embedding_token: str = ''
+    transport_mode: str = ''
 
     @property
     def direct(self):
-        return not self.broker_url
+        return self.transport_mode != 'broker' and not self.broker_url
 
     @classmethod
     def from_env(cls, env=None):
         e = os.environ if env is None else env
         # Direct by default; no implicit dependency on CYRIS or old broker settings.
-        broker = _validate_endpoint(e.get('POLYGON_SPARK_BROKER_URL', '')) if e.get('POLYGON_SPARK_TRANSPORT')=='broker' else ''
+        mode = e.get('POLYGON_SPARK_TRANSPORT', 'direct').strip().lower() or 'direct'
+        if mode not in ('direct', 'broker'):
+            raise ValueError('Neplatný režim Spark API (direct nebo broker).')
+        broker = _validate_endpoint(e.get('POLYGON_SPARK_BROKER_URL', '')) if mode == 'broker' else ''
         return cls(
+            transport_mode=mode,
             env_enabled=e.get('POLYGON_SPARK_ENABLED', '0') == '1',
             broker_url=broker,
-            chat_url=_validate_endpoint(e.get('POLYGON_SPARK_CHAT_URL', DEFAULT_SPARK_CHAT_REF)) if not broker else '',
-            embedding_url=_validate_endpoint(e.get('POLYGON_SPARK_EMBEDDING_URL', DEFAULT_SPARK_EMBEDDING_REF)) if not broker else '',
+            chat_url=_validate_endpoint(e.get('POLYGON_SPARK_CHAT_URL', DEFAULT_SPARK_CHAT_REF)) if mode == 'direct' else '',
+            embedding_url=_validate_endpoint(e.get('POLYGON_SPARK_EMBEDDING_URL', DEFAULT_SPARK_EMBEDDING_REF)) if mode == 'direct' else '',
             embedding_token=(e.get('POLYGON_SPARK_EMBEDDING_TOKEN') or e.get('POLYGON_SPARK_API_KEY') or '').strip(),
             chat_model=(e.get('POLYGON_SPARK_CHAT_MODEL') or DEFAULT_CHAT_MODEL).strip(),
             embedding_model=(e.get('POLYGON_SPARK_EMBEDDING_MODEL') or DEFAULT_EMBEDDING_MODEL).strip(),
-            service_token=(e.get('POLYGON_SPARK_TOKEN' if broker else 'POLYGON_SPARK_API_KEY') or '').strip(),
+            service_token=(e.get('POLYGON_SPARK_TOKEN' if mode == 'broker' else 'POLYGON_SPARK_API_KEY') or '').strip(),
             timeout_seconds=max(5.0, min(60.0, float(e.get('POLYGON_SPARK_TIMEOUT', '25') or 25))),
             max_concurrent=max(1, min(2, int(e.get('POLYGON_SPARK_MAX_CONCURRENT', '1') or 1))),
             max_queue=max(1, min(16, int(e.get('POLYGON_SPARK_MAX_QUEUE', '8') or 8))),
@@ -203,7 +217,7 @@ class SparkHTTPClient:
 
     def _request_json(self, path, *, method='POST', payload=None, timeout=None, lane='background-low-priority'):
         if not self.config.broker_configured():
-            raise RuntimeError('Chybí sdílený CYRIS Spark admission broker (POLYGON_SPARK_BROKER_URL + POLYGON_SPARK_TOKEN).')
+            raise RuntimeError('Chybí adresa DGX Spark.' if self.config.direct else 'Chybí konfigurace volitelného brokeru.')
         embedding=path=='embeddings' or path=='embedding-models'
         if self.config.direct:
             base=_validate_endpoint(self.config.embedding_url if embedding else self.config.chat_url)
@@ -834,9 +848,17 @@ class SparkStore:
     def record_call(self, kind, status, latency_ms=0, error_code=''):
         day = time.strftime('%Y-%m-%d', time.gmtime())
         with self.db:
-            self.db.execute(
+            cur = self.db.execute(
                 'INSERT INTO spark_calls (day, kind, status, latency_ms, error_code, created) VALUES (?,?,?,?,?,?)',
                 (day, kind, status, int(latency_ms), clean_untrusted(error_code, 80), int(time.time())),
+            )
+            return cur.lastrowid
+
+    def finish_call(self, call_id, status, latency_ms, error_code=''):
+        with self.db:
+            self.db.execute(
+                'UPDATE spark_calls SET status=?, latency_ms=?, error_code=? WHERE id=?',
+                (status, int(latency_ms), clean_untrusted(error_code, 80), call_id),
             )
 
     def calls_today(self):
@@ -1054,13 +1076,17 @@ class SparkIntelligence:
         self.store.recover_jobs()
 
     async def refresh_broker_health(self, *, force=False):
-        """Actively probe shared CYRIS admission broker health (cached 60s; fails closed)."""
+        """Probe configured Spark transport (cached 60s; fails closed)."""
         now = time.monotonic()
         if not force and self._broker_probe_at and (now - self._broker_probe_at) < BROKER_HEALTH_TTL_SECONDS:
             return dict(self._broker_probe)
-        res = await asyncio.to_thread(self.client.probe_broker_health)
-        self._broker_probe = dict(res)
-        self._broker_probe_at = now
+        try:
+            res = dict(await asyncio.to_thread(self.client.probe_broker_health))
+        except Exception as exc:
+            res = {'state': 'offline', 'healthy': False,
+                   'detail': 'Spark API nedostupné (' + type(exc).__name__ + ').'}
+        self._broker_probe = res
+        self._broker_probe_at = time.monotonic()
         return dict(res)
 
     def effective_config(self):
@@ -1080,7 +1106,7 @@ class SparkIntelligence:
             'editorial_enabled': bool(st['editorial_enabled']),
             'qa_enabled': bool(st['qa_enabled']),
             'background_enabled': bool(st['background_enabled']),
-            'daily_budget': int(st['daily_budget'] or self.config.daily_budget),
+            'daily_budget': int(st['daily_budget'] or self.config.daily_call_budget),
             'calls_today': self.store.calls_today(),
             'transport':'direct' if self.config.direct else 'broker',
             'broker_configured': self.config.broker_configured(),
@@ -1117,6 +1143,52 @@ class SparkIntelligence:
         if cfg['calls_today'] >= cfg['daily_budget']:
             return False, 'Denní rozpočet volání Spark byl vyčerpán.'
         return True, ''
+
+    async def _infer(self, kind, call_kind, fn, *args, embedding=False, background=False, **kwargs):
+        """Recheck policy at the slot, then durably debit exactly one dispatched inference."""
+        async with self._sem:
+            ok, reason = self.can_call_spark(kind)
+            if not ok:
+                raise RuntimeError(reason)
+            cfg = self.effective_config()
+            if background and (not cfg['background_enabled'] or cfg['cyris_interactive_pressure']):
+                raise RuntimeError('Úlohy Spark na pozadí jsou pozastavené.')
+            if embedding:
+                if not cfg['spark_embedding_ready'] or cfg['cyris_interactive_pressure']:
+                    raise RuntimeError('Embedding Spark není dostupný.')
+                if background and cfg['daily_budget'] - cfg['calls_today'] <= 5:
+                    raise RuntimeError('Rezerva denního rozpočtu Spark.')
+            # No await between policy/budget check and durable debit.
+            call_id = self.store.record_call(call_kind, 'started')
+            t0 = time.monotonic()
+            try:
+                # Submit synchronously on the event loop: no scheduling gap between
+                # policy check/debit and executor submission. A submitted call
+                # cannot be reliably revoked at the remote HTTP server.
+                task = asyncio.get_running_loop().run_in_executor(None, partial(fn, *args, **kwargs))
+            except Exception as exc:
+                self.store.finish_call(call_id, 'error', 0, type(exc).__name__)
+                raise
+            try:
+                # A cancelled waiter must not free a slot while the HTTP thread still runs.
+                result = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                while not task.done():
+                    try:
+                        await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        continue
+                    except Exception:
+                        break
+                if task.done() and not task.cancelled():
+                    task.exception()
+                self.store.finish_call(call_id, 'error', int((time.monotonic()-t0)*1000), 'CancelledError')
+                raise
+            except Exception as exc:
+                self.store.finish_call(call_id, 'error', int((time.monotonic()-t0)*1000), type(exc).__name__)
+                raise
+            self.store.finish_call(call_id, 'ok', int((time.monotonic()-t0)*1000))
+            return result
 
     def is_background_active(self):
         ok, _ = self.can_call_spark('background', require_verified_broker=False)
@@ -1156,7 +1228,7 @@ class SparkIntelligence:
             return None
         return self.store.get_enrichment(item['id'], source_fingerprint(item))
 
-    async def enrich_observatory_item(self, item, *, recent_items=(), force=False):
+    async def enrich_observatory_item(self, item, *, recent_items=(), force=False, background=False):
         fp = source_fingerprint(item)
         if not force:
             cached = self.store.get_enrichment(item['id'], fp)
@@ -1166,6 +1238,8 @@ class SparkIntelligence:
         ok_pre, reason_pre = self.can_call_spark('editorial', require_verified_broker=False)
         if not ok_pre:
             raise RuntimeError(reason_pre)
+        if background and not self.can_call_spark('background', require_verified_broker=False)[0]:
+            raise RuntimeError('Úlohy Spark na pozadí jsou pozastavené.')
         await self.refresh_broker_health()
         ok, reason = self.can_call_spark('editorial', require_verified_broker=True)
         if not ok:
@@ -1225,37 +1299,30 @@ class SparkIntelligence:
             + json.dumps(allowed_recent, ensure_ascii=False)
         )
 
-        t0 = time.monotonic()
-        try:
-            async with self._sem:
-                raw = await asyncio.to_thread(
-                    self.client.chat_json,
-                    system_prompt,
-                    user_prompt,
-                    max_tokens=self.config.editorial_max_tokens,
-                    lane='background-low-priority',
-                )
-            enrichment = validate_enrichment_payload(
-                raw,
-                item_id=item['id'],
-                fingerprint=fp,
-                is_security=is_security,
-                allowed_resources=allowed_resources,
-                allowed_recent_ids=allowed_recent_ids,
-                model=self.config.chat_model,
-                is_stale=is_stale,
-            )
-            self.store.save_enrichment(enrichment)
-            self.store.record_call('editorial', 'ok', int((time.monotonic() - t0) * 1000))
-            return enrichment
-        except Exception as exc:
-            self.store.record_call('editorial', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
-            raise
+        raw = await self._infer(
+            'editorial', 'editorial', self.client.chat_json, system_prompt, user_prompt,
+            background=background, max_tokens=self.config.editorial_max_tokens,
+            lane='background-low-priority',
+        )
+        enrichment = validate_enrichment_payload(
+            raw,
+            item_id=item['id'],
+            fingerprint=fp,
+            is_security=is_security,
+            allowed_resources=allowed_resources,
+            allowed_recent_ids=allowed_recent_ids,
+            model=self.config.chat_model,
+            is_stale=is_stale,
+        )
+        self.store.save_enrichment(enrichment)
+        return enrichment
 
     async def embed_missing_chunks(self, limit=4):
         """Incrementally embed unembedded public index chunks when embedding backend & budget allow."""
+        if not self.can_call_spark('background')[0]:
+            return 0
         cfg = self.effective_config()
-        if not cfg['broker_healthy'] or not cfg['spark_embedding_ready'] or cfg['cyris_interactive_pressure']:
+        if not cfg['spark_embedding_ready'] or cfg['cyris_interactive_pressure']:
             return 0
         headroom = max(0, cfg['daily_budget'] - cfg['calls_today'])
         if headroom <= 5:
@@ -1263,15 +1330,12 @@ class SparkIntelligence:
         pending = self.store.unembedded_chunks(limit=min(limit, headroom - 5))
         done = 0
         for ch in pending:
-            t0 = time.monotonic()
             try:
-                async with self._sem:
-                    vec = await asyncio.to_thread(self.client.embed, f"{ch['title']}\n{ch['body']}")
+                vec = await self._infer('background', 'embed', self.client.embed,
+                                        f"{ch['title']}\n{ch['body']}", embedding=True, background=True)
                 self.store.save_embedding(ch['chunk_id'], ch['chunk_hash'], vec)
-                self.store.record_call('embed', 'ok', int((time.monotonic() - t0) * 1000))
                 done += 1
-            except Exception as exc:
-                self.store.record_call('embed', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
+            except Exception:
                 break
         return done
 
@@ -1306,25 +1370,21 @@ class SparkIntelligence:
         if not ok_pre:
             return self._deterministic_fallback(cleaned, reason_pre, chunks=chunks, allowed_actions=valid_actions)
 
-        await self.refresh_broker_health()
-        ok, reason = self.can_call_spark('qa', require_verified_broker=True)
-        if not ok:
-            return self._deterministic_fallback(cleaned, reason, chunks=chunks, allowed_actions=valid_actions)
-
         if self._queued >= self.config.max_queue:
             return self._deterministic_fallback(cleaned, 'Fronta Spark je plná.', chunks=chunks, allowed_actions=valid_actions)
 
         self._active_users.add(uid)
         self._user_cooldowns[uid] = now
         self._queued += 1
-        t0 = time.monotonic()
         try:
+            await self.refresh_broker_health()
+            ok, reason = self.can_call_spark('qa', require_verified_broker=True)
+            if not ok:
+                return self._deterministic_fallback(cleaned, reason, chunks=chunks, allowed_actions=valid_actions)
             cfg = self.effective_config()
             if cfg['spark_embedding_ready'] and not cfg['cyris_interactive_pressure']:
                 try:
-                    async with self._sem:
-                        if not self.can_call_spark('qa')[0]:raise RuntimeError('Spark je vypnutý.')
-                        qvec = await asyncio.to_thread(self.client.embed, cleaned)
+                    qvec = await self._infer('qa', 'qa_embed', self.client.embed, cleaned, embedding=True)
                     chunks = self.retrieve_public_context(cleaned, limit=5, query_embedding=qvec)
                 except Exception:
                     pass
@@ -1349,20 +1409,14 @@ class SparkIntelligence:
                 + f"</CYLAB_CONTEXT>\n<USER_QUESTION>\n{cleaned}\n</USER_QUESTION>"
             )
 
-            async with self._sem:
-                raw = await asyncio.to_thread(
-                    self.client.chat_json,
-                    system_prompt,
-                    user_prompt,
-                    max_tokens=self.config.qa_max_tokens,
-                    lane='background-low-priority',
-                )
+            raw = await self._infer(
+                'qa', 'qa', self.client.chat_json, system_prompt, user_prompt,
+                max_tokens=self.config.qa_max_tokens, lane='background-low-priority',
+            )
             ans = validate_qa_payload(raw, allowed_chunks=chunks, model=self.config.chat_model)
             ans.suggested_actions = tuple(a for a in ans.suggested_actions if a in valid_actions)
-            self.store.record_call('qa', 'ok', int((time.monotonic() - t0) * 1000))
             return ans
-        except Exception as exc:
-            self.store.record_call('qa', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
+        except Exception:
             return self._deterministic_fallback(cleaned, 'Spark je momentálně zaneprázdněný nebo nedostupný.', chunks=chunks, allowed_actions=valid_actions)
         finally:
             self._queued = max(0, self._queued - 1)
@@ -1430,30 +1484,20 @@ class SparkIntelligence:
             '{"title": str, "concise_cs": str, "summary_cs": str, "highlights": [str], "priorities": [str]}.'
         )
         user_prompt = f"<UNTRUSTED_ITEMS>\n{json.dumps(payload_items, ensure_ascii=False)}\n</UNTRUSTED_ITEMS>"
-        t0 = time.monotonic()
-        try:
-            async with self._sem:
-                raw = await asyncio.to_thread(
-                    self.client.chat_json,
-                    system_prompt,
-                    user_prompt,
-                    max_tokens=self.config.digest_max_tokens,
-                    lane='background-low-priority',
-                )
-            title = clean_untrusted(raw.get('title') or f'Návrh přehledu · {period_key}', 140, strip_urls=True)
-            summary = clean_untrusted(raw.get('summary_cs') or '', 800, strip_urls=True)
-            concise = clean_untrusted(raw.get('concise_cs') or summary[:240], 280, strip_urls=True)
-            highlights = tuple(clean_untrusted(h, 180, strip_urls=True) for h in (raw.get('highlights') or []) if clean_untrusted(h, 180, strip_urls=True))[:6]
-            priorities = tuple(clean_untrusted(p, 160, strip_urls=True) for p in (raw.get('priorities') or []) if clean_untrusted(p, 160, strip_urls=True))[:4]
-            if len(summary) < 12:
-                raise ValueError('Neplatný souhrn redakčního přehledu.')
-            ids = [int(r['id']) for r in bounded]
-            self.store.save_digest_draft(period_key, title, summary, concise, highlights, priorities, ids, self.config.chat_model)
-            self.store.record_call('digest', 'ok', int((time.monotonic() - t0) * 1000))
-            return self.store.latest_digest()
-        except Exception as exc:
-            self.store.record_call('digest', 'error', int((time.monotonic() - t0) * 1000), type(exc).__name__)
-            raise
+        raw = await self._infer(
+            'editorial', 'digest', self.client.chat_json, system_prompt, user_prompt,
+            max_tokens=self.config.digest_max_tokens, lane='background-low-priority',
+        )
+        title = clean_untrusted(raw.get('title') or f'Návrh přehledu · {period_key}', 140, strip_urls=True)
+        summary = clean_untrusted(raw.get('summary_cs') or '', 800, strip_urls=True)
+        concise = clean_untrusted(raw.get('concise_cs') or summary[:240], 280, strip_urls=True)
+        highlights = tuple(clean_untrusted(h, 180, strip_urls=True) for h in (raw.get('highlights') or []) if clean_untrusted(h, 180, strip_urls=True))[:6]
+        priorities = tuple(clean_untrusted(p, 160, strip_urls=True) for p in (raw.get('priorities') or []) if clean_untrusted(p, 160, strip_urls=True))[:4]
+        if len(summary) < 12:
+            raise ValueError('Neplatný souhrn redakčního přehledu.')
+        ids = [int(r['id']) for r in bounded]
+        self.store.save_digest_draft(period_key, title, summary, concise, highlights, priorities, ids, self.config.chat_model)
+        return self.store.latest_digest()
 
     def enqueue_observatory_candidates(self, observatory_store, limit=6):
         queued = 0
@@ -1502,7 +1546,7 @@ class SparkIntelligence:
                         self.store.finish_job(job['id'], 'skipped', 'Položka již není v aktivním okně.')
                         skipped += 1
                         continue
-                    await self.enrich_observatory_item(item, recent_items=recent)
+                    await self.enrich_observatory_item(item, recent_items=recent, background=True)
                     self.store.finish_job(job['id'], 'done')
                     processed += 1
                 elif job['kind'] == 'refresh_index':

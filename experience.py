@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from urllib.parse import urlsplit
 
-VERSION='3.1.6'
+VERSION='3.1.7'
 @dataclass(frozen=True)
 class Service:
     title: str
@@ -61,7 +61,7 @@ class Cases:
     def transition(self,cid,action,actor,override=False):
         cur=self.get(cid);state=cur['status'];assigned=cur['assignee'];actor=str(actor)
         if action=='claim':
-            if assigned and assigned!=actor:raise ValueError('Ticket už převzal jiný moderátor.')
+            if assigned and assigned!=actor and not override:raise ValueError('Ticket už řeší jiný člen týmu. Převzetí vyžaduje vyšší kompetenci.')
             if assigned==actor:raise ValueError('Tento ticket už řešíš.')
             new,who='active',actor
         else:
