@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 from directory_ui import build_directory_view
+from navigator_ui import register as register_navigator
 from opportunities_access import opportunities_key, opportunities_visible
 
 
@@ -62,3 +63,51 @@ class OpportunitiesDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.forum.id=201
         self.forum.guild=SimpleNamespace(id=999)
         self.assertFalse(self.shown('network'))
+
+
+    async def test_navigator_actions_highlights_and_stale_click(self):
+        client=discord.Client(intents=discord.Intents.none())
+        self.addAsyncCleanup(client.close)
+        bot=SimpleNamespace(tree=discord.app_commands.CommandTree(client),installed=True)
+        self.guild.owner_id=99
+        self.guild.me=SimpleNamespace(id=900)
+        self.member.roles=[]
+        self.member.is_timed_out=lambda:False
+        store=MagicMock()
+        store.list.return_value=[{'title':'Jedinečný testovací program'}]
+        respond=AsyncMock()
+        opened=register_navigator(bot,discord.Object(id=123),{},self.channels,{}, 
+            lambda t,d,c,s:discord.Embed(title=t,description=d,color=c),
+            respond,lambda i:i.guild.id==123,lambda:False,
+            actions=self.actions,content={'opportunities':store})
+        def interaction():
+            return SimpleNamespace(guild=self.guild,user=self.member,
+                response=SimpleNamespace(send_message=AsyncMock(),edit_message=AsyncMock()),
+                followup=SimpleNamespace(send=AsyncMock()))
+        async def panel():
+            i=interaction()
+            await opened(i)
+            start=i.response.send_message.call_args.kwargs['view']
+            select=next(x for x in start.walk_children() if isinstance(x,discord.ui.Select))
+            select._values=['community']
+            j=interaction()
+            await select.callback(j)
+            return start,j.response.edit_message.call_args.kwargs['view']
+        def button(view):
+            return next((x for x in view.walk_children() if isinstance(x,discord.ui.Button) and x.label=='Příležitosti'),None)
+        self.perms(True,False)
+        start,community=await panel()
+        self.assertIn('Jedinečný testovací program',str(start.to_components()))
+        self.assertIsNotNone(button(community))
+        self.assertIn('/akce prilezitosti',str(community.to_components()))
+        self.perms(False,True)
+        await button(community).callback(interaction())
+        self.action.assert_not_awaited()
+        start,community=await panel()
+        self.assertNotIn('Jedinečný testovací program',str(start.to_components()))
+        self.assertIsNone(button(community))
+        self.assertNotIn('/akce prilezitosti',str(community.to_components()))
+        del self.channels['opportunities']
+        start,community=await panel()
+        self.assertIsNotNone(button(community))
+        self.assertIn('Jedinečný testovací program',str(start.to_components()))
