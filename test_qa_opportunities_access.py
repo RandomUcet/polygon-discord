@@ -56,6 +56,7 @@ class OpportunitiesAccessQA(unittest.IsolatedAsyncioTestCase):
     async def test_forum_visible_events_hidden_catalogue_opens(self):
         await self.configure()
         i=await self.open_catalogue()
+        i.followup.send.assert_awaited_once()
         self.assertIn("view",i.followup.send.call_args.kwargs)
 
     async def test_forum_hidden_events_visible_catalogue_denied(self):
@@ -74,6 +75,7 @@ class OpportunitiesAccessQA(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_map_events_fallback_still_available(self):
         await self.configure(mapped=False,events_visible=True)
         i=await self.open_catalogue()
+        i.followup.send.assert_awaited_once()
         self.assertIn("view",i.followup.send.call_args.kwargs)
 
     async def test_revoked_forum_access_denies_existing_detail(self):
