@@ -3,7 +3,7 @@
 No bot runtime import, gateway connection, command tree, setup or mutation.
 The only live calls are authenticated REST reads through discord.py.
 """
-import argparse,asyncio,getpass,json,os,sqlite3
+import argparse,asyncio,getpass,json,logging,os,sqlite3
 from pathlib import Path
 from datetime import datetime,timezone
 import discord
@@ -15,18 +15,35 @@ class ReadOnlyDesk:
     def __init__(self,path,immutable=True):
         self.rows={}
         self.ids=set();self.placements={};self.routes={};self.pending_routes=set()
+        self.metadata={};self.intakes=[]
         if not path.exists():return
         db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro'+('&immutable=1' if immutable else ''),uri=True)
         try:
             self.ids={r[0] for r in db.execute('SELECT id FROM cases')}
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone():
-                self.rows={r[0]:(r[1],r[2],r[3]) for r in db.execute('SELECT id,owner,kind,phase FROM desk_cases')}
+                cols={r[1] for r in db.execute('PRAGMA table_info(desk_cases)')}
+                fields=('id','owner','kind','phase','staff_scope','delete_actor','channel_deleted','created','updated','closed','pending_actor','pending_reason')
+                defaults={'staff_scope':'1','delete_actor':'NULL','channel_deleted':'NULL'}
+                # Only absent legacy columns default; a stored invalid value never does.
+                query=','.join(k if k in cols or k not in defaults else defaults[k]+' AS '+k for k in fields)
+                for row in db.execute('SELECT '+query+' FROM desk_cases'):
+                    meta=dict(zip(fields,row));key=meta['id']
+                    self.metadata[key]=meta
+                    self.rows[key]=(meta['owner'],meta['kind'],meta['phase'])
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_intake_pending'").fetchone():
+                self.intakes=list(db.execute('SELECT owner,lane,kind,created,channel_id FROM desk_intake_pending'))
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_archive'").fetchone():
                 self.placements={r[0]:{'location':r[1],'pending':r[2]} for r in db.execute('SELECT id,location,pending FROM desk_archive')}
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_routing'").fetchone():
-                self.routes={r[0]:set(json.loads(r[1])) for r in db.execute('SELECT id,role_ids FROM desk_routing')}
+                for key,consent,raw in db.execute('SELECT id,consent,role_ids FROM desk_routing'):
+                    ids=json.loads(raw)
+                    if type(consent) is not int or consent!=1 or not isinstance(ids,list) or not ids or any(type(x) is not int or x<=0 for x in ids) or len(set(ids))!=len(ids):
+                        raise ValueError('Neplatná evidence souhlasu.')
+                    self.routes[key]=set(ids)
                 if 'revoking' in {r[1] for r in db.execute('PRAGMA table_info(desk_routing)')}:
-                    self.pending_routes={r[0] for r in db.execute('SELECT id FROM desk_routing WHERE revoking=1')}
+                    for key,revoking in db.execute('SELECT id,revoking FROM desk_routing'):
+                        if type(revoking) is not int or revoking not in (0,1):raise ValueError('Neplatná evidence souhlasu.')
+                        if revoking:self.pending_routes.add(key)
         finally:db.close()
     def route(self,cid,kind,mapped):
         from desk import route_ids
@@ -34,6 +51,7 @@ class ReadOnlyDesk:
         ids=self.routes.get(str(cid),set())
         if ids and ids!=route_ids(kind,mapped,True):raise ValueError('Směrování nesouhlasí.')
         return ids
+    def meta(self,cid):return self.metadata.get(str(cid))
     def archive_state(self,cid):return self.placements.get(str(cid),{'location':'active','pending':None})
     def phase(self,cid):
         key=str(cid)
@@ -92,13 +110,51 @@ async def inspect(client,guild,mapped,channels,state,desk,*,lab_paused=False):
             row=desk.rows.get(str(c.id));data=parse_ticket(c.topic)
             if row and (not data or (row[0],row[1])!=(str(data[0]),data[1])):
                 finding('evidence případů',c.id,'identita žadatele nebo služby neodpovídá snímku')
+    from permission_audit_ui import case_record_issues
+    for key in set(desk.metadata)|set(desk.placements)|set(desk.routes):
+        if key not in desk.ids:finding('evidence případů',key,'chybí původní záznam případu')
+        elif key not in desk.metadata and (key in desk.placements or key in desk.routes):
+            finding('evidence případů',key,'směrování nebo přesun nemá evidovanou identitu případu')
     for key in desk.ids:
         c=by_id.get(int(key))
+        meta=desk.meta(key)
         placement=desk.archive_state(key)
+        issues=case_record_issues(meta,placement)
+        for issue in issues:finding('evidence případů',key,issue)
         if key in desk.pending_routes:finding('evidence případů',key,'odvolání souhlasu čeká na ověření')
+        if meta and meta['channel_deleted'] is not None:
+            # Only a consistent, confirmed tombstone can explain absence.
+            if c is not None:finding('evidence případů',key,'kanál potvrzeně odstraněného případu stále existuje')
+            if not issues and key not in desk.pending_routes:continue
+            finding('evidence případů',key,'odstranění kanálu nelze potvrdit')
+            continue
+        if meta and meta['delete_actor'] is not None:
+            finding('evidence případů',key,'mazání čeká na ověření')
         expected=state.get('cases_archive' if placement['location']=='archive' else 'cases')
         if placement['pending'] or not expected or not isinstance(c,discord.TextChannel) or c.category_id!=expected:
             finding('evidence případů',key,'kanál chybí, je přesunut nebo čeká na ověření')
+    # Uncertainty alone is not evidence of a privacy violation. Keep the
+    # warning separate from blocking findings; existing channel checks remain.
+    warnings=[]
+    seen_intakes=set()
+    for owner,lane,kind,created,cid in desk.intakes:
+        try:
+            snowflake(owner)
+            if kind not in ('support','safety','collab','lab') or lane!=('safety' if kind=='safety' else 'routine') or type(created) is not int or created<=0:
+                raise ValueError()
+            if cid is not None:
+                snowflake(cid)
+                if cid in desk.ids or cid in seen_intakes:raise ValueError()
+                seen_intakes.add(cid)
+                observed=by_id.get(int(cid))
+                if observed is not None and (not isinstance(observed,discord.TextChannel) or observed.category_id!=state.get('cases') or parse_ticket(observed.topic)!=(int(owner),kind)):
+                    raise ValueError()
+        except (ValueError,TypeError):
+            finding('evidence případů','intake','rozporná evidence vytvoření ticketu')
+    if desk.intakes:
+        warnings.append({'area':'evidence případů','object':'intake','count':len(desk.intakes),'issues':['neověřená vytvoření čekají na ruční kontrolu; bez automatického opakování']})
+        logging.getLogger('polygon.preflight').warning('Desk: %s unresolved intake reservations require manual review',len(desk.intakes))
+    report['warnings']=warnings
     panel=by_id.get(state.get('panel'))
     pid=state.get('panel_message')
     if not isinstance(panel,discord.TextChannel) or not pid:

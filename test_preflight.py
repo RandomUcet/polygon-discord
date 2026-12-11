@@ -25,6 +25,17 @@ class LocalPreflightTests(unittest.TestCase):
             absent=Path(d)/'absent.sqlite3'
             self.assertEqual(ReadOnlyDesk(absent).phase(CASE),'unknown')
             self.assertFalse(absent.exists())
+    def test_legacy_schema_without_scope_or_delete_columns(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'cases.sqlite3';c=Desk(p)
+            c.save(CASE,'open');c.track(CASE,OWNER,'support')
+            for col in ('staff_scope','delete_actor','channel_deleted'):
+                c.db.execute('ALTER TABLE desk_cases DROP COLUMN '+col)
+            c.db.commit();c.db.close()
+            before=digest(p);reader=ReadOnlyDesk(p)
+            self.assertEqual(reader.meta(CASE)['staff_scope'],1)
+            self.assertIsNone(reader.meta(CASE)['channel_deleted'])
+            self.assertEqual(digest(p),before)
     def test_current_case_phase(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'cases.sqlite3';c=Desk(p)
@@ -91,6 +102,88 @@ class LivePreflightTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(r['gateway_connected']);self.assertFalse(r['live_workflows_verified'])
         self.assertNotIn('SECRET',str(r))
         self.assertTrue(any(x['area']=='evidence případů' for x in r['findings']))
+    def case_fixture(self,*,scope=2,kind='support',deleted=False,pending=False):
+        p=self.root/'data'/'cases.sqlite3'
+        c=Desk(p)
+        c.track(CASE,OWNER,kind,staff_scope=scope)
+        if deleted or pending:
+            c.begin(CASE,OWNER,'close','synthetic closure');c.finish(CASE,True)
+            with c.db:
+                c.db.execute('UPDATE desk_cases SET delete_actor=?,channel_deleted=CASE WHEN ? THEN updated ELSE NULL END WHERE id=?',(str(OWNER) if pending else None,deleted,str(CASE)))
+        c.db.close()
+        self.roles['Directorate']=G+700
+        self.g.fetch_roles.return_value.extend(SimpleNamespace(id=rid,position=1,permissions=discord.Permissions.none(),managed=False) for rid in self.roles.values())
+        # Bot role has the actual projected CASE capabilities, without Administrator.
+        from permission_audit import CASE as required
+        bot_role=G+701
+        self.g.fetch_roles.return_value.append(SimpleNamespace(id=bot_role,position=10,permissions=discord.Permissions(**{k:True for k in required}),managed=False))
+        self.member._roles=[bot_role]
+        return p
+    async def inspect_case(self,p,*,present=False,scope=2,kind='support'):
+        from desk import desk_base_ids
+        if present:
+            ch=MagicMock(spec=discord.TextChannel);ch.id=CASE;ch.category_id=self.state['cases']
+            from core import ticket_topic
+            ch.topic=ticket_topic(OWNER,kind)
+            allow=discord.PermissionOverwrite(view_channel=True,read_message_history=True,send_messages=True)
+            ch.overwrites={discord.Object(id=G,type=discord.Role):discord.PermissionOverwrite(view_channel=False),
+                           discord.Object(id=BOT,type=discord.Member):allow,discord.Object(id=OWNER,type=discord.Member):allow}
+            ch.overwrites.update({discord.Object(id=x,type=discord.Role):allow for x in desk_base_ids(kind,self.roles,scope)})
+            self.g.fetch_channels.return_value=[self.panel,ch]
+        before=digest(p)
+        report=await inspect(self.client,G,self.roles,self.channels,self.state,ReadOnlyDesk(p))
+        self.assertEqual(digest(p),before)
+        return report
+    def case_findings(self,report):
+        from production import blocking_findings
+        return [x for x in blocking_findings(report) if x['object']==str(CASE)]
+    async def test_scope2_case_no_false_blocking_finding(self):
+        p=self.case_fixture()
+        report=await self.inspect_case(p,present=True)
+        self.assertEqual(self.case_findings(report),[])
+    async def test_legacy_case_rejects_new_scope_acl(self):
+        p=self.case_fixture(scope=1)
+        report=await self.inspect_case(p,present=True)
+        self.assertTrue(any(x['area']=='soukromí' for x in self.case_findings(report)))
+    async def test_legacy_correct_acl_stays_valid(self):
+        p=self.case_fixture(scope=1)
+        self.assertEqual(self.case_findings(await self.inspect_case(p,present=True,scope=1)),[])
+    async def test_unexplained_missing_channel_blocks(self):
+        p=self.case_fixture()
+        self.assertTrue(self.case_findings(await self.inspect_case(p)))
+    async def test_invalid_stored_scope_does_not_fall_back(self):
+        p=self.case_fixture()
+        with sqlite3.connect(p) as db:db.execute('UPDATE desk_cases SET staff_scope=99')
+        report=await self.inspect_case(p,present=True)
+        self.assertTrue(self.case_findings(report))
+    async def test_confirmed_deleted_case_absence_not_blocking(self):
+        p=self.case_fixture(deleted=True)
+        self.assertEqual(self.case_findings(await self.inspect_case(p)),[])
+    async def test_deleted_case_still_present_blocks(self):
+        p=self.case_fixture(deleted=True)
+        self.assertTrue(self.case_findings(await self.inspect_case(p,present=True)))
+    async def test_tombstone_with_pending_route_blocks(self):
+        p=self.case_fixture(kind='lab',deleted=True)
+        with sqlite3.connect(p) as db:
+            db.execute('INSERT INTO desk_routing(id,consent,role_ids,revoking) VALUES(?,1,?,1)',(str(CASE),json.dumps([self.roles['Infrastructure']])))
+        self.assertTrue(self.case_findings(await self.inspect_case(p)))
+    async def test_pending_deletion_absent_blocks(self):
+        p=self.case_fixture(pending=True)
+        self.assertTrue(self.case_findings(await self.inspect_case(p)))
+    async def test_invalid_tombstone_blocks(self):
+        p=self.case_fixture(deleted=True)
+        with sqlite3.connect(p) as db:db.execute("UPDATE desk_cases SET phase='open'")
+        self.assertTrue(self.case_findings(await self.inspect_case(p)))
+    async def test_intake_warning_is_not_startup_bypass(self):
+        from production import blocking_findings
+        p=self.case_fixture(deleted=True)
+        d=Desk(p);d.intake_begin(OWNER,'safety');d.db.close()
+        report=await self.inspect_case(p)
+        self.assertEqual(report['warnings'][0]['count'],1)
+        self.assertFalse(any(x['object']=='intake' for x in blocking_findings(report)))
+        with sqlite3.connect(p) as db:db.execute('UPDATE desk_intake_pending SET channel_id=?',(str(CASE),))
+        report=await self.inspect_case(p)
+        self.assertTrue(any(x['object']=='intake' for x in blocking_findings(report)))
     async def test_wrong_guild_stops_before_reads(self):
         self.g.id=G+1
         with self.assertRaises(ValueError):await check(self.snapshot,G,'token',self.factory)
