@@ -67,6 +67,7 @@ from pathlib import Path
 import discord
 from discord import app_commands
 from discord.ext import tasks
+from discord_channel_compat import install_channel_compat
 from core import *
 from experience import VERSION, SERVICES, STATUS, EDITORIAL, valid_source
 from service_status import status_layout
@@ -94,6 +95,7 @@ NO_MENTIONS=discord.AllowedMentions.none()
 
 class CYLAB(discord.Client):
     def __init__(self):
+        install_channel_compat()
         intents=discord.Intents.none();intents.guilds=True;intents.members=WELCOME or AUDIT_MEMBERS;intents.voice_states=True;intents.guild_messages=True;intents.invites=True;intents.message_content=GUARD_LINKS
         super().__init__(intents=intents,allowed_mentions=NO_MENTIONS,member_cache_flags=discord.MemberCacheFlags(voice=True,joined=AUDIT_MEMBERS),chunk_guilds_at_startup=False)
         self.tree=app_commands.CommandTree(self); self.lock=asyncio.Lock();self.installed=False;self.command_ids={};self.panel_results={};self.panel_checked_at=None

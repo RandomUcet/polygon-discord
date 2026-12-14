@@ -10,6 +10,7 @@ import discord
 from core import load_install,snowflake,CHANNEL_KEYS,PUBLISH,parse_ticket
 from recovery import verify,write_json,validate_installer,validate_state,check_db,DATABASES,digest
 from permission_audit_ui import audit
+from discord_channel_compat import install_channel_compat
 
 class ReadOnlyDesk:
     def __init__(self,path,immutable=True):
@@ -81,6 +82,7 @@ class GuildSnapshot:
         return self.member
 
 async def inspect(client,guild,mapped,channels,state,desk,*,lab_paused=False):
+    install_channel_compat()
     if not client.user or not client.user.bot:raise ValueError('Bot account required.')
     g=await client.fetch_guild(guild)
     if g.id!=guild:raise ValueError('Guild identity mismatch.')

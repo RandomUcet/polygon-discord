@@ -3,6 +3,7 @@ import io,json,logging,asyncio
 import discord
 from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,CASE,VOICE,audit_private_issues
 from core import STAFF,parse_ticket,desk_parent,snowflake
+from discord_channel_compat import ServerHubInventory
 from desk import desk_base_ids
 from community_roles import ALLOWED
 
@@ -77,6 +78,9 @@ async def audit(g,bot_id,mapped,channels,state,desk):
     results=[]
     def finding(area,key,issues):
         if issues:results.append({'area':area,'object':str(key),'issues':list(issues)})
+    for c in fresh_channels:
+        if isinstance(c,ServerHubInventory) and (c.id in channels.values() or c.id in state.values()):
+            finding('kanály',c.id,('nepodporovaný typ spravovaného kanálu',))
     from navigator import CAPABILITIES
     for label,flags in CAPABILITIES.items():
         if label=='Dynamic Voice' and not (state.get('voice_category') or state.get('voice_entry')):continue
