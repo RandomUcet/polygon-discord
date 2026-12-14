@@ -33,7 +33,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 if not matches_opportunities_channel(c,guild.id,channels):return None
                 if i.user.id!=owner and missing(effective(inventory,guild.id,members[i.user.id],i.user.id,acl(c),False),('view_channel','read_message_history')):return None
             return snapshot
-        except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
+        except (discord.HTTPException,discord.InvalidData,ValueError,TypeError,KeyError,AttributeError):return None
 
     def current_public(oid):
         try:
