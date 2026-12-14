@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 from events import parse_time
 from opportunities import OPP_KINDS
+from opportunities_access import opportunities_key,matches_opportunities_channel
 from publication_access import PublicationAccess
 from permission_audit import effective,missing
 from permission_audit_ui import acl
@@ -25,8 +26,11 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
             owner,inventory,members=snapshot
             if staff:await access.target(i.guild,'events',[i.user.id],snapshot)
             else:
-                c=await bot.fetch_channel(channels['events'])
-                if not isinstance(c,discord.TextChannel) or c.id!=channels['events'] or c.guild.id!=guild.id:return None
+                key=opportunities_key(channels)
+                cid=channels.get(key)
+                if type(cid) is not int or cid<=0:return None
+                c=await bot.fetch_channel(cid)
+                if not matches_opportunities_channel(c,guild.id,channels):return None
                 if i.user.id!=owner and missing(effective(inventory,guild.id,members[i.user.id],i.user.id,acl(c),False),('view_channel','read_message_history')):return None
             return snapshot
         except (discord.HTTPException,ValueError,TypeError,KeyError,AttributeError):return None
@@ -251,11 +255,14 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
     @group.command(name='prilezitost-detail',description='Podmínky a oficiální odkaz externího pořadatele')
     async def detail(i:discord.Interaction,cislo:int):
         await ack(i)
-        if not await authorized(i):return await respond(i,'Příležitost není dostupná.')
         try:r=store.get(cislo)
         except ValueError:return await respond(i,'Příležitost není dostupná.')
         public=r['status']=='published' and (r.get('ongoing') or r['deadline']>time.time())
-        if not public and not await authorized(i,True):return await respond(i,'Příležitost není dostupná.')
+        if not await authorized(i,not public):return await respond(i,'Příležitost není dostupná.')
+        # Publication state may have changed during fresh access checks.
+        if public:
+            r=current_public(cislo)
+            if r is None:return await respond(i,'Příležitost není dostupná.')
         if public:
             await i.followup.send(view=public_detail_layout(i.user.id,r),ephemeral=True,allowed_mentions=none)
             return

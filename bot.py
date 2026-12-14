@@ -39,6 +39,7 @@ from observatory_ui import ObservatoryService
 from events import Events
 from opportunities import Opportunities
 from opportunities_ui import register as register_opportunities
+from opportunities_access import opportunities_visible
 from event_notifications import Notices
 from event_notifications_ui import NotificationService
 from events_ui import register as register_events, sync_events_panel
@@ -1274,7 +1275,7 @@ def spark_allowed_actions(g,m):
     if 'challenges' in vis:allowed.add('challenges')
     if 'security' in vis:allowed.add('radar')
     if 'events' in vis:allowed.add('events')
-    if 'opportunities' in vis:allowed.add('opportunities')
+    if opportunities_visible(g,m,CHANNELS,vis):allowed.add('opportunities')
     return allowed
 
 SPARK_OPS_CTX={'intelligence':INTELLIGENCE}
