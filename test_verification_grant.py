@@ -3,6 +3,7 @@ from types import SimpleNamespace as S
 from unittest.mock import AsyncMock
 import discord
 from verification_grant import CommunityGrant,GrantPolicy,check_channel_acl,VIEW
+from discord_channel_compat import ServerHubInventory
 
 class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -142,3 +143,41 @@ class CommunityGrantTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,'Schválený vlastní kanál'):
             await self.s(self.i)
         self.member.add_roles.assert_not_awaited()
+
+    async def test_hub_replacing_optional_approved_channel_denies_role_write(self):
+        self.p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,0),(4,VIEW,0)),optional_channels=frozenset({4}))
+        self.channels.append(ServerHubInventory(4,self.g,'Synthetic hub'))
+        with self.assertRaisesRegex(ValueError,'nepodporovaný typ'):
+            await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_hub_replacing_required_approved_channel_denies_role_write(self):
+        self.channels[1]=ServerHubInventory(3,self.g,'Synthetic hub')
+        with self.assertRaisesRegex(ValueError,'nepodporovaný typ'):
+            await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_hub_replacing_entry_channel_denies_role_write(self):
+        self.channels[0]=ServerHubInventory(2,self.g,'Synthetic hub')
+        with self.assertRaisesRegex(ValueError,'nepodporovaný typ'):
+            await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_hub_replacing_dynamic_voice_category_denies_role_write(self):
+        self.p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,0),),dynamic_voice_category=4)
+        self.channels.append(ServerHubInventory(4,self.g,'Synthetic hub'))
+        with self.assertRaisesRegex(ValueError,'nepodporovaný typ'):
+            await self.s(self.i)
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_unrelated_hub_and_removed_optional_channel_preserve_grant(self):
+        self.p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,0),(4,VIEW,0)),optional_channels=frozenset({4}))
+        self.channels.append(ServerHubInventory(5,self.g,'Synthetic hub'))
+        self.assertEqual(await self.s(self.i),'granted')
+        self.member.add_roles.assert_awaited_once()
+
+    async def test_supported_optional_channel_without_community_row_remains_allowed(self):
+        self.p=GrantPolicy(1,99,10,frozenset({2}),((3,VIEW,0),(4,VIEW,0)),optional_channels=frozenset({4}))
+        self.channels.append(self.ch(4))
+        self.assertEqual(await self.s(self.i),'granted')
+        self.member.add_roles.assert_awaited_once()
