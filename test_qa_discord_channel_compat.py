@@ -13,6 +13,7 @@ import discord
 from permission_audit_ui import acl, audit
 from preflight import ReadOnlyDesk, inspect
 from production import blocking_findings
+from verification_grant import GrantPolicy, check_channel_acl
 
 G=100000000000000000
 BOT, OWNER, EVENT, HUB, ROLE = (G+i for i in range(10,15))
@@ -115,12 +116,43 @@ class ServerHubPreflightQA(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises((discord.InvalidData,ValueError)):
             await self.run_preflight([channel(EVENT,0),hub])
 
-    async def test_nonempty_hub_acl_never_fabricated_empty(self):
+    async def test_nonempty_hub_acl_rejected_under_narrow_contract(self):
         hub=channel(HUB,20)
         hub["permission_overwrites"]=[dict(id=str(G),type=0,allow="0",deny=str(VIEW))]
-        try:
-            _,inventory=await self.run_preflight([channel(EVENT,0),hub])
-        except (discord.InvalidData,ValueError):
-            return  # An explicit rejection is acceptable for unsupported evidence.
-        rows=acl(next(c for c in inventory if c.id==HUB))
-        self.assertEqual([(r.kind,r.id,r.allow,r.deny) for r in rows],[("role",G,0,VIEW)])
+        with self.assertRaises((discord.InvalidData,ValueError)):
+            await self.run_preflight([channel(EVENT,0),hub])
+
+    async def test_missing_hub_acl_never_assumed_empty(self):
+        hub=channel(HUB,20)
+        del hub["permission_overwrites"]
+        with self.assertRaises((discord.InvalidData,ValueError)):
+            await self.run_preflight([channel(EVENT,0),hub])
+
+    async def test_nested_hub_rejected_under_narrow_contract(self):
+        hub=channel(HUB,20)
+        hub["parent_id"]=str(G+99)
+        with self.assertRaises((discord.InvalidData,ValueError)):
+            await self.run_preflight([channel(EVENT,0),hub])
+
+    async def policy_inventory(self):
+        entry=channel(G+50,0)
+        entry["permission_overwrites"]=[dict(id=str(ROLE),type=0,allow="0",deny=str(VIEW))]
+        event=channel(EVENT,0)
+        event["permission_overwrites"]=[dict(id=str(G),type=0,allow="0",deny=str(VIEW)),
+                                        dict(id=str(ROLE),type=0,allow=str(VIEW),deny="0")]
+        _,inventory=await self.run_preflight([entry,event,channel(HUB,20)])
+        return inventory
+
+    async def test_unmapped_hub_does_not_break_valid_verification_inventory(self):
+        inventory=await self.policy_inventory()
+        p=GrantPolicy(G,OWNER,ROLE,frozenset({G+50}),((G+50,0,VIEW),(EVENT,VIEW,0)))
+        self.assertEqual(check_channel_acl(inventory,p),{G+50:(0,VIEW),EVENT:(VIEW,0)})
+
+    async def test_hub_cannot_replace_approved_optional_channel(self):
+        inventory=await self.policy_inventory()
+        p=GrantPolicy(G,OWNER,ROLE,frozenset({G+50}),
+                      ((G+50,0,VIEW),(EVENT,VIEW,0),(HUB,VIEW,0)),
+                      optional_channels=frozenset({HUB}))
+        with self.assertRaises(ValueError):
+            check_channel_acl(inventory,p)
+
