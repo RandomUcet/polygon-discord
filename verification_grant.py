@@ -8,6 +8,7 @@ import asyncio,logging
 from dataclasses import dataclass
 import discord
 from community_roles import ALLOWED
+from discord_channel_compat import ServerHubInventory
 
 LOG=logging.getLogger('cylab.verification')
 MEMBER_BITS=discord.Permissions(view_channel=True,read_message_history=True,
@@ -91,6 +92,11 @@ def check_channel_acl(channels,policy):
         if ch.guild.id!=policy.guild_id or ch.id in seen:
             raise ValueError('Identita kanálů nesouhlasí.')
         seen.add(ch.id)
+        # An opaque inventory object proves existence, not channel compatibility.
+        # In particular, its empty ACL must not trigger the optional-channel
+        # shortcut for a previously approved text/forum channel.
+        if isinstance(ch,ServerHubInventory) and (ch.id in expected or ch.id in policy.entry_channels or ch.id==policy.dynamic_voice_category):
+            raise ValueError('Schválený kanál má nepodporovaný typ. Vlastník: /overeni kontrola.')
         row=community_row(ch,policy)
         if ch.id in policy.entry_channels:
             if row!=expected.get(ch.id):raise ValueError('Změnilo se skrytí vstupního kanálu.')
