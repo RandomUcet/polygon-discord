@@ -128,6 +128,39 @@ class EventsUITests(unittest.IsolatedAsyncioTestCase):
         self.native_fixture();self.channel.permissions_for.return_value.view_channel=False
         i=self.interaction(self.attendee);await self.cmd('discord',i)
         self.g.fetch_scheduled_events.assert_not_awaited()
+    async def test_native_calendar_survives_unmapped_opaque_server_hub(self):
+        self.native_fixture()
+        # Downstream contract fixture, not a Discord REST decoder test:
+        # type 20 is not a voice, stage or text channel.
+        hub=SimpleNamespace(id=203,guild=self.g,type=20,name='Synthetic Server Hub')
+        self.g.fetch_channels.return_value.append(hub)
+        self.g.fetch_scheduled_events.return_value.append(SimpleNamespace(
+            **{**vars(self.g.fetch_scheduled_events.return_value[1]),
+               'id':306,'name':'Unsupported Hub event','channel_id':hub.id}))
+        i=self.interaction(self.attendee);await self.cmd('discord',i)
+        card=str(i.followup.send.call_args.kwargs['embed'].to_dict())
+        self.assertIn('Public external',card)
+        self.assertIn('Public voice',card)
+        self.assertNotIn('SECRET',card)
+        self.assertNotIn('Unsupported Hub event',card)
+        self.assertEqual(self.store.counts(self.eid),{'confirmed':0,'waiting':0})
+
+    async def test_native_calendar_invalid_inventory_is_explicit_failure(self):
+        self.native_fixture()
+        self.g.fetch_channels.side_effect=discord.InvalidData('synthetic unsupported type')
+        i=self.interaction(self.attendee);await self.cmd('discord',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+        self.assertIn('nelze ověřit',i.followup.send.call_args.args[0])
+        self.assertNotIn('synthetic unsupported type',i.followup.send.call_args.args[0])
+        self.assertEqual(self.store.counts(self.eid),{'confirmed':0,'waiting':0})
+
+    async def test_native_calendar_rejects_opaque_mapped_events_channel(self):
+        self.native_fixture()
+        self.g.fetch_channels.return_value[0]=SimpleNamespace(id=200,guild=self.g,type=20)
+        i=self.interaction(self.attendee);await self.cmd('discord',i)
+        self.assertNotIn('embed',i.followup.send.call_args.kwargs)
+        self.assertIn('nelze ověřit',i.followup.send.call_args.args[0])
+
     async def test_native_panel_upgrades_old_components_without_replacing_custom(self):
         (self.root/'state').mkdir()
         (self.root/'state'/'123-server.json').write_text(json.dumps({'channels':{'events':200},'messages':{'events':300}}))
