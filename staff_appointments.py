@@ -34,7 +34,7 @@ def owner_role_plan(role_map,roles,gid,bot_ids,owner_ids):
         if rid==gid or role is None or list(role_map.values()).count(rid)!=1 or role.managed or role.position<=0 or not matches_role_name(key,role.name):
             blocked[key]='Role není dostupná v instalační mapě.'
         elif rid in owner_ids:continue
-        elif key=='Community' and role.permissions.value:
+        elif key=='Community' and role.permissions.value&~discord.Permissions(create_instant_invite=True,change_nickname=True).value:
             blocked[key]='Community má neočekávaná globální práva.'
         elif not (rights.manage_roles or rights.administrator) or rank(role)>=rank(top):
             blocked[key]='Role je nad botem nebo bot nemá Manage Roles.'

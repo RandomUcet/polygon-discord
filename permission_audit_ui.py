@@ -2,7 +2,9 @@
 import io,json,logging,asyncio
 import discord
 from permission_audit import Role,Overwrite,base_bits,effective,missing,self_role_issues,private_issues,channel_plan,CASE,VOICE,audit_private_issues
-from core import STAFF,parse_ticket,desk_parent
+from core import STAFF,parse_ticket,desk_parent,snowflake
+from discord_channel_compat import ServerHubInventory
+from desk import desk_base_ids
 from community_roles import ALLOWED
 
 LOG=logging.getLogger('polygon.permissions')
@@ -32,6 +34,32 @@ def acl(ch):
         a,d=ow.pair();rows.append(Overwrite(kind,target.id,a.value,d.value))
     return rows
 
+def case_record_issues(meta,placement):
+    """Validate persisted identity/lifecycle, never infer authority from an ACL."""
+    issues=[]
+    if placement['location'] not in ('active','archive') or placement['pending'] is not None:
+        issues.append('umístění nebo přesun případu vyžaduje ověření')
+    if meta is None:return issues
+    try:snowflake(meta['owner'])
+    except (ValueError,TypeError):issues.append('neplatná identita žadatele')
+    if meta['kind'] not in ('support','safety','collab','lab') or type(meta.get('staff_scope',1)) is not int or meta.get('staff_scope',1) not in (1,2):
+        issues.append('neplatný rozsah nebo služba případu')
+    phase=meta['phase']
+    if phase not in ('open','closed') or (placement['location']=='archive' and phase!='closed'):
+        issues.append('neověřená změna životního cyklu')
+    if meta.get('channel_deleted') is not None:
+        deleted=meta['channel_deleted'];created=meta.get('created');closed=meta.get('closed');updated=meta.get('updated')
+        if (phase!='closed' or meta['kind'] not in ('support','lab','collab')
+            or meta.get('delete_actor') is not None or meta.get('pending_actor') is not None or meta.get('pending_reason') is not None
+            or any(type(x) is not int or x<=0 for x in (created,closed,deleted,updated))
+            or not created<=closed<=deleted<=updated):
+            issues.append('rozporná evidence odstranění kanálu')
+    return issues
+
+def registered_case(desk,cid):
+    if hasattr(desk,'ids'):return str(cid) in desk.ids
+    return desk.db.execute('SELECT 1 FROM cases WHERE id=?',(str(cid),)).fetchone() is not None
+
 async def audit(g,bot_id,mapped,channels,state,desk):
     member=await g.fetch_member(bot_id)
     fresh_roles=await g.fetch_roles()
@@ -50,6 +78,9 @@ async def audit(g,bot_id,mapped,channels,state,desk):
     results=[]
     def finding(area,key,issues):
         if issues:results.append({'area':area,'object':str(key),'issues':list(issues)})
+    for c in fresh_channels:
+        if isinstance(c,ServerHubInventory) and (c.id in channels.values() or c.id in state.values()):
+            finding('kanály',c.id,('nepodporovaný typ spravovaného kanálu',))
     from navigator import CAPABILITIES
     for label,flags in CAPABILITIES.items():
         if label=='Dynamic Voice' and not (state.get('voice_category') or state.get('voice_entry')):continue
@@ -99,10 +130,21 @@ async def audit(g,bot_id,mapped,channels,state,desk):
                 finding('soukromí',c.id,('umístění nebo přesun případu vyžaduje ověření',))
             if phase not in ('open','closed'):
                 finding('soukromí',c.id,('neověřená změna životního cyklu',));continue
-            try:extra=desk.route(c.id,data[1],mapped) if hasattr(desk,'route') else set()
-            except (ValueError,KeyError):
-                finding('soukromí',c.id,('směrování nelze ověřit',));continue
-            finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,staff_ids|extra,data[0],phase=='closed'))
+            try:
+                if not registered_case(desk,c.id):raise ValueError('missing registration')
+                meta=desk.meta(c.id)
+                if case_record_issues(meta,placement) or (meta and ((meta['owner'],meta['kind'])!=(str(data[0]),data[1]) or meta.get('delete_actor') is not None or meta.get('channel_deleted') is not None)):
+                    raise ValueError('invalid case evidence')
+                scope=meta.get('staff_scope',1) if meta else 1
+                case_staff=desk_base_ids(data[1],mapped,scope)
+                extra=desk.route(c.id,data[1],mapped)
+                if extra and not meta:raise ValueError('routing without identity')
+                allowed=case_staff|extra
+                if (scope==2 and extra and data[1]!='lab') or (extra&case_staff) or g.id in allowed or not allowed<=roles.keys() or any(type(rid) is not int or list(mapped.values()).count(rid)!=1 for rid in allowed):
+                    raise ValueError('invalid case roles')
+            except (ValueError,KeyError,TypeError,AttributeError):
+                finding('soukromí',c.id,('rozsah, identitu nebo směrování případu nelze ověřit',));continue
+            finding('soukromí',c.id,private_issues(acls[c.id],g.id,bot_id,allowed,data[0],phase=='closed'))
             finding('kanály',c.id,missing(effective(roles,g.id,assigned,bot_id,acls[c.id]),CASE))
     # Audit destinations are private, read-only for staff and use exactly one
     # bot-owned webhook. Never disclose webhook tokens or URLs.

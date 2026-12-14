@@ -158,6 +158,30 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         rows=[x for x in r['findings'] if x['object']=='panel']
         self.assertTrue(any('send_messages' in x['issues'] for x in rows))
         self.assertTrue(any('nesprávná rodičovská kategorie' in x['issues'] for x in rows))
+    async def test_live_projection_uses_recorded_scope_not_legacy_staff(self):
+        from desk import Desk,desk_base_ids
+        from core import ticket_topic
+        from pathlib import Path
+        import tempfile
+        gid=1;uid=100000000000000100;cid=100000000000000200
+        mapped={'Administrator':2,'Moderator':3,'Community Manager':4,'Directorate':5}
+        self.g.fetch_roles.return_value.extend(SimpleNamespace(id=rid,position=1,permissions=discord.Permissions.none(),managed=False) for rid in (3,4,5))
+        self.state['cases']=300
+        ch=MagicMock(spec=discord.TextChannel);ch.id=cid;ch.category_id=300;ch.topic=ticket_topic(uid,'support')
+        allow=discord.PermissionOverwrite(view_channel=True,read_message_history=True,send_messages=True)
+        ch.overwrites={discord.Object(id=gid,type=discord.Role):discord.PermissionOverwrite(view_channel=False),
+                       discord.Object(id=100,type=discord.Member):allow,discord.Object(id=uid,type=discord.Member):allow}
+        ch.overwrites.update({discord.Object(id=x,type=discord.Role):allow for x in desk_base_ids('support',mapped,2)})
+        self.g.fetch_channels.return_value=[ch]
+        with tempfile.TemporaryDirectory() as tmp:
+            d=Desk(Path(tmp)/'cases.sqlite3');d.register_new(cid,uid,'support',mapped)
+            try:
+                report=await audit(self.g,100,mapped,{},self.state,d)
+                self.assertFalse(any(x['area']=='soukromí' and x['object']==str(cid) for x in report['findings']))
+                with d.db:d.db.execute('UPDATE desk_cases SET staff_scope=1')
+                report=await audit(self.g,100,mapped,{},self.state,d)
+                self.assertTrue(any(x['area']=='soukromí' and x['object']==str(cid) for x in report['findings']))
+            finally:d.db.close()
     async def test_ticket_requires_acl_management(self):
         from permission_audit import CASE
         self.assertIn('manage_roles',CASE)

@@ -172,3 +172,18 @@ class ExactPublicPolicyTests(unittest.TestCase):
             p=discord.Permissions(effective_bits(1,{11},roles,rows))
             self.assertEqual(p.view_channel and p.send_messages,k=='news',k)
             self.assertFalse(discord.Permissions(effective_bits(1,{12},roles,rows)).send_messages,k)
+
+class CommunityInvitePolicyTests(unittest.TestCase):
+    def test_invites_enabled_only_in_writable_public_channels(self):
+        from launch_gate import static_public_rows
+        from topology_migration import effective_bits
+        invite=discord.Permissions(create_instant_invite=True).value
+        roles={1:S(permissions=discord.Permissions.none()),10:S(permissions=discord.Permissions(invite))}
+        for k in ('general','news','welcome','rules','panel','labaccess'):
+            rows=static_public_rows(1,{'Community':10},k,55,[])
+            bits=effective_bits(1,{10},roles,rows)
+            self.assertEqual(bool(bits&invite),k=='general',k)
+            self.assertFalse(effective_bits(1,set(),roles,rows)&invite,k)
+            # Revoking the global permission must remove it immediately, without ACL rewrite.
+            revoked={**roles,10:S(permissions=discord.Permissions.none())}
+            self.assertFalse(effective_bits(1,{10},revoked,rows)&invite,k)

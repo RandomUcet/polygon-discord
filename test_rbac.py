@@ -249,7 +249,7 @@ class CallbackAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         support_ch.category_id = 800
         support_ch.topic = 'POLYGON-TICKET:v1:100000000000000010:support'
         support_ch.permissions_for.return_value = SimpleNamespace(view_channel=False)
-        fake_store = SimpleNamespace(phase=lambda cid: 'open', route=lambda cid, kind, roles: set())
+        fake_store = SimpleNamespace(phase=lambda cid: 'open', route=lambda cid, kind, roles: set(), meta=lambda cid: None)
         rows, skipped = queue_rows(g, actor, fresh, base, raw, [support_ch], 800, fake_store, self.rmap)
         self.assertEqual(rows, [])
         self.assertEqual(skipped, 0)
