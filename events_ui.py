@@ -193,7 +193,7 @@ def register(bot,guild,roles,channels,store,embed,respond,check_guild):
                 rows.append((event.start_time,event.id,safe(event.name,180),kind,event.status))
                 seen.add(event.id)
             rows.sort(key=lambda r:(r[0],r[1]))
-        except (discord.HTTPException,asyncio.TimeoutError,ValueError,TypeError,AttributeError,KeyError):
+        except (discord.HTTPException,discord.InvalidData,asyncio.TimeoutError,ValueError,TypeError,AttributeError,KeyError):
             return await respond(i,'Nativní kalendář Discordu nelze ověřit. Nejde o potvrzení, že žádné akce nejsou.')
         e=embed('CYLAB | Nativní události Discordu',f'Strana {page} · naplánované události přímo na serveru. Registrace, podmínky účasti a případná cena se řídí jejich pořadatelem; CYLAB zde nevytváří rezervace.',0xE15C19,'COMMUNITY / NATIVE EVENTS')
         for starts,eid,name,kind,status in rows[(page-1)*10:page*10]:
