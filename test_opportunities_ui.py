@@ -212,3 +212,17 @@ class OpportunitiesUITests(unittest.IsolatedAsyncioTestCase):
         self.access.target.assert_awaited_once()
         self.assertEqual(self.access.target.call_args.args[1],'events')
         self.client.fetch_channel.assert_not_awaited()
+
+
+    async def test_server_hub_cannot_replace_mapped_forum_or_trigger_legacy_fallback(self):
+        self.configure_divergent_access(forum_visible=True,events_visible=True)
+        for result in (SimpleNamespace(id=FID,guild=self.guild,type=20),
+                       discord.InvalidData('synthetic unsupported type')):
+            self.client.fetch_channel.reset_mock()
+            self.client.fetch_channel.side_effect=(result if isinstance(result,Exception)
+                                                   else lambda cid:result)
+            i=self.interaction()
+            await self.open(i)
+            i.followup.send.assert_not_awaited()
+            self.client.fetch_channel.assert_awaited_once_with(FID)
+            self.store.list.assert_not_called()

@@ -65,6 +65,20 @@ class OpportunitiesDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.shown('network'))
 
 
+    async def test_directory_and_spark_discovery_do_not_treat_hub_as_forum(self):
+        self.perms(True,True)
+        hub=SimpleNamespace(id=299,guild=self.guild,type=20,name='Synthetic Server Hub',
+                            permissions_for=MagicMock(side_effect=AssertionError('unsupported channel')))
+        self.objects[299]=hub
+        self.channels['server_hub']=299
+        self.assertTrue(self.shown('network'))
+        self.channels['opportunities']=299
+        for tab in ('overview','network'):
+            self.assertFalse(self.shown(tab))
+        self.assertFalse(opportunities_visible(self.guild,self.member,self.channels,
+                                                {'opportunities':hub,'events':self.events}))
+        hub.permissions_for.assert_not_called()
+
     async def test_navigator_actions_highlights_and_stale_click(self):
         client=discord.Client(intents=discord.Intents.none())
         self.addAsyncCleanup(client.close)
@@ -107,6 +121,12 @@ class OpportunitiesDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('Jedinečný testovací program',str(start.to_components()))
         self.assertIsNone(button(community))
         self.assertNotIn('/akce prilezitosti',str(community.to_components()))
+        # A non-operable Hub cannot be promoted to a catalogue target.
+        hub=SimpleNamespace(id=201,guild=self.guild,type=20,name='Synthetic Server Hub')
+        self.objects[201]=hub
+        start,community=await panel()
+        self.assertNotIn('Jedinečný testovací program',str(start.to_components()))
+        self.assertIsNone(button(community))
         del self.channels['opportunities']
         start,community=await panel()
         self.assertIsNotNone(button(community))
